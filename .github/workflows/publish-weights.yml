@@ -1,0 +1,101 @@
+name: Finish verified model release
+on:
+  push:
+    branches: [model-release-v1]
+permissions:
+  contents: write
+jobs:
+  upload:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Restore missing model assets from pinned source revisions
+        shell: bash
+        run: |
+          set -eu
+          for file in restore.py models.json; do
+            curl -fsSL --retry 4 "https://raw.githubusercontent.com/Zircon81/code-judge/0062ea0141273d7400129bb7daaaf36da66f7cf9/tools/local-ai/$file" -o "$file"
+          done
+          python - <<'PY'
+          from pathlib import Path
+          from hashlib import sha256, file_digest
+          import json, os, subprocess, time, urllib.request, urllib.error
+          from restore import MANIFEST, UPSTREAM
+
+          base = "https://api.github.com/repos/Zircon81/code-judge/releases/500675937"
+          headers = {"Authorization": "Bearer " + os.environ["GH_TOKEN"], "User-Agent": "code-judge-release"}
+          def api(url, data=None, method=None):
+              req = urllib.request.Request(url, data=data, headers=headers, method=method)
+              if data is not None:
+                  req.add_header("Content-Type", "application/octet-stream")
+              with urllib.request.urlopen(req, timeout=120) as response:
+                  content = response.read()
+                  return json.loads(content) if content else None
+
+          def inventory():
+              result = {}
+              for page in range(1, 7):
+                  entries = api(base + f"/assets?per_page=100&page={page}")
+                  result.update({x["name"]: x for x in entries})
+                  if len(entries) < 100:
+                      break
+              return result
+
+          release = api(base)
+          assert release["draft"] and release["tag_name"] == MANIFEST["tag"]
+          url = "https://uploads.github.com/repos/Zircon81/code-judge/releases/500675937/assets"
+          assets = inventory()
+          def complete(name, size, digest):
+              asset = assets.get(name, {})
+              return asset.get("state") == "uploaded" and asset.get("digest") == "sha256:" + digest and asset["size"] == size
+
+          def upload(name, payload, expected):
+              global assets
+              assert sha256(payload).hexdigest() == expected
+              for attempt in range(5):
+                  if complete(name, len(payload), expected):
+                      return
+                  if name in assets:
+                      assert assets[name]["state"] == "starter"
+                      api(assets[name]["url"], method="DELETE")
+                  try:
+                      assets[name] = api(url + "?name=" + name, payload)
+                      assert complete(name, len(payload), expected)
+                      return
+                  except OSError:
+                      if attempt == 4:
+                          raise
+                      time.sleep(5 * (attempt + 1))
+                      assets = inventory()
+
+          for model in MANIFEST["models"]:
+              pending = []
+              for i, digest in enumerate(model["parts"]):
+                  prefix = f'{model["name"]}-{i:03}'
+                  start = i * MANIFEST["partSize"]
+                  size = min(MANIFEST["partSize"], model["bytes"] - start)
+                  hashes = MANIFEST["splits"].get(prefix)
+                  if hashes:
+                      for j, part in enumerate(hashes):
+                          offset = j * MANIFEST["splitSize"]
+                          pending.append((prefix + f"-{j:02}.part", start + offset, min(MANIFEST["splitSize"], size - offset), part))
+                  else:
+                      pending.append((prefix + ".part", start, size, digest))
+              pending = [x for x in pending if not complete(x[0], x[2], x[3])]
+              if not pending:
+                  continue
+              print(model["name"], len(pending), "missing", flush=True)
+              path = Path("weight.bin")
+              source = "https://huggingface.co/" + UPSTREAM[model["name"]]
+              subprocess.run(["curl", "-fsSL", "--retry", "5", "--retry-all-errors", "--max-time", "2400", source, "-o", str(path)], check=True)
+              assert path.stat().st_size == model["bytes"]
+              with path.open("rb") as stream:
+                  assert file_digest(stream, "sha256").hexdigest() == model["sha256"]
+                  for name, start, size, digest in pending:
+                      stream.seek(start)
+                      upload(name, stream.read(size), digest)
+              path.unlink()
+              print(model["name"], "complete", flush=True)
+          PY
