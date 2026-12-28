@@ -108,6 +108,16 @@ C/C++ 的浏览器内编译需首次加载约 100 MB 工具链，此后由浏览
 
 ### 2.1 快速启动
 
+Windows、Android 和鸿蒙客户端及 Windows 快捷方式可从 [客户端发行版](https://github.com/Zircon81/code-judge/releases/tag/v0.10.8) 获取。克隆后运行 `npm run clients` 可下载并校验四个文件，生成七个相对路径快捷方式。已有文件将保留。移动端内置原部署的 CA 公钥，独立站点需要为其自身证书重新构建客户端。鸿蒙包受签名配置限制。
+
+也可以用 [GitHub Packages 容器](https://github.com/users/Zircon81/packages/container/package/code-judge) 运行本机服务，数据持久化到 Docker 卷：
+
+```sh
+docker run --rm -p 127.0.0.1:4567:4567 -v code-judge-data:/app/state ghcr.io/zircon81/code-judge:latest
+```
+
+容器提供 Python 服务端判题，C/C++ 可在浏览器运行公开样例。Windows 本地 AI 运行环境使用下方的源码启动方式。
+
 在 Windows x64 上安装 Node.js 22 或更高版本及 Python 3.12，克隆仓库后在项目目录运行：
 
 ```powershell
