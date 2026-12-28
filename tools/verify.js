@@ -7,6 +7,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
 import { ensureLogin } from './_login.js';
+import assert from 'node:assert/strict';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PORT = Number(process.env.VERIFY_PORT || 4588);
@@ -32,7 +33,10 @@ if (!puppeteer) throw new Error('未找到 puppeteer：请在本项目或任一�
 
 const child = spawn(process.execPath, ['server/index.js'], {
   cwd: ROOT,
-  env: { ...process.env, PYEXAM_DATA_DIR: path.join(ROOT, 'data-test'), ADMIN_PASSWORD: 'test-admin-pass', PORT: String(PORT), HTTPS: '0', HOST: '127.0.0.1' },
+  env: {
+    ...process.env, PYEXAM_TEST_MODE: '1', PYEXAM_DATA_DIR: path.join(ROOT, 'data-test'),
+    ADMIN_PASSWORD: 'test-admin-pass', PORT: String(PORT), HTTPS: '0', HOST: '127.0.0.1',
+  },
   stdio: ['ignore', 'pipe', 'pipe'],
   windowsHide: true,
 });
@@ -54,10 +58,16 @@ async function waitServer() {
   throw new Error('服务未启动\n' + serverLog);
 }
 
+let browser;
+let page;
+let stage = '启动服务';
+
 async function main() {
   const health = await waitServer();
-  const browser = await puppeteer.launch({ headless: true, args: ['--disable-gpu', '--mute-audio'] });
-  const page = await browser.newPage();
+  stage = '启动浏览器';
+  browser = await puppeteer.launch({ headless: true, args: ['--disable-gpu', '--mute-audio'] });
+  page = await browser.newPage();
+  stage = '登录并加载题库';
   await page.setViewport({ width: 1280, height: 1000 });
 
   const errors = [];
@@ -69,6 +79,10 @@ async function main() {
   await page.goto(BASE + '/', { waitUntil: 'domcontentloaded' });
   // 有账号体系后，未登录时页面停在登录闸门，题目下拉永远是空的
   await ensureLogin(page);
+  if (await page.$('#termsGate:not([hidden])')) {
+    await page.click('#termsAgree');
+    await page.click('#termsAccept');
+  }
   await page.waitForFunction(() => document.querySelectorAll('#qSelect option').length > 0, { timeout: 20000 });
   // 高亮走 requestAnimationFrame，等两帧后再断言，否则读到的是渲染前的空节点
   await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
@@ -84,6 +98,7 @@ async function main() {
     progressWidth: document.getElementById('progressBar').style.width,
   }));
 
+  stage = '正确代码判题';
   // 第 1 题：写入正确解并判题
   await page.evaluate(() => {
     document.getElementById('source').value =
@@ -95,8 +110,9 @@ async function main() {
   await page.click('#judgeBtn');
   await page.waitForFunction(() => {
     const s = document.getElementById('stateBadge').textContent;
-    return s.includes('Accepted') || s.includes('通过');
+    return s === '全部通过';
   }, { timeout: 60000 });
+  const nextSubmissionAt = Date.now() + 5000;
 
   out.judge = await page.evaluate(() => ({
     state: document.getElementById('stateBadge').textContent,
@@ -108,15 +124,20 @@ async function main() {
     firstOption: document.getElementById('qSelect').options[0].textContent,
   }));
 
+  assert.ok(out.judge.rows > 0 && out.judge.passRows === out.judge.rows);
+  stage = '切题与草稿恢复';
+  await page.click('.work-tab[data-work="code"]');
   // 切到下一题再切回，草稿应保留
   await page.click('#nextBtn');
-  await page.waitForFunction(() => document.getElementById('qTitle').textContent !== '', { timeout: 5000 });
-  const secondTitle = await page.$eval('#qTitle', el => el.textContent);
+  await page.waitForFunction(title => document.getElementById('qTitle').textContent !== title,
+    { timeout: 5000 }, out.boot.title);
 
   await page.click('#prevBtn');
   await page.waitForFunction(() => document.getElementById('qSelect').value === '0', { timeout: 5000 });
   out.draftKept = await page.$eval('#source', el => el.value.includes('a + b'));
 
+  assert.ok(out.draftKept);
+  stage = '样例试运行';
   // 试运行：用样例输入
   await page.click('#restoreBtn');
   await page.click('#runBtn');
@@ -130,49 +151,53 @@ async function main() {
     judgeSource: document.getElementById('judgeSource').textContent,
   }));
 
+  assert.equal(out.run.stdout, out.boot.sampleOut.trim());
+  stage = '提交历史';
   // 历史
   await page.click('#refreshHistory');
-  await sleep(1200);
+  await page.waitForSelector('#historyList .history-row', { timeout: 10000 });
   out.history = await page.evaluate(() => ({
     metric: document.getElementById('historyMetric').textContent,
     rows: document.querySelectorAll('#historyList .history-row').length,
   }));
 
+  stage = '错误代码判题';
   // 错误代码应判 WA/RE
   // 上一轮判题后界面自动切到了「结果」页签，编辑器被隐藏，判题按钮点不到。
   // 先切回「代码」再改代码、再判 —— 这也是真实用户的操作顺序。
-  await page.evaluate(() => {
-    const tab = document.querySelector('.work-tab[data-work="code"]');
-    if (tab) tab.click();
-  });
-  await sleep(300);
+  await page.click('.work-tab[data-work="code"]');
 
   await page.evaluate(() => {
     document.getElementById('source').value = 'print(0)';
     document.getElementById('source').dispatchEvent(new Event('input', { bubbles: true }));
   });
+  // 普通账号的同题判题有 5 秒冷却，切题和试运行耗时计入间隔。
+  await sleep(Math.max(0, nextSubmissionAt - Date.now()));
   await page.click('#judgeBtn');
   await page.waitForFunction(() => {
     const s = document.getElementById('stateBadge').textContent;
-    return s.includes('通过') && !s.includes('Accepted');
+    return s.includes('组通过') && document.querySelectorAll('#results .fail').length > 0;
   }, { timeout: 60000 });
   out.wrong = await page.evaluate(() => ({
     state: document.getElementById('stateBadge').textContent,
     failRows: document.querySelectorAll('#results .fail').length,
   }));
 
+  stage = '刷新后恢复草稿';
   // 刷新后草稿应恢复
   await page.reload({ waitUntil: 'domcontentloaded' });
-  await page.waitForFunction(() => document.querySelectorAll('#qSelect option').length > 0, { timeout: 15000 });
+  await page.waitForFunction(() => document.querySelector('#qSelect option:checked')?.textContent.endsWith('已通过')
+    && document.getElementById('source').value.trim() === 'print(0)', { timeout: 15000 });
   out.afterReload = await page.evaluate(() => ({
     value: document.getElementById('source').value,
-    solvedMark: document.getElementById('qSelect').options[0].textContent.startsWith('✓'),
+    solvedMark: document.getElementById('qSelect').selectedOptions[0].textContent.endsWith('已通过'),
   }));
 
   out.errors = errors;
   console.log(JSON.stringify(out, null, 1));
 
-  await browser.close();
+  assert.equal(out.afterReload.value.trim(), 'print(0)');
+  assert.ok(out.afterReload.solvedMark);
   return errors.length ? 1 : 0;
 }
 
@@ -180,9 +205,18 @@ let code = 1;
 try {
   code = await main();
 } catch (e) {
-  console.error('VERIFY FAIL:', e.message);
+  console.error('VERIFY FAIL:', stage, e.message);
+  if (page) {
+    console.error(await page.evaluate(() => ({
+      status: document.getElementById('stateBadge')?.textContent,
+      question: document.getElementById('qTitle')?.textContent,
+      termsOpen: document.body.classList.contains('terms-open'),
+      workView: document.body.dataset.workView,
+    })).catch(() => '页面不可用'));
+  }
   console.error(serverLog.split('\n').slice(-12).join('\n'));
 } finally {
   child.kill();
+  await browser?.close();
 }
 process.exit(code);
