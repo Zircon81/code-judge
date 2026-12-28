@@ -1,0 +1,50 @@
+name: Code Judge CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    name: Code Judge checks
+    runs-on: windows-latest
+    timeout-minutes: 15
+    env:
+      PYEXAM_TEST_MODE: '1'
+      PYTHONIOENCODING: utf-8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22'
+          package-manager-cache: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - name: Install locked dependencies
+        run: npm ci --no-audit --no-fund
+      - name: Check test coverage, question statements and offline workspace
+        shell: bash
+        run: |
+          node tools/check-harness.js
+          node tools/check-statement.js
+          node tools/check-offline-workspace.js
+      - name: Check SQLite persistence and Python judging
+        env:
+          PYEXAM_TEST_DIR: ${{ runner.temp }}/code-judge-sqlite
+        run: node tools/check-sqlite-store.js
+      - name: Install browser test tools
+        run: npm install --no-save --package-lock=false --no-audit --no-fund puppeteer@25.3.0
+      - name: Verify browser login, judging and draft recovery
+        run: npm run verify
