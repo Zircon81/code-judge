@@ -1,0 +1,27 @@
+plugins { id 'com.android.application' }
+android {
+    namespace 'com.codejudge.mobile'
+    compileSdk 35
+    defaultConfig {
+        applicationId 'com.codejudge.mobile'
+        minSdk 26
+        targetSdk 35
+        versionCode 1
+        versionName '0.1.0'
+    }
+    sourceSets.main.res.srcDir(layout.buildDirectory.dir('generated/ca'))
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+tasks.register('copyPublicCa', Copy) {
+    from rootProject.file('../../data/certs/ca.cer')
+    into layout.buildDirectory.dir('generated/ca/raw')
+    rename { 'judge_ca.cer' }
+}
+tasks.named('preBuild').configure { dependsOn 'copyPublicCa' }
+dependencies {
+    implementation 'androidx.webkit:webkit:1.12.1'
+    implementation 'com.google.zxing:core:3.5.3'
+}

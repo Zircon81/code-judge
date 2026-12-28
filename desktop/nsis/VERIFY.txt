@@ -1,0 +1,77 @@
+﻿Code Judge 桌面客户端 v0.10.8 安装校验与发布者签名说明
+Code Judge Desktop v0.10.8 — Verification & Publisher Trust
+================================================================
+
+一、验证安装文件 / Verify the files
+1. 在 Windows 资源管理器中右键 Code Judge 程序或安装包 → 属性 → 数字签名，
+   签名者应为 “Zircon81 Code Judge”，摘要算法 SHA-256。
+   Also available from the client: 发布者签名与信任中心 (Signature & Trust Center).
+2. PowerShell 校验命令：
+   Get-AuthenticodeSignature "<文件路径>" | Format-List Status, SignerCertificate
+   在已信任发布者证书的电脑上 Status 应为 Valid。
+
+二、信任发布者证书（其他电脑首次安装时）
+The desktop app and installer are signed with a self-signed code signing
+certificate (CN=Zircon81 Code Judge). On a computer that does not trust the
+certificate yet, Windows shows an "Unknown publisher" warning. Trust it once:
+
+A. 打开 Code Judge 桌面客户端 →「发布者签名与信任中心」→「导出发布者证书」，
+   双击导出的 CodeJudge-Publisher.cer → 安装证书 → 放入
+   「受信任的根证书颁发机构」与「受信任的发布者」；或直接在客户端点击
+   「在本机信任发布者」。
+B. 以当前用户身份运行（无需管理员）：
+   certutil -user -addstore -f Root CodeJudge-Publisher.cer
+   certutil -user -addstore -f TrustedPublisher CodeJudge-Publisher.cer
+C. PowerShell：
+   Import-Certificate -FilePath .\CodeJudge-Publisher.cer -CertStoreLocation Cert:\CurrentUser\Root
+   Import-Certificate -FilePath .\CodeJudge-Publisher.cer -CertStoreLocation Cert:\CurrentUser\TrustedPublisher
+
+CodeJudge-Publisher.cer 只包含公钥证书；私钥保留在构建者的用户证书存储中，
+不会写入仓库、安装包或安装目录。
+
+三、安装向导与安装目录 / Setup wizard & install safety
+- 安装向导窗口采用放大版 Modern UI 模板（448×300 DLU，内页 412×198 DLU，约为标准 MUI 窗口的 1.35 倍），头部位图区域同步加高，页面留白与按钮更宽松。\n- 安装器头部与侧栏使用 4 倍分辨率（600×228 / 656×1256）高清位图，经 MUI 缩放到标准尺寸，
+  在高 DPI 屏幕上保持清晰（NSIS Modern UI 仅支持 BMP 位图，不支持 SVG 矢量渲染）。
+- 安装向导步骤：欢迎页 → 许可协议（按安装语言显示单语种全文，分页只读静态文本，禁止选中/复制）→ 安装环境检查（系统版本/架构/现有安装/WebView2）→ 安装位置 → 开始菜单文件夹 →
+  安装选项（桌面 / 开始菜单 / 离线工作台快捷方式与开机自启）→ 安装摘要确认 → 安装进度 → 完成页。
+- 安装选项页可勾选「创建桌面快捷方式」「创建开始菜单快捷方式」「创建 Code Judge 离线工作台桌面
+  快捷方式（--offline）」与「开机自动启动（托盘运行）」；升级安装会保留现有快捷方式与用户数据，
+  并自动沿用当前开机自启与离线快捷方式状态。安装目录会写入 CodeJudge-Install.log 记录版本、
+  目录、系统、语言与全部选项，卸载时自动清理。
+- 静默/预设安装开关（大写）：/CJ_AUTOSTART、/CJ_NOAUTOSTART、/CJ_NODESKTOP、/CJ_NOSTARTMENU、
+  /CJ_OFFLINE、/CJ_NOOFFLINE；例如静默安装并启用自启："Code Judge_0.10.8_x64-setup.exe" /S /CJ_AUTOSTART。
+- 完成页可直接勾选「立即启动 Code Judge 桌面客户端（全屏）」，并可点击链接打开本校验说明。
+- 安装器仅对当前用户安装，默认目录为 %LOCALAPPDATA%\Code Judge，无需管理员权限，
+  不修改系统服务、驱动、防火墙、环境变量或 hosts。
+- 若通过命令行 /D= 指定自定义目录，该目录必须为空或已是 Code Judge 安装目录；
+  若其中已包含其它文件，安装器会中止并提示，避免覆盖已有数据。
+- 卸载流程：卸载信息摘要（版本/目录/占用空间/数据位置）→ 确认卸载（可勾选删除应用数据）→
+  卸载进度 → 卸载完成页（提示数据已删除或已保留）。卸载时默认保留应用数据；卸载程序会删除
+  桌面 / 开始菜单 / 离线工作台快捷方式、开机自启项、随安装包附带的证书、校验说明、许可协议、
+  安装日志与临时文件。
+
+四、手机扫码下载客户端 / Mobile download
+- 电脑端「给其他设备配对」默认二维码为「扫码下载并配对」链接
+  （形如 http://<电脑局域网 IP>:8080/dl?c=CJ1:...）。手机相机扫码后会在浏览器打开
+  下载页，按系统下载 Android APK 或鸿蒙 HAP，并可在页面一键复制配对码。
+- 安装后打开客户端 →「粘贴配对码」；新版客户端也可用 App 内扫码同一张二维码直接配对。
+  已安装旧版客户端时，可在电脑端切换「仅配对码」二维码再扫描。
+- 若手机打不开下载页：请确认手机与电脑在同一 Wi-Fi / 热点；在电脑上以管理员身份打开
+  Windows PowerShell 并运行：
+  tools\configure-local-dns.ps1 -LanFirewall
+  放行 TCP 8080（仅同网段可访问）；并确认防火墙允许 Node.js 局域网访问。
+
+五、客户端快速上手 / Quick start
+- 连接成功后连接器窗口保持打开，与判题平台窗口同时存在于任务栏，可用 Alt+Tab 在两个窗口间切换；
+  连接器右上角提供「切换到判题平台」与「关闭平台」（关闭平台不会关闭连接器）。
+- 双击桌面快捷方式或从开始菜单启动 Code Judge，默认全屏；F11 切换全屏，Esc 退出全屏。
+- 粘贴 CJ1 配对码、点击「粘贴配对码」、导入二维码图片或选择「我的服务器」中的记录即可连接；手机相机扫码可下载手机客户端并配对。
+- 启动器命令行参数：--minimized（托盘静默）、--offline（直接打开离线工作台）、
+  --diagnostics（打开诊断面板）、--connect <CJ1:标识@IP | 标识@IP | 24 位标识>
+  （启动后自动连接）、--no-fullscreen（窗口模式启动）；再次运行客户端传入的参数会转发给
+  已打开实例。诊断面板可「打开程序目录」「打开数据目录」导出或核对安装文件。
+- 本机服务区可启动 / 重启 / 停止局域网 HTTPS 判题服务、生成手机配对二维码（支持下载并配对 / 仅配对码两种内容）并保存 PNG。
+- 托盘菜单提供启动 / 重启 / 停止本机服务、关闭平台窗口、开机自启与离线工作台。
+- 运行诊断可导出诊断报告、导出 CA 证书与发布者证书、清理网页缓存。
+
+项目主页 / Homepage: https://github.com/Zircon81

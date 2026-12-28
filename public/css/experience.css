@@ -1,0 +1,60 @@
+/* Shared loading states and quick navigation */
+.ux-load {
+  --fill:color-mix(in srgb,var(--fg) 10%,var(--bg-elev));
+  display:grid;gap:14px;min-width:0;width:100%;padding:12px 0;
+  box-sizing:border-box;pointer-events:none;
+}
+.ux-load + [aria-busy=true] {display:none!important}
+.ux-load:has(+ [hidden]),body.is-exam :is(#quickJump,.ux-top) {display:none!important}
+.ux-top:not([hidden]) {position:fixed;right:18px;bottom:max(22px,env(safe-area-inset-bottom));z-index:15;display:grid;place-items:center;
+  width:40px;height:40px;border:1px solid var(--line);border-radius:50%;color:var(--fg);background:var(--bg-elev);box-shadow:0 4px 16px #10182822;cursor:pointer}
+.ux-top svg {width:19px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.ux-top:hover {color:var(--brand);border-color:var(--brand)}
+.q-preview-box > .ux-load {padding:22px;overflow:hidden}
+#adminMain > section:has(> .ux-error) > :not(.ux-error) {display:none!important}
+.ux-load > div {display:grid;grid-template-columns:36px 1fr 17%;gap:8px 14px;align-items:center}
+.ux-load i {display:block;height:11px;border-radius:6px;background:var(--fill);position:relative;overflow:hidden}
+.ux-load i::after {content:"";position:absolute;inset:0;background:linear-gradient(100deg,transparent,color-mix(in srgb,var(--fg) 8%,transparent),transparent);animation:ux-shine 1.6s ease-in-out infinite}
+.ux-load i:first-child {grid-row:span 2;height:36px;border-radius:10px}
+.ux-load i:nth-child(2) {width:62%;height:14px}
+.ux-load i:nth-child(3) {grid-column:2;width:89%}
+.ux-load > div:nth-child(even) i:nth-child(2) {width:42%}
+.ux-load > div:nth-child(even) i:nth-child(3) {width:72%}
+.ux-cards {grid-template-columns:repeat(auto-fit,minmax(min(max(30%,245px),100%),1fr))}
+.ux-live {position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+.ux-cards > div {padding:18px;background:var(--bg-elev);border:1px solid var(--line);border-radius:14px;row-gap:16px}
+.ux-cards > div,.ux-article > div {grid-template-columns:1fr}
+.ux-cards i:first-child,.ux-article i:first-child {height:19px;width:35%;grid-row:auto}
+.ux-cards i:nth-child(3),.ux-article i:nth-child(3) {grid-column:auto}
+.ux-article {gap:26px}
+.ux-article > div {gap:12px}
+#adminMain > .ux-load {padding:20px;border:1px solid var(--line);border-radius:14px;background:var(--bg-elev)}
+#adminMain > .ux-start ~ section {display:none!important}
+.ux-retry {display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:12px;color:var(--fg-dim);padding:20px}
+#quickJump {display:inline-grid;place-items:center;width:30px;height:30px;min-height:30px;padding:0;flex:none}
+#quickJump svg {width:15px;height:15px;stroke:currentColor;stroke-width:1.8;fill:none}
+.ux-jump {width:min(520px,92vw);max-width:92vw;margin:12vh auto auto;padding:0;border:1px solid var(--line);border-radius:16px;color:var(--fg);background:var(--bg-elev);box-shadow:0 20px 80px #08122b44}
+.ux-jump::backdrop {background:#06102080;backdrop-filter:blur(4px)}
+.ux-jump form,.ux-jump footer {display:flex;align-items:center;padding:13px 16px;gap:12px}
+.ux-jump input {min-width:0;flex:1;font:inherit;font-size:16px;background:none;color:inherit;border:none;outline:none}
+.ux-jump form:focus-within {box-shadow:inset 0 -2px var(--brand)}
+.ux-options {overflow:auto;max-height:52vh;overscroll-behavior:contain;padding:9px}
+.ux-options button {display:flex;align-items:center;justify-content:space-between;gap:12px;width:100%;padding:12px;border:0;border-radius:9px;font:inherit;text-align:left;cursor:pointer;color:inherit;background:none}
+.ux-options button:hover {background:var(--bg-chip)}
+.ux-options .ux-active,.ux-options button:focus-visible {color:var(--brand);background:var(--brand-soft)}
+.ux-options span,.ux-jump footer {font-size:12px;color:var(--fg-dim)}
+.ux-options span {white-space:nowrap}
+.ux-options button {overflow-wrap:anywhere}
+.ux-jump footer {border-top:1px solid var(--line)}
+@keyframes ux-shine {from{transform:translateX(-105%)}to{transform:translateX(105%)}}
+@keyframes ux-in {from{opacity:0;transform:translateY(5px)}to{opacity:1;transform:none}}
+@media (prefers-reduced-motion:no-preference) {
+  .ux-jump[open],#adminMain > section:not([hidden]),#studyPanel:not([hidden]),#examHub:not([hidden]) {animation:ux-in .17s ease-out}
+}
+@media (prefers-reduced-motion:reduce) {
+  .ux-load i::after,.editor-skeleton * {animation:none!important}
+  .admin-nav {transition:none}
+  html:focus-within {scroll-behavior:auto}
+}
+@media(max-width:600px){.ux-jump{margin-top:6vh}.ux-jump footer{display:none}.ux-options{max-height:60dvh}}
+@media(max-width:720px){#quickJump{width:32px;height:32px;min-height:32px}}

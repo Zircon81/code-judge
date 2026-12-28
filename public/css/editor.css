@@ -1,0 +1,582 @@
+/* 代码编辑器：行号列 + 高亮层 + 透明 textarea 三层叠加 */
+
+.editor-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  background: #1b273d;
+  padding: 7px 10px;
+  color: #e7eef9;
+}
+.editor-bar span { font-weight: 750; font-size: 12px; }
+
+/* 左侧：语言下拉 + 文件名 */
+.eb-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+/* 文件名弱一档：它是「当前编辑的文件」提示，不是标题 */
+#editorFileName {
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 11px !important;
+  font-weight: 650 !important;
+  color: #8fa3c0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 右侧：三组按钮 */
+.eb-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+  flex-wrap: wrap;
+}
+
+.eb-group {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+/* 组间分隔线：比按钮边框更细，只做视觉分组 */
+.eb-sep {
+  width: 1px;
+  height: 16px;
+  background: #2f405e;
+  flex: 0 0 auto;
+}
+
+/* 图标按钮（撤销 / 重做）：方一点，只放一个符号 */
+.eb-icon {
+  width: 26px;
+  padding: 3px 0 !important;
+  text-align: center;
+  font-size: 13px !important;
+  line-height: 1.2;
+}
+
+/* 主操作：保存。品牌色填充，一眼能看出「该点的是这个」 */
+.eb-primary {
+  background: var(--brand) !important;
+  border-color: var(--brand) !important;
+  color: #fff !important;
+}
+
+.eb-primary:hover { filter: brightness(1.08); }
+
+/* 破坏性操作：重置。默认低调，悬停才显出警示色 */
+.eb-quiet {
+  color: #8fa3c0 !important;
+  border-color: transparent !important;
+  background: transparent !important;
+}
+
+.eb-quiet:hover {
+  color: var(--bad) !important;
+  border-color: var(--bad) !important;
+  background: transparent !important;
+}
+
+/* ---- CodeMirror 语法着色 ----
+ * 用本地正则插件上色（不依赖 @codemirror/language，
+ * 那个方案在 esm.sh 下因模块实例不同而完全不着色）。
+ * 配色沿用站点深色主题，与内置编辑器的高亮保持一致。 */
+.cm-tok-keyword { color: #c792ea; font-weight: 600; }
+.cm-tok-string  { color: #a8e79a; }
+.cm-tok-comment { color: #6b7f9e; font-style: italic; }
+.cm-tok-number  { color: #f6c177; }
+.cm-tok-builtin { color: #7db1ff; }
+.cm-tok-meta    { color: #d19a66; }
+
+/* ---- 编辑器加载骨架 ---- */
+
+/* #editorBox 是三层叠加的定位上下文，骨架和 Monaco 都靠它定位 */
+#editorBox {
+  position: relative;
+}
+
+.editor-skeleton {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  display: none;               /* 由 JS 在延迟后打开 */
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px 18px;
+  background: #101b2d;
+  border-radius: var(--r-md);
+}
+
+.editor-skeleton.is-on { display: flex; }
+
+/* 每一行代码的占位条 */
+.sk-line {
+  height: 11px;
+  border-radius: 4px;
+  /* 底色压在 #101b2d 上，太暗就看不见了，这里比初版提亮一档 */
+  background: linear-gradient(
+    90deg,
+    rgba(110, 140, 180, .26) 0%,
+    rgba(140, 175, 225, .46) 50%,
+    rgba(110, 140, 180, .26) 100%
+  );
+  background-size: 200% 100%;
+  animation: sk-shimmer 1.4s ease-in-out infinite;
+}
+
+/* 每一行错开启动时间，看起来像在「逐行加载」而不是整块闪 */
+.sk-line:nth-child(1) { animation-delay: 0s; }
+.sk-line:nth-child(2) { animation-delay: .08s; }
+.sk-line:nth-child(3) { animation-delay: .16s; }
+.sk-line:nth-child(4) { animation-delay: .24s; }
+.sk-line:nth-child(5) { animation-delay: .32s; }
+.sk-line:nth-child(6) { animation-delay: .40s; }
+
+@keyframes sk-shimmer {
+  0%   { background-position: 100% 0; }
+  100% { background-position: -100% 0; }
+}
+
+.sk-hint {
+  margin: 4px 0 0;
+  font-size: var(--fs-xs);
+  color: #667e9f;
+  text-align: center;
+}
+
+/* 尊重系统「减少动效」设置：不要晃 */
+@media (prefers-reduced-motion: reduce) {
+  .sk-line { animation: none; }
+}
+
+/* ---- Monaco 接管后的布局 ---- */
+
+/* 原 textarea 三层全部让位；Monaco 自己往 .monaco-host 里建 DOM */
+#editorBox.is-monaco .gutter,
+#editorBox.is-monaco .edit-area {
+  display: none;
+}
+
+/* Monaco 的容器必须是定位上下文，否则 absolute 的 host 会跑到别处 */
+#editorBox.is-monaco {
+  position: relative;
+}
+
+/* Monaco 自带的溢出滚动条比默认细，这里只补圆角 */
+#editorBox.is-monaco .monaco-editor,
+#editorBox.is-monaco .monaco-editor .overflow-guard {
+  border-radius: 0;
+}
+
+/* 错误行：和另外两个实现的配色保持一致 */
+.monaco-error-line {
+  background: rgba(220, 38, 38, 0.18);
+}
+
+.monaco-error-glyph {
+  background: rgba(220, 38, 38, 0.55);
+  width: 4px !important;
+  margin-left: 3px;
+}
+
+/* ---- CodeMirror 接管后的布局 ---- */
+
+/* CM 铺满整个编辑区，原来的行号列 / 高亮层 / textarea 全部让位。
+   它们保留在 DOM 里不删除：CDN 不可用时还要靠它们工作。 */
+#editorBox.is-codemirror .gutter,
+#editorBox.is-codemirror .edit-area {
+  display: none;
+}
+
+#editorBox.is-codemirror .cm-editor {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+}
+
+#editorBox .cm-editor.cm-focused { outline: none; }
+
+/* 保存按钮：成功后短暂变绿，和样例复制按钮的反馈保持一致 */
+/* 保存成功后的短暂反馈。要 !important 才盖得过 .eb-primary */
+.save-btn.is-saved {
+  background: var(--ok) !important;
+  border-color: var(--ok) !important;
+  color: #08211a !important;
+}
+
+/* 字号按钮到上下限时置灰 */
+.eb-group button:disabled {
+  opacity: .38;
+  cursor: default;
+}
+
+/* 初始代码开关：做成一个小胶囊，避免和按钮抢视觉。
+ * 用 label + 隐藏的 checkbox，点击区域覆盖整个胶囊。 */
+.eb-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 8px;
+  border: 1px solid transparent;
+  border-radius: var(--r-sm);
+  cursor: pointer;
+  user-select: none;
+  transition: border-color var(--transition), background var(--transition);
+}
+
+.eb-switch:hover {
+  background: var(--bg-chip);
+}
+
+.eb-switch input {
+  appearance: none;
+  -webkit-appearance: none;
+  width: 26px;
+  height: 14px;
+  margin: 0;
+  border-radius: 7px;
+  background: #33445f;
+  position: relative;
+  cursor: pointer;
+  transition: background var(--transition);
+  flex: 0 0 auto;
+}
+
+/* 滑块 */
+.eb-switch input::after {
+  content: '';
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: #8fa3c0;
+  transition: transform var(--transition), background var(--transition);
+}
+
+.eb-switch input:checked {
+  background: var(--brand);
+}
+
+.eb-switch input:checked::after {
+  transform: translateX(12px);
+  background: #fff;
+}
+
+/* 键盘聚焦时给个可见的轮廓，别只靠颜色 */
+.eb-switch input:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 2px;
+}
+
+.eb-switch-text {
+  font-size: 10px !important;
+  font-weight: 650 !important;
+  color: #8fa3c0;
+  white-space: nowrap;
+}
+
+/* 开关关闭时文字也变暗，和真实状态一致 */
+.eb-switch input:not(:checked) ~ .eb-switch-text {
+  color: #667e9f;
+}
+.editor-bar button {
+  background: #2f405e;
+  border: 1px solid #4c5f7d;
+  color: #fff;
+  border-radius: 5px;
+  font-size: 11px;
+  padding: 4px 9px;
+}
+
+.editor {
+  display: flex;
+  height: 320px;
+  overflow: hidden;
+  background: #101b2d;
+}
+
+.gutter {
+  flex: 0 0 44px;
+  position: relative;
+  border-right: 1px solid #253651;
+  background: #152237;
+  color: #667e9f;
+  overflow: hidden;
+}
+.linecount {
+  position: absolute;
+  top: 0;
+  right: 0;
+  left: 0;
+  padding: 12px 8px 12px 0;
+  text-align: right;
+  white-space: pre;
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: var(--code-font-size, 13px);
+  line-height: calc(var(--code-font-size, 13px) + 9px);
+}
+
+.edit-area { position: relative; flex: 1; min-width: 0; overflow: hidden; }
+
+/* 背景层：当前行高亮与出错行。放在高亮层之下（z-index 0），
+   因为 .highlight 只有文字颜色没有背景，色块能透出来。 */
+.line-marks {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 0;
+  overflow: hidden;
+}
+.active-line,
+.error-line {
+  position: absolute;
+  left: 0;
+  right: 0;
+  /* 高度跟着字号走，否则调大字号后高亮条会盖不住整行 */
+  height: calc(var(--code-font-size, 13px) + 9px);
+  pointer-events: none;
+}
+.active-line { background: rgba(59, 130, 246, 0.10); }
+.error-line {
+  background: rgba(220, 38, 38, 0.18);
+  box-shadow: inset 3px 0 0 #dc2626;
+}
+
+/* 字号由 --code-font-size 控制（编辑器栏的 A- / A+ 按钮）。
+   line-height 跟着字号走，行高变了行号与高亮层才会一起对齐 ——
+   写死 22px 的话，调到 18px 字号就会整体错位。 */
+.highlight,
+.source {
+  font-family: ui-monospace, Consolas, "Liberation Mono", monospace;
+  font-size: var(--code-font-size, 13px);
+  line-height: calc(var(--code-font-size, 13px) + 9px);
+  letter-spacing: 0;
+  white-space: pre;
+  tab-size: 4;
+  padding: 12px 14px;
+  margin: 0;
+  position: absolute;
+  inset: 0;
+}
+
+.highlight {
+  color: #d4e1f5;
+  pointer-events: none;
+  min-width: max-content;
+  overflow: visible;
+  will-change: transform;
+}
+
+/* textarea 文字透明，只留光标与选区；高亮层负责显示，滚动由 transform 同步 */
+.source {
+  width: 100%;
+  height: 100%;
+  background: transparent;
+  border: 0;
+  resize: none;
+  outline: 0;
+  color: transparent;
+  -webkit-text-fill-color: transparent;
+  caret-color: #fff;
+  overflow: auto;
+  z-index: 2;
+}
+.source::selection { background: #456caa99; }
+
+/* 语法着色 */
+.kw { color: #d9b4ff; }
+.bi { color: #88cafc; }
+.num { color: #f2be83; }
+.str { color: #a4e3b1; }
+.com { color: #798fae; }
+.ops { color: #f1a3bb; }
+
+/* 补全菜单 */
+.suggest {
+  display: none;
+  position: absolute;
+  right: 10px;
+  top: 8px;
+  z-index: 3;
+  background: #263856;
+  color: #f5f8ff;
+  border: 1px solid #52698a;
+  border-radius: 7px;
+  overflow: auto;
+  max-height: 180px;
+  min-width: 148px;
+  box-shadow: 0 8px 24px #0005;
+}
+.suggest button {
+  display: block;
+  width: 100%;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  padding: 6px 12px;
+  font: 12px ui-monospace, Consolas, monospace;
+}
+.suggest button:hover,
+.suggest button.active { background: #3b5982; }
+
+/* ---- 编辑器底栏 ----
+ *
+ * 之前是一整行 8 个快捷键用「·」连起来，换行后还孤零零挂一个，
+ * 光标位置又单独占一行。现在分三层：
+ *   左：最高频的两个（运行 / 判题）+ 「全部快捷键」
+ *   右：光标位置
+ *   上：完整列表，点开才出现
+ */
+.editor-foot {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 5px 12px;
+  font-size: 10px;
+  background: #1b273d;
+  color: #9caec8;
+}
+
+.foot-hints {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+/* 单条提示：按键 + 说明 */
+.fk {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+}
+
+/* 键帽：比正文略亮一点的底，一眼能和说明文字区分开 */
+kbd {
+  display: inline-block;
+  padding: 1px 5px;
+  border: 1px solid #33445f;
+  border-bottom-width: 2px;
+  border-radius: 3px;
+  background: #223148;
+  color: #cfe0f7;
+  font-family: inherit;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1.4;
+}
+
+.fk-toggle {
+  padding: 1px 7px;
+  border: 1px dashed #33445f;
+  border-radius: 3px;
+  background: transparent;
+  color: #9caec8;
+  font-size: 10px;
+  font-weight: 650;
+  white-space: nowrap;
+  transition: color var(--transition), border-color var(--transition);
+}
+
+.fk-toggle:hover,
+.fk-toggle[aria-expanded="true"] {
+  color: #cfe0f7;
+  border-color: #5a7ba6;
+}
+
+/* 光标位置：等宽数字，右侧对齐，不容易随位数变化左右跳 */
+.foot-pos {
+  font-family: ui-monospace, Consolas, monospace;
+  font-variant-numeric: tabular-nums;
+  font-size: 10px;
+  color: #7d90ad;
+  white-space: nowrap;
+  padding-left: 8px;
+  border-left: 1px solid #33445f;
+}
+
+/* 展开的完整列表：向上浮出，不挤压布局 */
+.keys-panel {
+  position: absolute;
+  right: 12px;
+  bottom: calc(100% + 6px);
+  z-index: 20;
+  display: flex;
+  gap: 22px;
+  padding: 12px 16px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: #182438;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, .45);
+}
+
+.keys-group { min-width: 150px; }
+
+.keys-title {
+  margin: 0 0 6px;
+  font-size: 10px;
+  font-weight: 750;
+  letter-spacing: .06em;
+  color: #667e9f;
+  text-transform: uppercase;
+}
+
+.keys-list { margin: 0; }
+
+/* 每行：左键帽右说明，两列对齐 */
+.keys-list > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 2px 0;
+}
+
+.keys-list dt {
+  display: flex;
+  gap: 3px;
+  white-space: nowrap;
+}
+
+.keys-list dd {
+  margin: 0;
+  font-size: 10px;
+  color: #9caec8;
+  white-space: nowrap;
+}
+
+/* 窄屏：完整面板改成占满宽度，两点对齐不下了 */
+@media (max-width: 640px) {
+  .keys-panel {
+    left: 8px;
+    right: 8px;
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  .keys-group { min-width: 0; }
+}
+
+@media (max-width: 520px) {
+  .editor { height: 280px; }
+  /* 窄屏下「运行 / 判题」两条提示已经够用，其余本来就在折叠面板里，
+     这里只把提示文字压得更紧一点 */
+  .foot-hints { gap: 8px; }
+  .fk span { display: none; }
+}

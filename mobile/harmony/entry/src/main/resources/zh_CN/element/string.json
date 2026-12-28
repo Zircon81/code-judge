@@ -1,0 +1,132 @@
+{
+  "string": [
+    {
+      "name": "app_name",
+      "value": "Code Judge"
+    },
+    {
+      "name": "permission_camera_reason",
+      "value": "用于扫描桌面端配对二维码、拍摄识别题目"
+    },
+    {
+      "name": "permission_microphone_reason",
+      "value": "用于语音提问与课堂语音输入"
+    },
+    {
+      "name": "permission_photo_read_reason",
+      "value": "用于从相册选择二维码或题库图片"
+    },
+    {
+      "name": "permission_photo_write_reason",
+      "value": "用于保存平台导出的图片与截图"
+    },
+    {
+      "name": "permission_location_reason",
+      "value": "用于发现与连接同一局域网内的判题服务器"
+    },
+    {
+      "name": "title_connect",
+      "value": "连接判题平台"
+    },
+    {
+      "name": "status_hint",
+      "value": "粘贴桌面配对码，或扫描服务器二维码。"
+    },
+    {
+      "name": "status_invalid_pair",
+      "value": "这不是有效的 Code Judge 配对码。"
+    },
+    {
+      "name": "status_scan_cancel",
+      "value": "扫码已取消，可直接粘贴配对码。"
+    },
+    {
+      "name": "status_check_fields",
+      "value": "请检查服务器标识和局域网地址。"
+    },
+    {
+      "name": "status_searching",
+      "value": "正在查找服务器并校验证书…"
+    },
+    {
+      "name": "status_unreachable",
+      "value": "无法连接，请检查网络、配对码或服务器证书。"
+    },
+    {
+      "name": "status_connect_failed",
+      "value": "连接失败，请检查网络后重试。"
+    },
+    {
+      "name": "status_disconnected",
+      "value": "连接中断，请检查网络后重试。"
+    },
+    {
+      "name": "status_returned",
+      "value": "已返回连接设置。"
+    },
+    {
+      "name": "status_offline_failed",
+      "value": "离线工作台加载失败，请返回重试。"
+    },
+    {
+      "name": "loading_platform",
+      "value": "正在加载平台…"
+    },
+    {
+      "name": "loading_offline",
+      "value": "正在加载离线工作台…"
+    },
+    {
+      "name": "label_pair",
+      "value": "配对码或服务器标识"
+    },
+    {
+      "name": "hint_pair",
+      "value": "CJ1:… 或 24 位标识"
+    },
+    {
+      "name": "label_address",
+      "value": "局域网地址（可选）"
+    },
+    {
+      "name": "hint_address",
+      "value": "留空自动查找"
+    },
+    {
+      "name": "button_connecting",
+      "value": "正在连接…"
+    },
+    {
+      "name": "button_connect",
+      "value": "连接平台"
+    },
+    {
+      "name": "button_scan",
+      "value": "扫码或从相册导入"
+    },
+    {
+      "name": "button_offline",
+      "value": "离线工作台"
+    },
+    {
+      "name": "note_network",
+      "value": "请在桌面端选择与手机相同的网络。首次使用需要信任平台证书。"
+    },
+    {
+      "name": "note_offline",
+      "value": "内置离线草稿、速查、自测与记忆卡，无需联网。"
+    },
+    {
+      "name": "button_paste",
+      "value": "粘贴配对码"
+    },
+    {
+      "name": "status_clipboard_pasted",
+      "value": "已从剪贴板粘贴配对码。"
+    },
+    {
+      "name": "err_clipboard_empty",
+      "value": "剪贴板为空或不可读取。"
+    }
+  ]
+}

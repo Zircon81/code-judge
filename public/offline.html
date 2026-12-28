@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#0b1220">
+<title>暂时离线 · 程序设计判题平台</title>
+<link rel="stylesheet" href="/css/pwa.css">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="manifest" href="/manifest.webmanifest">
+</head>
+<body class="pwa-offline">
+<main class="pwa-offline-card pwa-desk">
+  <header class="pwa-offline-top">
+    <div class="pwa-offline-brand">
+      <img src="/icons/icon-192.png" width="56" height="56" alt="">
+      <div>
+        <span class="pwa-offline-badge"><i aria-hidden="true"></i>连接不可用</span>
+        <p class="pwa-offline-kicker">程序设计判题平台 · 离线工作台</p>
+      </div>
+    </div>
+    <div class="pwa-offline-actions">
+      <a href="/">重新连接</a>
+      <a href="/admin.html">管理后台</a>
+    </div>
+  </header>
+
+  <section class="pwa-offline-hero">
+    <h1>暂时无法连接平台</h1>
+    <p class="pwa-offline-lead">请检查网络连接，或确认判题服务器正在运行。恢复前可继续使用本机草稿、速查手册、离线自测与记忆卡；联网并登录后还可把离线学习数据同步到本人账号。</p>
+    <ul class="pwa-offline-capabilities" aria-label="离线可用与恢复后可用的功能">
+      <li class="is-on"><strong>离线可用</strong><span>代码草稿 · 速查手册 · 离线自测 · 记忆卡 · 本机备份</span></li>
+      <li><strong>恢复后可用</strong><span>判题提交 · 考试与记录 · AI 助手 · 账号云同步</span></li>
+    </ul>
+  </section>
+
+  <section class="pwa-reconnect" aria-labelledby="pwaReconnectTitle">
+    <div class="pwa-reconnect-head">
+      <h2 id="pwaReconnectTitle">智能重连</h2>
+      <span class="pwa-reconnect-dot" aria-hidden="true"></span>
+    </div>
+    <p id="pwaReconnectStatus" role="status" aria-live="polite">正在查找已保存的服务器…</p>
+    <a id="pwaReconnectLink" class="pwa-reconnect-link" hidden>连接已匹配的服务器</a>
+    <label for="pwaReconnectAddress">备用地址（固定名称或新 IP）</label>
+    <div class="pwa-reconnect-row">
+      <input id="pwaReconnectAddress" type="url" placeholder="https://设备名称.local:4567/" autocomplete="off" spellcheck="false">
+      <button id="pwaReconnectCheck" type="button">匹配服务器</button>
+    </div>
+    <small class="pwa-reconnect-hint">自动重连每 8 秒尝试一次；手动匹配会核验服务器身份，避免连接到错误地址。</small>
+  </section>
+
+  <nav class="pwa-tabs" role="tablist" aria-label="离线工作区">
+    <button id="offlineTabDrafts" class="pwa-tab" type="button" role="tab" data-offline-tab="drafts" aria-controls="panelDrafts" aria-selected="true" title="代码草稿">草稿<span id="offlineTabDraftCount" class="pwa-tab-count">1</span></button>
+    <button id="offlineTabReference" class="pwa-tab" type="button" role="tab" data-offline-tab="reference" aria-controls="panelReference" aria-selected="false" tabindex="-1" title="速查手册">速查</button>
+    <button id="offlineTabQuiz" class="pwa-tab" type="button" role="tab" data-offline-tab="quiz" aria-controls="panelQuiz" aria-selected="false" tabindex="-1" title="离线自测">自测</button>
+    <button id="offlineTabCards" class="pwa-tab" type="button" role="tab" data-offline-tab="cards" aria-controls="panelCards" aria-selected="false" tabindex="-1" title="记忆卡">闪卡</button>
+    <button id="offlineTabSync" class="pwa-tab" type="button" role="tab" data-offline-tab="sync" aria-controls="panelSync" aria-selected="false" tabindex="-1" title="数据与同步">同步<span id="offlineTabSyncDot" class="pwa-sync-dot" hidden></span></button>
+  </nav>
+
+  <section id="panelDrafts" class="pwa-panel" role="tabpanel" aria-labelledby="offlineTabDrafts">
+    <div class="pwa-desk-drafts">
+      <aside class="pwa-draft-side">
+        <div class="pwa-draft-side-head">
+          <strong>我的草稿</strong>
+          <span id="offlineDraftCount" class="pwa-count">1 份</span>
+        </div>
+        <input id="offlineDraftSearch" class="pwa-input pwa-draft-search" type="search" placeholder="搜索草稿…" aria-label="搜索草稿" autocomplete="off">
+        <div id="offlineDraftList" class="pwa-draft-list" role="list"></div>
+        <button id="offlineNew" type="button" class="pwa-btn pwa-draft-new">＋ 新建草稿</button>
+      </aside>
+
+      <div class="pwa-draft-main">
+        <div class="pwa-draft-toolbar">
+          <input id="offlineTitle" class="pwa-input pwa-title-input" type="text" maxlength="40" placeholder="草稿标题（默认取首行）" aria-label="草稿标题" autocomplete="off">
+          <label class="pwa-inline-field" for="offlineLanguage">语言
+            <select id="offlineLanguage"><option value="python">Python</option><option value="cpp">C++</option><option value="c">C</option><option value="text">纯文本</option></select>
+          </label>
+          <label class="pwa-inline-field" for="offlineTemplate">模板
+            <select id="offlineTemplate"><option value="">从模板新建…</option></select>
+          </label>
+        </div>
+
+        <div class="pwa-draft-editor" id="offlineEditor">
+          <pre class="pwa-code-lines" id="offlineLineNumbers" aria-hidden="true">1</pre>
+          <textarea id="offlineCode" class="pwa-code-input" rows="14" spellcheck="false" autocomplete="off" autocapitalize="off" wrap="off" aria-label="代码或笔记" placeholder="在此输入代码或笔记…（支持 Tab 缩进、Ctrl/⌘+S 保存、拖入文件导入）"></textarea>
+        </div>
+
+        <div class="pwa-draft-bar">
+          <span id="offlineDraftMeta" class="pwa-draft-meta-text" aria-live="off">0 字 · 1 行 · 尚未保存到本机</span>
+          <div class="pwa-draft-buttons">
+            <button id="offlineImport" type="button" class="pwa-btn">导入文件</button>
+            <input id="offlineImportFile" type="file" multiple accept=".c,.h,.cpp,.cc,.cxx,.py,.txt,.md,.json" hidden>
+            <button id="offlineCopy" type="button" class="pwa-btn">复制一份</button>
+            <button id="offlineSave" type="button" class="pwa-btn is-primary">保存到本机</button>
+            <button id="offlineDownload" type="button" class="pwa-btn">下载文件</button>
+            <button id="offlineClear" type="button" class="pwa-btn">清空内容</button>
+            <button id="offlineDelete" type="button" class="pwa-btn is-danger">删除草稿</button>
+          </div>
+        </div>
+        <p id="offlineStatus" class="pwa-draft-status" role="status" aria-live="polite">草稿自动保存在当前设备，不会提交到服务器。</p>
+      </div>
+    </div>
+  </section>
+
+  <section id="panelReference" class="pwa-panel" role="tabpanel" aria-labelledby="offlineTabReference" hidden>
+    <div class="pwa-ref-toolbar">
+      <input id="offlineRefSearch" class="pwa-input" type="search" placeholder="搜索语法、函数、复杂度或报错…" aria-label="搜索速查内容" autocomplete="off">
+      <span id="offlineRefCount" class="pwa-count" aria-live="polite"></span>
+    </div>
+    <div id="offlineRefChips" class="pwa-chips" role="group" aria-label="速查分类"></div>
+    <p id="offlineRefStatus" class="pwa-sr" role="status" aria-live="polite"></p>
+    <div id="offlineRefList" class="pwa-ref-list"></div>
+  </section>
+
+  <section id="panelQuiz" class="pwa-panel" role="tabpanel" aria-labelledby="offlineTabQuiz" hidden>
+    <div id="offlineQuiz" class="pwa-quiz"></div>
+  </section>
+
+  <section id="panelCards" class="pwa-panel" role="tabpanel" aria-labelledby="offlineTabCards" hidden>
+    <div id="offlineCards" class="pwa-cards"></div>
+  </section>
+
+  <section id="panelSync" class="pwa-panel" role="tabpanel" aria-labelledby="offlineTabSync" hidden>
+    <div id="offlineSync" class="pwa-sync"></div>
+  </section>
+
+  <p class="pwa-offline-note">你的账号数据保留在服务器上。离线状态下无法提交正式判题或进行考试操作；离线草稿、自测成绩、错题本、记忆卡与同步标记保存在当前设备浏览器，可在「同步」页导出备份或联网登录后同步到本人账号。</p>
+</main>
+<script type="module" src="/js/offline-workspace.js"></script>
+<script type="module" src="/js/offline-study.js"></script>
+<script type="module" src="/js/offline-cards.js"></script>
+<script type="module" src="/js/offline-sync.js"></script>
+</body>
+</html>

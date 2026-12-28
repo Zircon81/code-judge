@@ -1,0 +1,103 @@
+/**
+ * Python 解释器探测：不能依赖服务进程的 PATH。
+ *
+ * 这次的问题就是这样：命令行里 `python --version` 正常，
+ * 但从启动器拉起的服务进程 PATH 是旧的，于是判题报 `spawn python ENOENT`。
+ *
+ *   ① 正常 PATH 下能探测到，且是绝对路径
+ *   ② **把 Python 从 PATH 里删掉**，仍能探测到（走常见安装位置）
+ *   ③ 删掉 PATH 后仍能正常执行代码
+ *   ④ 完全找不到时的提示是可读的中文，不是 spawn xxx ENOENT
+ * 用法：node tools/check-python-detect.js
+ */
+import { spawn } from 'node:child_process';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const judgeUrl = 'file://' + path.join(ROOT, 'server', 'judge.js').replace(/\\/g, '/');
+
+const out = {};
+
+// ① 正常环境
+{
+  const j = await import(judgeUrl);
+  const py = await j.detectPython();
+  out.normal = {
+    found: !!py,
+    isAbsolute: py ? path.isAbsolute(py.cmd) : false,
+    version: py?.version || null,
+    source: py?.source || null,
+    pathHasPython: (process.env.PATH || '').split(';').some(p => /python/i.test(p)),
+  };
+}
+
+// ②③ 把 PATH 里的 Python 目录删掉，重新加载模块（缓存要清）
+{
+  const original = process.env.PATH;
+  process.env.PATH = original.split(';')
+    .filter(p => !/python/i.test(p))
+    .join(';');
+
+  // 加随机参数绕过 ESM 模块缓存，拿到一份全新的模块实例
+  const j = await import(judgeUrl + '?fresh=' + Date.now());
+  const py = await j.detectPython();
+  out.withoutPath = {
+    found: !!py,
+    isAbsolute: py ? path.isAbsolute(py.cmd) : false,
+    source: py?.source || null,
+    pathStillHasPython: process.env.PATH.split(';').some(p => /python/i.test(p)),
+  };
+
+  const r = await j.runPython('print(7 * 6)', '');
+  out.runWithoutPath = {
+    exit: r.exit,
+    stdout: String(r.out).trim(),
+    err: String(r.err).slice(0, 80),
+  };
+
+  // 更关键的一条：/judge 实际走的是 runtime.js 的 prepare/run，不是 runPython。
+  // 之前只修了 judge.js，这一步仍然用裸命令名，所以线上照旧报 ENOENT。
+  const rt = await import(judgeUrl.replace('judge.js', 'runtime.js') + '?fresh=' + Date.now());
+  const prepared = await rt.prepare('python', 'print(7 * 6)', { timeoutMs: 8000 });
+  const rr = await prepared.run('');
+  await prepared.cleanup();
+
+  out.runtimeWithoutPath = {
+    compileError: !!prepared.compileError,
+    exit: rr.exit,
+    stdout: String(rr.out).trim(),
+    err: String(rr.err).slice(0, 100),
+  };
+
+  const langs = await rt.availableLanguages();
+  out.langListWithoutPath = langs.find(l => l.id === 'python');
+
+  process.env.PATH = original;
+}
+
+// ④ 找不到时的提示：直接调 runPython 但把探测结果清掉做不到，
+// 这里改成检查代码里是否还有 "spawn xxx ENOENT" 这种裸输出
+{
+  const fs = await import('node:fs');
+  const src = fs.readFileSync(path.join(ROOT, 'server', 'judge.js'), 'utf8');
+  out.hints = {
+    hasFriendlyMissing: /找不到 Python 解释器/.test(src),
+    hasFriendlyEnoent: /重启服务会重新探测/.test(src),
+    noRawSpawnError: !/err:\s*'[^']*spawn/i.test(src),
+  };
+}
+
+out.summary = {
+  detectsWithoutPath: out.withoutPath.found,
+  usesAbsolutePath: out.withoutPath.isAbsolute,
+  runsWithoutPath: out.runWithoutPath.exit === 0 && out.runWithoutPath.stdout === '42',
+  // 这两条才是 /judge 的真实路径
+  runtimeRunsWithoutPath: !out.runtimeWithoutPath.compileError
+    && out.runtimeWithoutPath.exit === 0
+    && out.runtimeWithoutPath.stdout === '42',
+  langListReadyWithoutPath: !!out.langListWithoutPath?.ready,
+  friendlyMessages: out.hints.hasFriendlyMissing && out.hints.hasFriendlyEnoent,
+};
+
+console.log(JSON.stringify(out, null, 1));

@@ -1,0 +1,170 @@
+[
+  {
+    "key": "basics",
+    "name": "基础语法与输入输出",
+    "icon": "🔤",
+    "level": "入门",
+    "description": "变量、运算、分支、格式化输出。所有后续专题的地基。"
+  },
+  {
+    "key": "strings",
+    "name": "字符串处理",
+    "icon": "🔡",
+    "level": "入门 → 进阶",
+    "description": "遍历、切片、计数、反转、压缩，以及常见的字符串判定。"
+  },
+  {
+    "key": "lists",
+    "name": "列表与序列",
+    "icon": "📋",
+    "level": "入门 → 进阶",
+    "description": "遍历、统计、切片、排序、双指针，列表是最常用的数据结构。"
+  },
+  {
+    "key": "dicts",
+    "name": "字典与集合",
+    "icon": "🗂️",
+    "level": "进阶",
+    "description": "哈希计数、去重、交并差，把「找东西」从 O(n) 降到 O(1)。"
+  },
+  {
+    "key": "functions",
+    "name": "函数与递归",
+    "icon": "🔁",
+    "level": "进阶",
+    "description": "封装、参数与返回值、递归三要素、记忆化，以及常用数学函数。"
+  },
+  {
+    "key": "algorithms",
+    "name": "算法入门",
+    "icon": "⚙️",
+    "level": "进阶 → 挑战",
+    "description": "排序、查找、双指针、前缀和、贪心与模拟，面试与机考高频。"
+  },
+  {
+    "key": "advanced",
+    "name": "进阶算法",
+    "icon": "⚙️",
+    "level": "进阶",
+    "description": "栈、二分、线性递推、区间合并、动态规划——把常见套路练一遍。"
+  },
+  {
+    "key": "datastruct",
+    "name": "数据结构",
+    "icon": "🧱",
+    "level": "进阶",
+    "description": "栈、队列、堆、并查集、单调栈——把常用结构用在真正的题目上。"
+  },
+  {
+    "key": "dp",
+    "name": "动态规划",
+    "icon": "🧮",
+    "level": "进阶",
+    "description": "背包、区间 DP、线性递推——把「状态 + 转移」这套思路练熟。"
+  },
+  {
+    "key": "graph",
+    "name": "图论",
+    "icon": "🕸️",
+    "level": "进阶",
+    "description": "BFS / Dijkstra / 拓扑排序 / 最小生成树 / 强连通分量——图的常见套路。"
+  },
+  {
+    "key": "math",
+    "name": "数学",
+    "icon": "🔢",
+    "level": "进阶",
+    "description": "素数、快速幂、进制、溢出——公式不难，细节容易错。"
+  },
+  {
+    "key": "simulation",
+    "name": "模拟与实现",
+    "icon": "🧩",
+    "level": "进阶",
+    "description": "日期、矩阵、表达式、排序——没有巧妙算法，考的是把规则写对。"
+  },
+  {
+    "key": "search",
+    "name": "搜索与回溯",
+    "icon": "🔍",
+    "level": "进阶",
+    "description": "DFS、全排列、组合、剪枝——把「枚举所有可能」写对且不超时。"
+  },
+  {
+    "key": "greedy",
+    "name": "贪心",
+    "icon": "⚡",
+    "level": "进阶",
+    "description": "排序后按某种顺序取——难点是证明「为什么这样选一定对」。"
+  },
+  {
+    "key": "strplus",
+    "name": "字符串进阶",
+    "icon": "🔤",
+    "level": "进阶",
+    "description": "哈希、KMP、区间 DP、大数——超出「反转和统计」的那一层。"
+  },
+  {
+    "key": "bitwise",
+    "name": "位运算",
+    "icon": "🔣",
+    "level": "进阶",
+    "description": "异或消对、lowbit、掩码枚举——把二进制当成工具而不是知识点。"
+  },
+  {
+    "key": "dsu",
+    "name": "并查集",
+    "icon": "🔗",
+    "level": "进阶",
+    "description": "合并与查询、带权关系、行列建模——一条路径压缩走天下。"
+  },
+  {
+    "key": "scenario",
+    "name": "综合模拟",
+    "icon": "🏢",
+    "level": "挑战",
+    "description": "真实业务规则 + 长题面。没有单一算法，考的是把规则一条不漏地实现对。"
+  },
+  {
+    "key": "oop",
+    "name": "面向对象程序设计",
+    "icon": "🧩",
+    "level": "挑战",
+    "description": "封装与状态管理、继承与多态、对象复制与协作、树形组合。"
+  },
+  {
+    "key": "classes",
+    "name": "类",
+    "icon": "📦",
+    "level": "挑战",
+    "description": "构造与封装、对象池与生命周期、版本复制、回滚与查询。"
+  },
+  {
+    "key": "trees",
+    "name": "树上算法",
+    "icon": "🌳",
+    "level": "挑战",
+    "description": "子树统计、换根与路径优化"
+  },
+  {
+    "key": "geometry",
+    "name": "计算几何",
+    "icon": "📐",
+    "level": "挑战",
+    "description": "凸包、叉积与边界处理"
+  },
+  {
+    "key": "combinatorics",
+    "name": "组合计数",
+    "icon": "🎲",
+    "level": "挑战",
+    "description": "容斥、排列与模运算"
+  },
+  {
+    "key": "games",
+    "name": "博弈论",
+    "icon": "♟",
+    "level": "挑战",
+    "description": "必胜策略、局面分析与博弈值"
+  }
+]

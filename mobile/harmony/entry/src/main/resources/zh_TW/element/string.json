@@ -1,0 +1,132 @@
+{
+  "string": [
+    {
+      "name": "app_name",
+      "value": "Code Judge"
+    },
+    {
+      "name": "permission_camera_reason",
+      "value": "用於掃描桌面端配對 QR Code、拍攝辨識題目"
+    },
+    {
+      "name": "permission_microphone_reason",
+      "value": "用於語音提問與課堂語音輸入"
+    },
+    {
+      "name": "permission_photo_read_reason",
+      "value": "用於從相簿選擇 QR Code 或題庫圖片"
+    },
+    {
+      "name": "permission_photo_write_reason",
+      "value": "用於儲存平台匯出的圖片與截圖"
+    },
+    {
+      "name": "permission_location_reason",
+      "value": "用於尋找並連線同一區域網路內的評測伺服器"
+    },
+    {
+      "name": "title_connect",
+      "value": "連接判題平台"
+    },
+    {
+      "name": "status_hint",
+      "value": "貼上桌面配對碼，或掃描伺服器 QR Code。"
+    },
+    {
+      "name": "status_invalid_pair",
+      "value": "這不是有效的 Code Judge 配對碼。"
+    },
+    {
+      "name": "status_scan_cancel",
+      "value": "掃碼已取消，可直接貼上配對碼。"
+    },
+    {
+      "name": "status_check_fields",
+      "value": "請檢查伺服器識別碼與區域網路位址。"
+    },
+    {
+      "name": "status_searching",
+      "value": "正在尋找伺服器並驗證憑證…"
+    },
+    {
+      "name": "status_unreachable",
+      "value": "無法連線，請檢查網路、配對碼或伺服器憑證。"
+    },
+    {
+      "name": "status_connect_failed",
+      "value": "連線失敗，請檢查網路後重試。"
+    },
+    {
+      "name": "status_disconnected",
+      "value": "連線中斷，請檢查網路後重試。"
+    },
+    {
+      "name": "status_returned",
+      "value": "已返回連線設定。"
+    },
+    {
+      "name": "status_offline_failed",
+      "value": "離線工作台載入失敗，請返回重試。"
+    },
+    {
+      "name": "loading_platform",
+      "value": "正在載入平台…"
+    },
+    {
+      "name": "loading_offline",
+      "value": "正在載入離線工作台…"
+    },
+    {
+      "name": "label_pair",
+      "value": "配對碼或伺服器識別碼"
+    },
+    {
+      "name": "hint_pair",
+      "value": "CJ1:… 或 24 位識別碼"
+    },
+    {
+      "name": "label_address",
+      "value": "區域網路位址（選填）"
+    },
+    {
+      "name": "hint_address",
+      "value": "留空自動尋找"
+    },
+    {
+      "name": "button_connecting",
+      "value": "正在連線…"
+    },
+    {
+      "name": "button_connect",
+      "value": "連線平台"
+    },
+    {
+      "name": "button_scan",
+      "value": "掃碼或從相簿匯入"
+    },
+    {
+      "name": "button_offline",
+      "value": "離線工作台"
+    },
+    {
+      "name": "note_network",
+      "value": "請在桌面端選擇與手機相同的網路。首次使用需要信任平台憑證。"
+    },
+    {
+      "name": "note_offline",
+      "value": "內建離線草稿、速查、自測與記憶卡，無需連網。"
+    },
+    {
+      "name": "button_paste",
+      "value": "貼上配對碼"
+    },
+    {
+      "name": "status_clipboard_pasted",
+      "value": "已從剪貼簿貼上配對碼。"
+    },
+    {
+      "name": "err_clipboard_empty",
+      "value": "剪貼簿是空的或無法讀取。"
+    }
+  ]
+}

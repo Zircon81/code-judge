@@ -1,0 +1,37 @@
+Code Judge Desktop Client — Software License and Terms of Use
+
+Publisher: Zircon81
+Version: 0.10.8
+Platform: Windows 10 / 11 (x64)
+
+1. Acceptance of Terms
+By installing, copying, or using this software you acknowledge that you have read and agree to these terms. If you do not agree, exit the installer and delete any copied files.
+
+2. License Grant
+1. Code Judge Desktop Client (the "Software") connects to and manages a Code Judge programming-judge platform on your local network and provides the built-in offline workbench and device pairing features.
+2. The Software is free to install and use for individuals, schools, and educational institutions. Unmodified complete installers may be copied and distributed within an institution for teaching and deployment purposes.
+3. Without the publisher's written permission, you may not resell the Software, reverse engineer it, remove its digital signature, or redistribute it with the publisher identity altered.
+
+3. Data and Privacy
+1. The Software is a local-first tool. Server identities, connection history, aliases, preferences, and diagnostics are stored in your local user profile and are not uploaded automatically to any third-party server.
+2. The Software contacts only the LAN addresses you specify when connecting or running diagnostics. Diagnostics, server profile exports, and verification notes are generated only when you explicitly trigger them.
+3. The Software does not collect personal identity information, contains no advertising components, and performs no background telemetry.
+
+4. Third-Party Components
+1. The Software is built with Tauri and the system WebView2 runtime. The installer bundles Microsoft's official WebView2 offline installer, which is used only when the runtime is missing from the system.
+2. The Software may include or invoke open-source components (including but not limited to Tauri, Rust libraries, Pyodide, Clang WASM, OCR, and offline workbench components). Those components remain under their respective open-source licenses and copyrights held by their original authors.
+3. The embedded CA certificate, publisher certificate, and verification notes are provided solely to verify server identity and program signatures; they do not change operating-system security policies.
+
+5. Installation and Uninstallation
+1. The installer installs per-user under your local app data (%LOCALAPPDATA%\Code Judge) by default. It does not write to system directories or modify system services, firewall rules, or hosts.
+2. You may choose to create desktop, Start menu, and offline workbench shortcuts and to enable start-on-sign-in in the system tray. The uninstaller confirmation page lets you choose whether to delete application data.
+3. Uninstall removes program files, shortcuts, uninstall registry entries, and the startup entry created by the Software. Whether locally saved question data, server profiles, and similar files are kept depends on the uninstall options you select.
+
+6. Disclaimer of Warranty and Liability
+1. The Software is provided "AS IS" without warranty of any kind, express or implied, including but not limited to merchantability, fitness for a particular purpose, and non-infringement.
+2. To the maximum extent permitted by applicable law, the publisher is not liable for any direct, indirect, incidental, or consequential damages arising from the use of or inability to use the Software.
+3. Verify the source and SHA-256 checksum of any installer before use. Back up exam, assessment, and grade data according to your school's or institution's policies.
+
+7. Miscellaneous
+1. Matters not covered by these terms are governed by the laws of the People's Republic of China.
+2. Updated terms are published with new installer releases. Continued use of a new version constitutes acceptance of the updated terms.

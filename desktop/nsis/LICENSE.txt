@@ -1,0 +1,79 @@
+﻿Code Judge 桌面客户端软件许可与使用协议
+
+发布者 Publisher：Zircon81
+适用版本 Version：0.10.8
+适用平台 Platform：Windows 10 / 11 (x64)
+
+一、协议确认
+安装、复制或使用本软件即表示您已阅读并同意本协议。如不同意，请退出安装程序并删除已复制的文件。
+
+二、授权范围
+1. Code Judge 桌面客户端（以下简称“本软件”）用于连接、管理局域网内的 Code Judge 程序设计判题平台，并可使用内置离线工作台与设备配对功能。
+2. 本软件允许个人、学校及教育机构免费安装和使用；允许为教学与部署目的在机构内部复制与分发未修改的完整安装包。
+3. 未经发布者书面许可，不得将本软件用于商业转售、反向工程、去除签名或篡改发布者标识后重新分发。
+
+三、数据与隐私
+1. 本软件为本地优先工具。服务器标识、连接记录、别名、偏好设置与诊断信息保存在本机用户目录中，不会自动上传至任何第三方服务器。
+2. 本软件仅在您连接或诊断时访问您指定的局域网地址；运行诊断、导出档案与保存校验说明均由您主动触发。
+3. 本软件不收集个人身份信息，不包含广告组件，不进行后台遥测。
+
+四、第三方组件
+1. 本软件基于 Tauri 与系统 WebView2 运行时构建，安装包内置微软官方 WebView2 离线安装器（仅在系统缺少运行时才启用）。
+2. 本软件可能内置或调用开源组件（包括但不限于 Tauri、Rust 相关库、Pyodide、Clang WASM、OCR 与离线工作台组件）；相关组件遵循其各自的开源许可，其版权归原作者所有。
+3. 内置 CA 证书、发布者证书与校验说明仅用于核对服务器身份与程序签名，不改变操作系统安全策略。
+
+五、安装与卸载
+1. 安装程序默认安装到当前用户的本地应用目录（%LOCALAPPDATA%\Code Judge），不写入系统目录，不改动系统服务、防火墙或 hosts。
+2. 您可选择创建桌面快捷方式、开始菜单快捷方式、离线工作台快捷方式与开启开机自动启动（托盘运行）；卸载时可在确认页选择是否删除应用数据。
+3. 卸载程序将移除本软件写入的程序文件、快捷方式、注册表卸载信息与开机启动项；用户主动保存的题库数据、服务器档案等本地文件是否删除以卸载选项为准。
+
+六、免责声明
+1. 本软件按“现状”提供，不附带任何明示或暗示的担保，包括但不限于适销性、特定用途适用性及不侵权担保。
+2. 在适用法律允许的最大范围内，发布者不对因使用或无法使用本软件导致的任何直接、间接、附带或后果性损失承担责任。
+3. 您在安装与使用本软件时应自行核对安装包来源与 SHA-256 校验值；涉及考试、评测与成绩记录的数据请按学校或机构规定做好备份。
+
+七、其他
+1. 本协议未尽事宜适用中华人民共和国法律。
+2. 本协议如有更新，随新版本安装包一并发布；继续使用新版本即视为接受更新后的协议。
+
+================================================================
+English
+================================================================
+
+Code Judge Desktop Client — Software License and Terms of Use
+
+Publisher: Zircon81
+Version: 0.10.8
+Platform: Windows 10 / 11 (x64)
+
+1. Acceptance of Terms
+By installing, copying, or using this software you acknowledge that you have read and agree to these terms. If you do not agree, exit the installer and delete any copied files.
+
+2. License Grant
+1. Code Judge Desktop Client (the "Software") connects to and manages a Code Judge programming-judge platform on your local network and provides the built-in offline workbench and device pairing features.
+2. The Software is free to install and use for individuals, schools, and educational institutions. Unmodified complete installers may be copied and distributed within an institution for teaching and deployment purposes.
+3. Without the publisher's written permission, you may not resell the Software, reverse engineer it, remove its digital signature, or redistribute it with the publisher identity altered.
+
+3. Data and Privacy
+1. The Software is a local-first tool. Server identities, connection history, aliases, preferences, and diagnostics are stored in your local user profile and are not uploaded automatically to any third-party server.
+2. The Software contacts only the LAN addresses you specify when connecting or running diagnostics. Diagnostics, server profile exports, and verification notes are generated only when you explicitly trigger them.
+3. The Software does not collect personal identity information, contains no advertising components, and performs no background telemetry.
+
+4. Third-Party Components
+1. The Software is built with Tauri and the system WebView2 runtime. The installer bundles Microsoft's official WebView2 offline installer, which is used only when the runtime is missing from the system.
+2. The Software may include or invoke open-source components (including but not limited to Tauri, Rust libraries, Pyodide, Clang WASM, OCR, and offline workbench components). Those components remain under their respective open-source licenses and copyrights held by their original authors.
+3. The embedded CA certificate, publisher certificate, and verification notes are provided solely to verify server identity and program signatures; they do not change operating-system security policies.
+
+5. Installation and Uninstallation
+1. The installer installs per-user under your local app data (%LOCALAPPDATA%\Code Judge) by default. It does not write to system directories or modify system services, firewall rules, or hosts.
+2. You may choose to create desktop, Start menu, and offline workbench shortcuts and to enable start-on-sign-in in the system tray. The uninstaller confirmation page lets you choose whether to delete application data.
+3. Uninstall removes program files, shortcuts, uninstall registry entries, and the startup entry created by the Software. Whether locally saved question data, server profiles, and similar files are kept depends on the uninstall options you select.
+
+6. Disclaimer of Warranty and Liability
+1. The Software is provided "AS IS" without warranty of any kind, express or implied, including but not limited to merchantability, fitness for a particular purpose, and non-infringement.
+2. To the maximum extent permitted by applicable law, the publisher is not liable for any direct, indirect, incidental, or consequential damages arising from the use of or inability to use the Software.
+3. Verify the source and SHA-256 checksum of any installer before use. Back up exam, assessment, and grade data according to your school's or institution's policies.
+
+7. Miscellaneous
+1. Matters not covered by these terms are governed by the laws of the People's Republic of China.
+2. Updated terms are published with new installer releases. Continued use of a new version constitutes acceptance of the updated terms.

@@ -1,0 +1,1227 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>管理后台 · 程序设计判题平台</title>
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="css/base.css">
+<link rel="stylesheet" href="css/experience.css">
+  <link rel="stylesheet" href="css/question-bank.css">
+  <link rel="stylesheet" href="css/records.css">
+  <link rel="stylesheet" href="css/authoring.css">
+  <!-- KaTeX：题目预览里的数学公式排版（本地打包，不接 CDN） -->
+  <link rel="stylesheet" href="vendor/katex/katex.min.css">
+  <script>
+    /* 在 CSS 生效前就把主题定下来，否则深色用户会先看到一帧白屏。
+       不是模块，不能延后执行。 */
+    (function () {
+      try {
+        var saved = localStorage.getItem('pyexam_theme');
+        var theme = (saved === 'light' || saved === 'dark')
+          ? saved
+          : (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+        document.documentElement.dataset.theme = theme;
+      } catch (e) {
+        document.documentElement.dataset.theme = 'light';
+      }
+    })();
+  </script>
+<link rel="stylesheet" href="css/statement.css">
+<link rel="manifest" href="/manifest.webmanifest">
+<meta name="theme-color" content="#0f172a">
+<link rel="apple-touch-icon" href="/icons/icon-192.png">
+<link rel="stylesheet" href="css/pwa.css">
+</head>
+<body>
+
+<!-- admin-header：三栏布局，标题绝对居中（见 base.css） -->
+<header class="site-header admin-header">
+    <button id="navToggle" class="nav-toggle" type="button" aria-label="打开菜单" aria-expanded="false" aria-controls="adminNav">
+      <span class="nav-toggle-bar"></span>
+      <span class="nav-toggle-bar"></span>
+      <span class="nav-toggle-bar"></span>
+    </button>
+  <div class="brand">
+    <h1 class="brand-title">管理后台</h1>
+  </div>
+  <div class="header-status">
+    <!--
+      通知中心。和前台是同一套（notify-ui.js）——
+      后台原来只有 `say()` 那种「屏幕中间一行绿字，4 秒消失」，
+      失败了要盯着看才不错过，也没法事后回查。
+    -->
+    <button id="notifyBtn" class="btn small ico notify-bell" type="button"
+            title="通知" aria-label="通知" aria-haspopup="dialog" aria-expanded="false"
+            data-unread="0">◔</button>
+    <!-- 手动刷新：自动刷新 5/15 秒一次，但收卷、改题之后想立刻看到结果 -->
+    <button id="reloadBtn" class="btn small ico" type="button"
+            title="立即刷新数据" aria-label="刷新">⟳</button>
+    <button type="button" class="btn small btn-icon" id="quickJump" title="快速跳转（Ctrl / ⌘ + K）" aria-label="快速跳转" aria-keyshortcuts="Control+K Meta+K" aria-haspopup="dialog">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
+      </button>
+      <button id="themeBtn" class="btn small ico" type="button" title="切换深色 / 浅色主题" aria-label="切换主题">◐</button>
+    <!-- 点它打开账号详情：昵称可改，用户名是登录凭据不可改 -->
+    <button id="userBadge" class="user-badge" type="button"
+            aria-haspopup="dialog" aria-expanded="false"
+            title="账号详情">　</button>
+    <a class="btn small" href="/">返回主页</a>
+    <button id="logoutBtn" class="btn small btn-quiet" type="button">退出</button>
+  </div>
+</header>
+
+<div class="admin-shell">
+  <nav id="adminNav" class="admin-nav" aria-label="后台导航">
+    <button id="navClose" class="nav-close" type="button" aria-label="关闭菜单">关闭</button>
+
+    <p class="nav-group">总览</p>
+    <button type="button" class="nav-item" data-view="overview">概览</button>
+    <button type="button" class="nav-item" data-view="ranking">排行榜</button>
+
+    <p class="nav-group">题库</p>
+    <button type="button" class="nav-item" data-view="questions">题库</button>
+    <button type="button" class="nav-item" data-view="edit">编辑题目</button>
+    <button type="button" class="nav-item" data-view="import">批量导入</button>
+    <button type="button" class="nav-item" data-view="knowledge">知识库</button>
+
+    <p class="nav-group">考试</p>
+    <button type="button" class="nav-item" data-view="publish">发布考试</button>
+    <button type="button" class="nav-item" data-view="exams">考试记录</button>
+    <button type="button" class="nav-item" data-view="assignments">作业</button>
+
+    <p class="nav-group">用户</p>
+    <button type="button" class="nav-item" data-view="classes">班级</button>
+    <button type="button" class="nav-item" data-view="users">用户</button>
+    <button type="button" class="nav-item" data-view="submissions">最近提交</button>
+
+    <p class="nav-group">系统</p>
+    <button type="button" class="nav-item" data-view="system">系统状态</button>
+    <button type="button" class="nav-item" data-view="audit">操作审计</button>
+    <button type="button" class="nav-item" data-view="watermark">水印反查</button>
+  </nav>
+
+  <div id="navScrim" class="nav-scrim" hidden></div>
+
+  <main id="adminMain">
+    <div class="ux-load ux-cards ux-start" role="status" aria-label="正在加载后台"><div><i></i><i></i><i></i></div><div><i></i><i></i><i></i></div><div><i></i><i></i><i></i></div><div><i></i><i></i><i></i></div><div><i></i><i></i><i></i></div><div><i></i><i></i><i></i></div></div>
+  <section class="card records" data-view="overview">
+    <div class="card-head">
+      <strong>概览</strong>
+      <div class="rec-actions"><span class="hint" id="ovStamp"></span><button type="button" class="btn small" id="ovCustomize" aria-expanded="false" aria-controls="ovPreferences">自定义概览</button></div>
+    </div>
+
+    <!--
+      进行中的考试放在最上面。
+      这是老师进后台最想知道的一件事：现在有没有人在考、还剩多久、还有几个人没交。
+      原来要点进「考试记录」才看得到。
+    -->
+    <div class="rec-actions dash-links">
+      <button type="button" class="btn small" data-go="publish">发布考试</button>
+      <button type="button" class="btn small" data-go="assignments">管理作业</button>
+      <button type="button" class="btn small" data-go="ranking">查看排行榜</button>
+      <button type="button" class="btn small" data-go="watermark">水印反查</button>
+    </div>
+    <div id="ovPreferences" class="ov-preferences" hidden><div id="ovPreferenceFields" role="group" aria-label="概览显示模块"></div><button type="button" class="btn small" id="ovResetPreferences">恢复默认</button><small id="ovPreferenceStatus" role="status"></small></div>
+    <div class="ov-exam" id="ovExam" hidden></div>
+
+    <div class="ov-groups">
+      <div class="ov-group" data-tone="bank">
+        <h3 class="ov-title">题库</h3>
+        <div class="stat-grid" id="ovBank"></div>
+      </div>
+
+      <div class="ov-group" data-tone="user">
+        <h3 class="ov-title">用户</h3>
+        <div class="stat-grid" id="ovUsers"></div>
+      </div>
+
+      <div class="ov-group" data-tone="sub">
+        <h3 class="ov-title">提交</h3>
+        <div class="stat-grid" id="ovSubs"></div>
+        <div class="ov-rate" id="ovRate"></div>
+      </div>
+
+      <!--
+        班级完成率。
+
+        每个班一行：班名 + 三个数（人数 / 近7天活跃 / 平均作业完成率）。
+        有作业数据才有意义 —— 一份作业都没布置过时整组隐藏。
+      -->
+      <div class="ov-group" data-tone="class">
+        <h3 class="ov-title">班级</h3>
+        <div id="ovClasses" class="ov-class-list"></div>
+      </div>
+    </div>
+
+    <!--
+      最近 7 天提交趋势。
+
+      放通栏而不是塞进「提交」那一列 —— 七根柱子在 280px 宽的格子里
+      只能挤成七条线，看不出高低。
+
+      每根柱子分两段：实色是通过的，淡色是未通过。只看总高只能知道
+      「今天很忙」，看不出「忙了但没做对」——后者才是要提醒的。
+    -->
+    <div class="dash-pair">
+    <div class="ov-trend" id="ovTrend" hidden>
+      <div class="ov-trend-head">
+        <span class="ov-trend-label">最近 7 天提交</span>
+        <span class="ov-trend-sum" id="ovTrendSum"></span>
+        <span class="ov-trend-delta" id="ovTrendDelta"></span>
+        <span class="ov-trend-legend">
+          <i class="ov-legend-pass"></i>通过
+          <i class="ov-legend-miss"></i>未通过
+        </span>
+      </div>
+      <div class="ov-trend-bars" id="ovTrendBars"></div>
+      <div id="ovInspect" role="status" class="note"></div>
+      <p class="ov-trend-empty" id="ovTrendEmpty" hidden>
+        最近 7 天没有提交记录。学生做题后这里会出现每天的柱状图。
+      </p>
+    </div>
+    <div class="dash-review">
+      <h3>近期未通过题目</h3>
+      <div id="ovReview"></div>
+    </div>
+    </div>
+  </section>
+
+  <section class="card records" data-view="ranking">
+    <div class="card-head">
+      <strong>排行榜</strong><button class="btn small" type="button" id="rankExport">导出筛选结果</button>
+    </div>
+    <div class="rec-metrics" id="rankMetrics"></div>
+    <div class="filter-bar">
+      <input class="filter-input" type="search" placeholder="搜索昵称或账号" id="rankFilter" aria-label="搜索昵称或账号">
+      <select id="rankClass" class="filter-input filter-select" aria-label="班级"><option value="">全站榜</option></select>
+      <select id="rankRole" class="filter-input filter-select" aria-label="角色"><option value="">全部角色</option><option value="student">学生</option><option value="admin">管理员</option></select>
+      <select id="rankSort" class="filter-input filter-select" aria-label="排序"><option value="">综合排名</option><option value="solved">通过题数</option><option value="submissions">提交次数</option><option value="lastAt">最近提交</option></select>
+      <button class="btn small" type="button" id="rankReset">重置</button><button class="btn small" type="button" id="rankLayout">卡片视图</button><span class="filter-count" id="rankCount" aria-live="polite"></span>
+    </div>
+    <p class="note">总分包含做题、打卡和考试得分。筛选和排序保留原榜名次。</p>
+    <div id="rankTable" class="table-wrap"></div>
+    <div class="rec-pages" hidden><button class="btn small" type="button" id="rankPrevious">上一页</button><span id="rankPage" aria-live="polite"></span><button class="btn small" type="button" id="rankNext">下一页</button></div>
+  </section>
+
+  <section class="card author" data-view="import">
+    <div class="card-head">
+      <div><strong>批量导入题目</strong><p class="note">先预检数据，再写入草稿。通过验收后才能发布。</p></div>
+    </div>
+
+    <div class="author-stats" id="importMetrics"></div>
+    <div id="importDrop" class="author-drop">
+      <strong>拖放 JSON 题库到这里</strong>
+      <span class="note">支持题目数组或包含 questions 的题库文件，也可直接粘贴下方编辑</span>
+    <div class="import-toolbar">
+      <button id="importPickFile" class="btn small" type="button">选择文件…</button>
+      <button id="importTemplateBtn" class="btn small" type="button">导出模板</button>
+      <button id="importExportBtn" class="btn small" type="button">导出题库</button>
+      <button id="importFormatBtn" class="btn small" type="button">填入示例</button>
+      <span id="importFileName" class="import-file"></span>
+      <input id="importFile" type="file" accept=".json,application/json" hidden>
+    </div>
+
+    </div>
+    <div class="author-tools">
+      <button id="importPretty" class="btn small">格式化</button>
+      <button id="importNear" class="btn small">AI 比对现有题库</button>
+      <label><input id="importIssues" type="checkbox"> 仅看异常</label>
+    </div>
+    <div id="importReport" class="author-results" role="status"></div>
+    <div class="import-grid"><div class="field" style="margin-bottom:10px">
+      <label for="importBox">题目 JSON</label>
+      <textarea id="importBox" class="stdin" rows="10" spellcheck="false"
+        placeholder='[{"id":"x01","topic":"basics","chapter":"基础语法与输入输出","title":"示例题","score":10,"tests":[{"input":"1 2","expected":"3"}]}]'></textarea>
+    </div>
+
+    <div class="field"><label>预检清单</label><div id="importRows" class="author-results"></div></div></div>
+    <div class="exam-setup-foot">
+      <button id="importBtn" class="btn judge" type="button">导入</button>
+      <button id="importClearBtn" class="btn" type="button">清空</button>
+      <span id="importStatus" class="status" role="status" hidden></span>
+    </div>
+  </section>
+
+  <section class="card records" data-view="classes">
+    <div class="card-head">
+      <strong>班级</strong>
+      <span class="card-tools">
+        <button id="clsTemplateBtn" class="btn small" type="button" title="下载名单模板（CSV）">导出模板</button>
+        <button id="clsImportBtn" class="btn small" type="button" title="用 CSV 名单批量创建账号和班级">导入名单</button>
+        <button id="clsExportBtn" class="btn small" type="button" title="导出所有班级的成员名单">导出名单</button>
+        <button id="clsNewBtn" class="btn small" type="button">新建班级</button>
+      </span>
+    </div>
+
+    <!-- 名单导入：选 .csv 文件，或先导出模板照着填 -->
+    <div class="cls-form" id="clsImportBox" hidden>
+      <div class="field">
+        <div class="asg-pick-head">
+          <label for="clsImportArea">名单 CSV</label>
+          <button id="clsPickFile" class="btn small" type="button" title="选择 .csv 文件并读入下方预览">选择 .csv 文件</button>
+          <input id="clsFile" type="file" accept=".csv,text/csv,text/plain" hidden>
+        </div>
+        <textarea id="clsImportArea" class="stdin" rows="8" spellcheck="false"
+          placeholder="用户名,姓名,初始密码,班级&#10;zhangsan,张三,abc123,软件1班&#10;lisi,李四,abc123,软件1班"></textarea>
+        <p class="note">「班级」列同名自动归并，不存在的班自动创建；用户名已存在则跳过</p>
+      </div>
+      <div class="asg-actions">
+        <button id="clsImportGo" class="btn small judge" type="button">导入</button>
+        <button id="clsImportCancel" class="btn small btn-quiet" type="button">取消</button>
+      </div>
+    </div>
+
+    <!-- 新建 / 改名共用这一个表单：改名时把 id 记在 dataset 上 -->
+    <div class="cls-form" id="clsForm" hidden>
+      <div class="exam-form">
+        <div class="field">
+          <label for="clsName">班级名称</label>
+          <input id="clsName" type="text" maxlength="30" placeholder="例如：2024级软件工程1班">
+        </div>
+        <div class="field">
+          <label for="clsNote">备注</label>
+          <input id="clsNote" type="text" maxlength="60" placeholder="可选，例如：周三下午上课">
+        </div>
+      </div>
+      <div class="asg-actions">
+        <button id="clsSaveBtn" class="btn small judge" type="button">保存</button>
+        <button id="clsCancelBtn" class="btn small btn-quiet" type="button">取消</button>
+      </div>
+    </div>
+
+    <div class="rec-metrics" id="clsMetrics"></div>
+    <div class="filter-bar">
+      <input class="filter-input" type="search" placeholder="搜索班级、备注、成员账号或昵称" id="clsFilter" aria-label="搜索班级、备注、成员账号或昵称">
+      <select id="clsState" class="filter-input filter-select" aria-label="成员状态"><option value="">全部班级</option><option value="populated">有成员</option><option value="empty">空班级</option></select>
+      <select id="clsSort" class="filter-input filter-select" aria-label="排序"><option value="">默认顺序</option><option value="size">人数从多到少</option><option value="name">班级名称</option></select>
+      <button class="btn small" type="button" id="clsReset">重置</button><button class="btn small" type="button" id="clsLayout">卡片视图</button><span class="filter-count" id="clsCount" aria-live="polite"></span>
+    </div>
+    <div id="clsTable" class="table-wrap rec-cards"></div>
+    <div class="rec-pages" hidden><button class="btn small" type="button" id="clsPrevious">上一页</button><span id="clsPage" aria-live="polite"></span><button class="btn small" type="button" id="clsNext">下一页</button></div>
+
+    <!--
+      成员管理。
+
+      勾选即改本地状态，点「保存成员」才提交差异（added / removed 两组）——
+      每勾一个人发一次请求的话，调一次名单就是几十个请求，
+      而且中途失败会留下半对半错的状态。
+    -->
+    <div class="cls-members" id="clsMembers" hidden>
+      <div class="card-head">
+        <strong id="clsMembersTitle">成员</strong>
+        <span class="hint" id="clsMembersCount"></span>
+      </div>
+
+      <div class="filter-bar">
+        <input id="clsMemberSearch" class="filter-input" type="search"
+               placeholder="搜索账号或昵称…" autocomplete="off" aria-label="搜索学生">
+        <button id="clsMemberAll" class="btn small" type="button">全选</button>
+        <button id="clsMemberNone" class="btn small btn-quiet" type="button">清空</button>
+        <button id="clsMemberSave" class="btn small judge" type="button">保存成员</button>
+        <button id="clsMemberClose" class="btn small btn-quiet" type="button">收起</button>
+      </div>
+
+      <div id="clsMemberList" class="asg-who-list" role="group" aria-label="学生选择"></div>
+    </div>
+
+    <div class="cls-members" id="clsAnalytics" hidden>
+      <div class="card-head">
+        <strong id="clsAnalyticsTitle">学情</strong>
+        <span class="hint" id="clsAnalyticsMeta"></span>
+      </div>
+      <div class="filter-bar">
+        <button id="clsAnalyticsCsv" class="btn small" type="button">导出 CSV</button>
+        <button id="clsAnalyticsClose" class="btn small btn-quiet" type="button">收起</button>
+      </div>
+      <div id="clsAnalyticsBody" class="asg-who-list"></div>
+    </div>
+  </section>
+
+  <section class="card records" data-view="knowledge">
+    <div class="card-head">
+      <strong>知识库</strong>
+      <span class="card-tools kb-admin-tabs" role="group" aria-label="知识库功能">
+        <button id="kbATabManage" class="btn small" type="button" aria-pressed="true">管理资料</button>
+        <button id="kbATabAsk" class="btn small" type="button" aria-pressed="false">知识问答</button>
+        <button id="kbARefresh" class="btn small" type="button">刷新资料</button>
+      </span>
+    </div>
+    <p class="note kb-admin-status" id="kbAStatus" role="status"></p>
+
+    <div id="kbAManage">
+      <div class="kb-admin-layout">
+        <section class="kb-admin-form" aria-labelledby="kbAFormTitle">
+          <h3 id="kbAFormTitle">导入资料</h3>
+          <label class="kb-admin-field">资料名称
+            <input id="kbATitle" class="filter-input" maxlength="120" placeholder="教材、讲义、题解或个人笔记">
+          </label>
+          <label class="kb-admin-field">资料分类
+            <input id="kbACategory" class="filter-input" maxlength="40" placeholder="例如：算法教材、课程讲义">
+          </label>
+          <fieldset class="kb-admin-share">
+            <legend>共享与学期</legend>
+            <label class="kb-admin-check"><input type="checkbox" id="kbAShared"> 发布为共享资料（学生可在知识库检索）</label>
+            <div class="kb-admin-row">
+              <label class="kb-admin-field">学期标签
+                <input id="kbATerm" class="filter-input" maxlength="40" placeholder="例如：2026-2027 第一学期">
+              </label>
+              <label class="kb-admin-field">适用范围
+                <select id="kbAScope" class="filter-input">
+                  <option value="school">全校共享</option>
+                  <option value="classes">指定班级</option>
+                </select>
+              </label>
+            </div>
+            <div id="kbAClassPicker" class="kb-admin-classes" role="group" aria-label="选择适用班级" hidden></div>
+            <small class="note">未选择范围时保持全校共享；指定班级仅该班成员与管理员可见。</small>
+          </fieldset>
+          <label class="kb-admin-field">资料文本
+            <textarea id="kbAText" class="stdin" rows="7" maxlength="30000" placeholder="粘贴资料正文，最多 30000 字"></textarea>
+          </label>
+          <label class="kb-admin-field">或导入文档
+            <input id="kbAFile" type="file" accept=".pdf,.docx,.txt,.md">
+          </label>
+          <small class="note">资料默认仅本人可用。PDF / DOCX 最大 6 MB；文档提取及向量计算均在本站完成。</small>
+          <div class="kb-admin-actions">
+            <button class="btn primary" id="kbASave" type="button">导入并建立索引</button>
+            <button class="btn small" id="kbACancel" type="button" hidden>取消编辑</button>
+          </div>
+        </section>
+
+        <section class="kb-admin-list-panel" aria-labelledby="kbAListTitle">
+          <h3 id="kbAListTitle">资料列表</h3>
+          <div class="kb-admin-filters">
+            <input id="kbAFilter" class="filter-input" type="search" placeholder="搜索资料名称、学期或分类" aria-label="搜索资料">
+            <select id="kbACategoryFilter" class="filter-input filter-select" aria-label="按分类筛选">
+              <option value="">全部分类</option>
+            </select>
+            <span id="kbACount" class="filter-count" aria-live="polite"></span>
+          </div>
+          <div id="kbAList" class="kb-admin-list"></div>
+        </section>
+      </div>
+    </div>
+
+    <div id="kbAAsk" hidden>
+      <div class="kb-admin-ask-grid">
+        <label class="kb-admin-field">检索范围
+          <select id="kbAScopeAsk" class="filter-input">
+            <option value="all">全部可用资料</option>
+            <option value="private">我的资料</option>
+            <option value="shared">共享资料</option>
+            <option value="notes">个人笔记与题解</option>
+            <option value="questions">已发布题目</option>
+          </select>
+        </label>
+        <label class="kb-admin-field">指定资料
+          <select id="kbADocument" class="filter-input">
+            <option value="">不限资料</option>
+          </select>
+        </label>
+        <label class="kb-admin-field">回答强度
+          <select id="kbAStrength" class="filter-input">
+            <option value="light">简洁 · 只给要点</option>
+            <option value="standard" selected>标准 · 引用与结论</option>
+            <option value="deep">深入 · 推导与扩展</option>
+          </select>
+        </label>
+        <label class="kb-admin-field">模型
+          <select id="kbAModel" class="filter-input">
+            <option value="auto">自动调度</option>
+          </select>
+        </label>
+        <label class="kb-admin-field">温度（0～1）
+          <input id="kbATemp" class="filter-input" type="number" min="0" max="1" step="0.05" inputmode="decimal" placeholder="默认">
+        </label>
+        <label class="kb-admin-field">最大 Token（128～3000）
+          <input id="kbAMax" class="filter-input" type="number" min="128" max="3000" step="64" inputmode="numeric" placeholder="默认 1200">
+        </label>
+      </div>
+      <label class="kb-admin-field kb-admin-query">问题
+        <textarea id="kbAQuery" class="stdin" rows="3" maxlength="1000" placeholder="例如：教材中二分查找的边界如何处理？"></textarea>
+      </label>
+      <div class="kb-admin-actions">
+        <button class="btn primary" id="kbAGo" type="button">检索并回答</button>
+        <button class="btn small" id="kbASearch" type="button">仅检索来源</button>
+        <button class="btn small" id="kbACopy" type="button" hidden>复制答复</button>
+      </div>
+      <article class="kb-admin-answer" id="kbAAnswer"></article>
+      <div id="kbASources" class="kb-admin-sources"></div>
+    </div>
+  </section>
+
+  <section class="card records" data-view="users">
+    <div class="card-head">
+      <strong>用户</strong><button class="btn small" type="button" id="userExport">导出筛选结果</button>
+    </div>
+    <div class="rec-metrics" id="userMetrics"></div>
+    <div class="filter-bar">
+      <input id="userFilter" class="filter-input" type="search" placeholder="搜索账号或昵称…"
+             autocomplete="off" aria-label="搜索用户">
+      <select id="userRole" class="filter-input filter-select" aria-label="按角色筛选">
+        <option value="">全部角色</option>
+        <option value="admin">管理员</option>
+        <option value="student">学生</option>
+      </select>
+      <select id="userActive" class="filter-input filter-select" aria-label="按活跃度筛选">
+        <option value="">全部活跃度</option>
+        <option value="week">近 7 天登录过</option>
+        <option value="never">从未登录</option>
+      </select>
+      <select id="userClass" class="filter-input filter-select" aria-label="班级"><option value="">全部班级</option><option value="-">未分班学生</option></select>
+      <select id="userSort" class="filter-input filter-select" aria-label="排序"><option value="">默认顺序</option><option value="createdAt">最近注册</option><option value="lastLoginAt">最近登录</option><option value="username">按账号排序</option></select>
+      <button class="btn small" type="button" id="userReset">重置</button><button class="btn small" type="button" id="userLayout">卡片视图</button><span class="filter-count" id="userCount" aria-live="polite"></span>
+    </div>
+
+    <div class="bulk-bar" id="userBulk" hidden>
+      <span class="bulk-count" id="userBulkCount"></span>
+      <button class="btn small" type="button" data-bulk-user="admin">设为管理员</button>
+      <button class="btn small" type="button" data-bulk-user="student">降为学生</button>
+      <button class="btn small btn-danger" type="button" id="userBulkDelete">删除选中</button>
+      <button class="btn small" type="button" id="userBulkClear">取消选择</button>
+    </div>
+
+    <div id="userTable" class="table-wrap"></div>
+    <div class="rec-pages" hidden><button class="btn small" type="button" id="userPrevious">上一页</button><span id="userPage" aria-live="polite"></span><button class="btn small" type="button" id="userNext">下一页</button></div>
+  </section>
+
+  <section class="card records" data-view="submissions">
+    <div class="card-head">
+      <strong>最近提交</strong>
+      <button type="button" id="subToday" class="btn small">今天</button>
+      <button type="button" id="subWeek" class="btn small">近 7 天</button>
+    </div>
+
+    <div class="rec-metrics" id="subMetrics"></div>
+    <div class="filter-bar">
+      <input id="subFilter" class="filter-input" type="search" placeholder="考生昵称或账号…"
+             autocomplete="off" aria-label="按考生筛选">
+      <input id="subQuestion" class="filter-input filter-narrow" type="search" placeholder="代号或旧题号"
+             autocomplete="off" aria-label="按题号筛选">
+      <select id="subResult" class="filter-input filter-select" aria-label="按结果筛选">
+        <option value="">全部结果</option>
+        <option value="all">仅通过</option>
+        <option value="fail">仅未通过</option>
+      </select>
+      <select id="subScope" class="filter-input filter-select" aria-label="提交来源">
+        <option value="">全部来源</option><option value="practice">练习</option><option value="exam">考试</option>
+      </select>
+      <input id="subSince" class="filter-input" type="date" aria-label="提交起始日期">
+      <input id="subUntil" class="filter-input" type="date" aria-label="提交结束日期">
+      <button id="subReset" class="btn small" type="button">清空筛选</button>
+      <button class="btn small rec-switch" id="subLayout" type="button" aria-pressed="false">卡片视图</button>
+      <span class="filter-count" id="subCount"></span>
+    </div>
+
+    <div id="subTable" class="table-wrap"></div>
+    <div class="rec-pages">
+      <button id="subPrevious" class="btn small" type="button" disabled>上一页</button>
+      <span id="subPage" aria-live="polite"></span>
+      <button id="subNext" class="btn small" type="button" disabled>下一页</button>
+    </div>
+  </section>
+
+  <section class="card bank" data-view="questions" id="questionBank" data-layout="cards">
+    <div class="bank-frame">
+    <div class="bank-heading">
+      <h2>题库 <span id="bankTotal"></span></h2>
+      <button type="button" class="btn small" id="bankExport" title="导出全部筛选结果的题目统计 CSV">导出清单</button>
+      <button type="button" class="btn small" id="bankImport">＋ 批量导入</button>
+    </div>
+    <div class="author-tools">
+      <input class="filter-input" id="bankIntent" maxlength="500" placeholder="按题意跨专题查找，例如：统计能被整除的连续区间" aria-label="题库语义搜索">
+      <button class="btn small" id="bankAI">AI 搜题</button>
+    </div>
+    <div class="author-results" id="bankResults"></div>
+    <div id="bankMetrics" aria-label="全库快捷筛选"></div>
+    <div class="bank-shell">
+      <aside class="bank-nav">
+        <strong>专题目录 <span id="bankTopicCount"></span></strong>
+        <div id="bankTopics"></div>
+      </aside>
+      <div class="bank-content">
+        <div class="bank-heading">
+          <h3 id="bankTitle">全部专题</h3>
+          <span id="qCount" role="status"></span>
+          <div class="bank-switch" role="group" aria-label="显示方式">
+            <button type="button" id="bankCards" aria-pressed="true"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M1 1h5v5H1zM10 1h5v5h-5zM1 10h5v5H1zM10 10h5v5h-5z"/></svg>卡片</button>
+            <button type="button" id="bankList" aria-pressed="false"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M1 2h14v12H1zM1 6h14M1 10h14M6 2v12"/></svg>表格</button>
+          </div>
+        </div>
+        <div class="filter-bar">
+      <input id="qFilter" class="filter-input" type="search" placeholder="搜索代号、旧题号、标题、专题或题型" autocomplete="off" aria-label="搜索题目">
+      <select id="qTopic" class="filter-input filter-select" aria-label="按专题筛选">
+        <option value="">全部专题</option>
+      </select>
+      <select id="qLevel" class="filter-input filter-select" aria-label="按难度筛选">
+        <option value="">全部难度</option>
+        <option value="简单">简单</option>
+        <option value="中等">中等（含偏难）</option>
+        <option value="中等偏难">中等偏难 60%～70%</option>
+        <option value="困难">困难</option>
+        <option value="90">90% 及以上</option>
+      </select>
+      <select id="qState" class="filter-input filter-select" aria-label="按发布状态筛选">
+        <option value="">全部状态</option>
+        <option value="on">已发布</option>
+        <option value="off">未发布</option>
+      </select>
+      <!--
+        排序。
+        「通过率从低到高」是最常用的一个 —— 它直接回答「哪几道题太难」，
+        比按题号翻一遍快得多。
+      -->
+      <select id="qSort" class="filter-input filter-select" aria-label="排序方式">
+        <option value="">默认顺序</option>
+        <option value="difficulty-desc">难度从高到低</option>
+        <option value="difficulty-asc">难度从低到高</option>
+        <option value="refs">引用最多</option>
+        <option value="rate-asc">通过率：低 → 高</option>
+        <option value="rate-desc">通过率：高 → 低</option>
+        <option value="attempts-desc">提交次数：多 → 少</option>
+        <option value="id">题号</option>
+      </select>
+      <button id="qReset" class="btn small" type="button">清空</button>
+      </div>
+    <div class="bank-actions">
+      <label><input id="bankPageCheck" type="checkbox"> 本页</label>
+      <button type="button" id="bankSelect">选择全部筛选结果</button>
+      <label><input id="bankSelected" type="checkbox"> 只看已选</label>
+      <select id="bankSize" class="filter-input" aria-label="每页题数">
+        <option value="12">12 题 / 页</option><option value="24">24 题 / 页</option>
+        <option value="48">48 题 / 页</option><option value="0">显示全部</option>
+      </select>
+    </div>
+
+    <div class="bulk-bar" id="qBulk" hidden>
+      <span class="bulk-count" id="qBulkCount"></span>
+      <button class="btn small" type="button" data-bulk-q="publish">批量发布</button>
+      <button class="btn small" type="button" data-bulk-q="unpublish">批量下架</button>
+      <button class="btn small" type="button" id="qBulkClear">取消选择</button>
+    </div>
+
+    <div id="qTable" class="table-wrap"></div>
+        <nav class="bank-pages" aria-label="题库分页">
+          <button type="button" id="bankPrev" class="btn small">上一页</button>
+          <select id="bankPage" class="filter-input" aria-label="跳转页码"></select>
+          <button type="button" id="bankNext" class="btn small">下一页</button>
+        </nav>
+      </div>
+    </div>
+
+    </div>
+    <!-- 预览浮层独立于响应式布局容器。 -->
+    <div class="q-preview" id="qPreview" hidden>
+      <div class="q-preview-box" role="dialog" aria-modal="true" aria-labelledby="qPreviewTitle">
+        <!--
+          顶栏。
+
+          不放「题目预览」四个字 —— 用户点标题进来，本来就知道在看什么，
+          那四个字只是在占位置。改成「题名 + 题号/难度/分值」，
+          一进来就知道是哪道题。
+
+          关闭做成图标按钮而不是文字按钮：文字按钮在 880px 宽的顶栏右侧
+          显得很重，而它只是个次要动作。
+        -->
+        <div class="q-preview-head">
+          <div class="q-preview-head-main">
+            <strong id="qPreviewTitle">题目预览</strong>
+            <span id="qPreviewSub" class="q-preview-sub"></span>
+          </div>
+          <button type="button" id="bankEarlier" class="btn small">上一题</button>
+          <button type="button" id="bankLater" class="btn small">下一题</button>
+          <button type="button" id="bankEdit" class="btn small">编辑</button>
+          <button id="qPreviewClose" class="q-preview-x" type="button" aria-label="关闭">
+            <svg viewBox="0 0 16 16" width="14" height="14" focusable="false" aria-hidden="true">
+              <path d="M3.5 3.5l9 9M12.5 3.5l-9 9" fill="none" stroke="currentColor"
+                    stroke-width="1.8" stroke-linecap="round"/>
+            </svg>
+          </button>
+        </div>
+        <div id="qPreviewBody" class="q-preview-body"></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="card author" data-view="edit">
+    <div class="card-head">
+      <div><strong>编辑题目</strong><p class="note">维护题面、样例和测试点，保存前可对照学生视图。</p></div>
+      <button id="returnBank" type="button" class="btn small">返回题库</button>
+    </div>
+
+    <div class="author-stats" id="editMetrics"></div>
+    <div class="author-tools">
+      <input type="search" id="findEdit" class="filter-input" placeholder="筛选题号、标题" aria-label="筛选编辑题目">
+      <button type="button" id="editNear" class="btn small">AI 查相似题</button>
+      <button type="button" id="editQuickPreview" class="btn small">对照预览</button>
+      <button type="button" id="editCheck" class="btn small">检查缺项</button>
+    </div>
+    <div id="editAdvice" class="author-results" role="status"></div>
+    <h3 class="author-label">基本信息</h3>
+    <div class="edit-metadata">
+    <div class="field">
+      <label for="editPick">选择题目</label>
+      <select id="editPick"></select>
+    </div>
+
+    <div class="field" style="margin-bottom:10px">
+      <label for="editTitle">题目标题</label>
+      <input id="editTitle" type="text">
+    </div>
+
+    <div class="field" style="max-width:180px;margin-bottom:10px">
+      <label for="editScore">分值</label>
+      <input id="editScore" type="number" min="1" max="1000">
+    </div>
+
+    <div class="field" style="margin-bottom:10px">
+      <label for="editDifficulty">难度（1%～100%）</label>
+      <input id="editDifficulty" type="number" min="1" max="100" step="1" required>
+      <small>1～39 简单，40～59 中等，60～70 中等偏难，71～100 困难。组卷时中等包含中等偏难。</small>
+    </div>
+
+    <div class="field">
+      <label for="editTimeLimit">单点时限 · C/C++（ms）</label>
+      <input id="editTimeLimit" type="number" min="200" max="5000" step="50" required>
+      <small>C/C++ 基准时限，按本题参考解实测设定（默认 800～1050 ms），超时测试点不得分。</small>
+    </div>
+    <div class="field">
+      <label for="editPythonTimeLimit">单点时限 · Python（ms）</label>
+      <input id="editPythonTimeLimit" type="number" min="200" max="5000" step="100" required>
+      <small>Python 单独计启动与运行开销（默认 900 ms 起），不要与 C/C++ 共用。</small>
+    </div>
+    <div class="field">
+      <label for="editMemoryLimit">内存限制 · C/C++（MB）</label>
+      <input id="editMemoryLimit" type="number" min="16" max="512" step="8" required>
+      <small>C/C++ 基准内存，按本题峰值实测收紧（默认 24 MB 起）。</small>
+    </div>
+    <div class="field">
+      <label for="editPythonMemoryLimit">内存限制 · Python（MB）</label>
+      <input id="editPythonMemoryLimit" type="number" min="16" max="512" step="16" required>
+      <small>Python 解释器基线约 27 MB，按峰值实测设定（默认 48 MB 起）。</small>
+    </div>
+
+    </div>
+    <div class="field" style="margin-bottom:10px">
+      <label for="editPublished">发布状态</label>
+      <label class="check-row">
+        <input id="editPublished" type="checkbox">
+        <span>已发布（取消勾选后学生看不到，也判不了这题）</span>
+      </label>
+    </div>
+
+    <h3 class="author-label">题面与样例</h3>
+    <div class="edit-statement">
+      <div class="field edit-wide">
+        <label for="editType">题型（可选）</label>
+        <input id="editType" maxlength="60" placeholder="例如：区间统计">
+      </div>
+      <div class="field edit-wide">
+        <label for="editDesc">题目描述</label>
+        <textarea id="editDesc" rows="5"></textarea>
+      </div>
+      <div class="field edit-wide">
+        <label for="editModel">建模要求（可选）</label>
+        <textarea id="editModel" rows="2"></textarea>
+      </div>
+      <div class="field"><label for="editInputFormat">输入格式</label><textarea id="editInputFormat" rows="3"></textarea></div>
+      <div class="field"><label for="editOutputFormat">输出格式</label><textarea id="editOutputFormat" rows="3"></textarea></div>
+      <div class="field edit-wide"><label for="editLimits">数据范围</label><textarea id="editLimits" rows="2"></textarea></div>
+      <div class="field"><label for="editSampleInput">样例输入</label><textarea id="editSampleInput" rows="3" spellcheck="false"></textarea></div>
+      <div class="field"><label for="editSampleOutput">样例输出</label><textarea id="editSampleOutput" rows="3" spellcheck="false"></textarea></div>
+      <div class="field edit-wide"><label for="editExplanation">样例说明（可选）</label><textarea id="editExplanation" rows="2"></textarea></div>
+    </div>
+    <details class="review-section" id="editProof">
+      <summary>题面预览 · 含未保存的修改</summary>
+      <h3 id="proofTitle"></h3>
+      <div id="proofBody"></div>
+    </details>
+    <details class="review-section">
+      <summary>判题用例</summary>
+      <div class="field">
+        <label for="editTests">判题用例（JSON 数组）</label>
+        <details class="file-panel"><summary>专业判题配置</summary><p class="note">每个用例可设置 checker：exact（默认）、tokens（忽略空白差异）、float（tolerance）、unordered-lines（行顺序不限）、alternatives（outputs 合法输出列表）、custom（code 为 Python 判题器，在 Docker 内读取 JSON 的 input、expected、actual 并输出 AC 或 WA）。同一 group 内全部通过才按 weight 计分。</p><button id="proExample" type="button" class="btn small">查看配置示例</button><pre id="proExampleText" hidden></pre></details>
+        <textarea id="editTests" rows="8" spellcheck="false"></textarea>
+        <span class="note">用例填写 input 和 expected，生成型用例填写 gen 和 expected。</span>
+      </div>
+    </details>
+
+    <details class="review-section">
+      <summary>参考解</summary>
+      <div class="field">
+        <label for="editReferenceLanguage">参考解语言</label>
+        <select id="editReferenceLanguage">
+          <option value="python">Python</option>
+          <option value="c">C</option>
+          <option value="cpp">C++</option>
+        </select>
+        <label for="editReference">参考解代码</label>
+        <textarea id="editReference" rows="8" spellcheck="false"></textarea>
+      </div>
+      <button id="editReferenceSave" class="btn small" type="button">保存参考解</button>
+    </details>
+
+    <div class="exam-setup-foot">
+      <button id="editSave" class="btn judge" type="button">保存</button>
+      <button id="editValidate" class="btn" type="button">验收已保存版本</button>
+      <button id="openJudgeLab" class="btn" type="button">对拍测试</button>
+      <button id="openCodeVerify" class="btn" type="button">执行验证参考代码</button>
+      <button id="editReload" class="btn" type="button">重新载入</button>
+      <span id="editStatus" class="status" role="status" hidden></span>
+    </div>
+  </section>
+
+  <section class="card records" data-view="assignments">
+    <div class="card-head">
+      <strong>作业</strong>
+      <button id="asgNewBtn" class="btn small" type="button">布置作业</button>
+    </div>
+
+    <!-- 发布表单：默认收起，点「布置作业」才展开 -->
+    <div class="asg-form" id="asgForm" hidden>
+      <div class="exam-form">
+        <div class="field">
+          <label for="asgTitle">作业名称</label>
+          <input id="asgTitle" type="text" maxlength="40" placeholder="例如：第 3 章课后练习">
+        </div>
+        <div class="field">
+          <label for="asgDue">截止时间</label>
+          <input id="asgDue" type="datetime-local">
+        </div>
+      </div>
+
+      <!--
+        选题。
+
+        和「按专题勾一下」相比多了两层：
+          · 专题可以展开，看到里面的每道题，单独勾/取消
+          · 顶部实时告诉「已选几题」，随时能一键清空
+
+        手填题号保留着 —— 从别处复制一串 b01,b02 粘贴进来仍然是最快的，
+        按回车会自动换算成勾选，不走「填了题号就忽略专题」那种二选一。
+      -->
+      <div class="field asg-pick-field" style="margin-top:14px">
+        <div class="asg-pick-head">
+          <label>题目</label>
+          <span class="asg-pick-count" id="asgPickCount">已选 0 题</span>
+        </div>
+
+        <div class="asg-pick-toolbar">
+          <input id="asgPickSearch" class="filter-input" type="search"
+                 placeholder="搜索题号、标题、专题、题型或难度" autocomplete="off" aria-label="搜索题目">
+          <input id="asgQuestions" class="filter-input filter-narrow" type="text"
+                 placeholder="题号，逗号分隔" autocomplete="off" aria-label="按题号快速添加"
+                 title="粘贴题号后按回车，会自动勾选对应的题">
+          <button id="asgPickAll" class="btn small" type="button" title="勾选当前列表里的全部题目">全选</button>
+          <button id="asgPickNone" class="btn small btn-quiet" type="button">清空</button>
+        </div>
+
+        <div id="asgPickList" class="asg-pick-list" role="group" aria-label="题目选择"></div>
+      </div>
+
+      <!--
+        布置给谁。
+
+        「全体」是默认 —— 作业最常见的形态就是全班都要做。
+        只有选了「指定」，下面那份名单才生效。
+      -->
+      <div class="field asg-pick-field" style="margin-top:14px">
+        <div class="asg-pick-head">
+          <label>布置给</label>
+          <span class="asg-pick-count" id="asgWhoCount"></span>
+        </div>
+
+        <div class="asg-who-modes" role="radiogroup" aria-label="布置范围">
+          <label class="asg-radio">
+            <input type="radio" name="asgAudience" value="all" checked>
+            <span>全体学生</span>
+          </label>
+          <label class="asg-radio">
+            <input type="radio" name="asgAudience" value="class">
+            <span>按班级</span>
+          </label>
+          <label class="asg-radio">
+            <input type="radio" name="asgAudience" value="pick">
+            <span>指定学生</span>
+          </label>
+        </div>
+
+        <!--
+          班级列表。
+
+          按班级布置存的是班级 id，不是展开后的名单 ——
+          学期中间转进来的人自动就能看到已布置的作业，
+          不用老师手动补发一次。
+        -->
+        <div id="asgClassBox" class="asg-who-box" hidden>
+          <div id="asgClassList" class="asg-class-list" role="group" aria-label="班级选择"></div>
+          <p class="note">按班级布置时，之后加入该班级的学生也会自动看到这份作业</p>
+        </div>
+
+        <div id="asgWhoBox" class="asg-who-box" hidden>
+          <div class="asg-pick-toolbar">
+            <input id="asgWhoSearch" class="filter-input" type="search"
+                   placeholder="搜索账号或昵称…" autocomplete="off" aria-label="搜索学生">
+            <button id="asgWhoAll" class="btn small" type="button">全选</button>
+            <button id="asgWhoNone" class="btn small btn-quiet" type="button">清空</button>
+          </div>
+          <div id="asgWhoList" class="asg-who-list" role="group" aria-label="学生选择"></div>
+        </div>
+      </div>
+
+      <div class="asg-actions">
+        <button id="asgSaveBtn" class="btn small judge" type="button">发布</button>
+        <button id="asgCancelBtn" class="btn small btn-quiet" type="button">取消</button>
+      </div>
+    </div>
+
+    <div class="rec-metrics" id="asgMetrics"></div>
+    <div class="filter-bar">
+      <input type="search" id="asgFilter" class="filter-input" placeholder="搜索作业、班级或学生…" aria-label="搜索作业">
+      <select id="asgState" class="filter-input filter-select" aria-label="作业状态">
+        <option value="">全部状态</option><option value="active">进行中</option><option value="soon">48 小时内截止</option><option value="ended">已截止</option>
+      </select>
+      <select class="filter-input filter-select" id="asgSort" aria-label="排序">
+        <option value="">默认顺序</option><option value="time">最早截止</option>
+        <option value="size">题数从多到少</option></select>
+      <button type="button" class="btn small" id="asgReset">重置</button>
+      <button type="button" class="btn small" id="asgLayout" aria-pressed="false">紧凑表格</button>
+      <span class="filter-count" id="asgCount"></span>
+    </div>
+    <div id="asgTable" class="table-wrap"></div>
+    <div class="rec-pages">
+      <button type="button" class="btn small" id="asgPrevious">上一页</button>
+      <span id="asgPage" aria-live="polite"></span>
+      <button type="button" class="btn small" id="asgNext">下一页</button>
+    </div>
+    <div id="asgDetail" class="exam-detail" hidden></div>
+  </section>
+
+  <section class="card author" data-view="publish">
+    <div class="card-head">
+      <div><strong>发布考试</strong><p class="note">设置考试时间、题目范围与应考人，发布前核对试卷。</p></div>
+    </div>
+
+    <div class="author-stats" id="publishMetrics"></div>
+    <h3 class="author-label">考试安排</h3>
+    <div class="exam-form">
+      <div class="field">
+        <label for="newExamTitle">考试名称</label>
+        <input id="newExamTitle" type="text" value="模拟考试" maxlength="40" placeholder="例如：第 3 章自测">
+      </div>
+      <div class="field">
+        <label for="newExamStart">开始时间（新建时留空，验收后立即开考）</label>
+        <input id="newExamStart" type="datetime-local">
+      </div>
+      <div class="field">
+        <label for="newExamDuration">时长</label>
+        <select id="newExamDuration">
+          <option value="900000">15 分钟</option>
+          <option value="1800000">30 分钟</option>
+          <option value="3600000" selected>60 分钟</option>
+          <option value="5400000">90 分钟</option>
+          <option value="7200000">120 分钟</option>
+        </select>
+      </div>
+      <div class="field">
+        <label for="newExamLang">技术栈</label>
+        <select id="newExamLang">
+          <option value="">不限（学生自选）</option>
+          <option value="python">Python</option>
+          <option value="c">C</option>
+          <option value="cpp">C++</option>
+        </select>
+      </div>
+    </div>
+
+    <div class="field" style="margin-top:12px">
+      <h3 class="author-label">选择试题</h3>
+      <div class="author-tools">
+        <input type="search" class="filter-input" id="paperIntent" maxlength="500" aria-label="组卷要求" placeholder="描述考点，例如：二维数组与迷宫搜索">
+        <select id="paperBand" class="filter-input" aria-label="难度范围"><option value="0">全部难度</option><option value="1">基础 1–39%</option><option value="2">中等 40–70%</option><option value="3">困难 71–100%</option></select>
+        <label class="note">题量 <input id="paperAiCount" type="number" class="filter-input" min="3" max="10" value="6" aria-label="智能组卷题量"></label><label class="note">目标总分 <input id="paperAiScore" type="number" class="filter-input" min="0" max="1000" value="0" aria-label="智能组卷目标总分（0为不限）"></label><select id="paperAiPolicy" class="filter-input" aria-label="选题策略"><option value="coverage">专题覆盖优先</option><option value="relevance">考点相关度优先</option></select><button id="paperAI" class="btn small">AI 智能组卷</button>
+        <button id="paperReview" class="btn small">核对已选</button>
+      </div>
+      <div id="paperResults" class="author-results" role="status"></div>
+      <label for="scopeSearch">题目范围</label>
+      <div class="scope-search">
+        <input class="filter-input" id="scopeSearch" type="search" placeholder="搜索题号、标题、专题、题型或难度">
+        <span id="scopeMatches" role="status" class="note"></span>
+      </div>
+      <div id="newExamScope" class="scope-box"></div>
+      <p id="newExamScopeInfo" class="note">未勾选任何专题时使用全部题目</p>
+    </div>
+
+    <!--
+      按班级快速选人。
+
+      不做成「全体 / 按班级 / 指定」三档，而是「点一下把整个班勾进下面的名单」——
+      考试开始后名单就该定死（中途转班的人不该被卷进一场已经开始的考试），
+      所以这里落地的是**快照**，不像作业那样动态展开。
+      点完仍然可以在下面逐个调整，比如把请假的那个人取消掉。
+    -->
+    <div class="field" style="margin-top:12px">
+      <h3 class="author-label">应考范围</h3>
+      <label>按班级快速选人</label>
+      <div id="newExamClasses" class="exam-class-chips"></div>
+      <p class="note">点班级会把它的学生勾进下面的名单；之后仍可逐个调整</p>
+    </div>
+
+    <!--
+      应考人：勾了就只考这几位，且全部交卷即提前结束；
+      不勾表示不指定，任何人都能参加，结束条件只看时间。
+    -->
+    <div class="field" style="margin-top:12px">
+      <label for="newExamPeople">应考人</label>
+      <div id="newExamPeople" class="scope-box people-box"></div>
+      <p id="newExamPeopleInfo" class="note">不勾选表示不指定，所有学生都能参加</p>
+    </div>
+
+    <div class="exam-setup-foot">
+      <button id="publishExamBtn" class="btn judge" type="button">发布考试</button>
+      <button id="cancelEditBtn" class="btn" type="button" hidden>取消编辑</button>
+      <button id="scopeAllBtn" class="btn" type="button">全选</button>
+      <button id="scopeNoneBtn" class="btn" type="button">清空</button>
+      <span id="publishStatus" class="status" role="status" hidden></span>
+    </div>
+  </section>
+
+  <section class="card records" data-view="system">
+    <div class="card-head">
+      <strong>系统状态</strong><button class="btn small" type="button" id="sysExport">导出诊断摘要</button>
+    </div>
+
+    <div class="ov-groups">
+      <div class="ov-group" data-tone="run">
+        <h3 class="ov-title">运行</h3>
+        <div class="stat-grid" id="sysRun"></div>
+      </div>
+
+      <div class="ov-group" data-tone="judge">
+        <h3 class="ov-title">判题环境</h3>
+        <div class="stat-grid" id="sysJudge"></div>
+        <progress id="sysLoad" aria-label="执行中的判题任务占用率"></progress>
+      </div>
+
+      <div class="ov-group" data-tone="data">
+        <h3 class="ov-title">数据</h3>
+        <div class="stat-grid" id="sysData"></div>
+      </div>
+    </div>
+
+    <div class="ov-group sys-queue-panel" data-tone="judge">
+      <h3 class="ov-title">判题队列监控</h3>
+      <div class="stat-grid" id="sysQueue" aria-live="polite"></div>
+      <p class="sys-queue-note">正式考试提交优先，等待中的任务会随等待时长逐步提高优先级。</p>
+    </div>
+    <div class="ov-group sys-resource-panel" data-tone="run"><h3 class="ov-title">主机资源趋势</h3><div id="sysResources" class="sys-resource-grid"></div></div>
+    <div id="sysAdvice" role="status"></div>
+    <div class="ov-group" data-tone="run">
+      <h3 class="ov-title">AI 模型与资源调度</h3>
+      <div class="stat-grid" id="sysAI" role="status"></div>
+      <div id="aiManagement" class="ai-management"></div>
+      <div class="benchmark-entry">
+        <span class="benchmark-entry-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 19V5m0 14h16M8 15l4-4 3 3 5-7" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+        <div class="benchmark-entry-copy"><strong>AI 质量评测中心</strong><small>基准题评测、模型横向对比与性能报告</small></div>
+        <button type="button" class="btn primary" id="openBenchmark">开始评测 <span aria-hidden="true">→</span></button>
+      </div>
+    </div>
+    <details class="file-panel">
+      <summary>存储明细 <span id="sysSize"></span></summary>
+      <div id="sysFiles"></div>
+    </details>
+    <div class="backup-box">
+      <div class="backup-text">
+        <strong>数据备份</strong>
+        <p>
+          两种产物用途不同：<b>日常导出</b>只含用户数据，用于带走学生数据；
+          <b>整站快照</b>额外包含题库、参考解与提交记录，可在空目录重建等价服务。
+        </p>
+        <p class="backup-warn">
+          两者都不含 <code>vault.key</code> 与 <code>pepper.key</code>，密钥须另行保管。
+          恢复前先用 <code>node tools/restore-backup.js &lt;文件&gt; --dry-run</code> 校验。
+        </p>
+      </div>
+      <div class="backup-actions">
+        <button id="backupBtn" class="btn small btn-quiet" type="button">日常导出</button>
+        <button id="snapshotBtn" class="btn small btn-quiet" type="button">整站快照</button>
+      </div>
+    </div>
+
+    <div class="backup-box restore-box">
+      <div class="backup-text">
+        <strong>从备份恢复</strong>
+        <p>
+          选择备份文件后先校验，通过可<b>直接恢复，服务不中断</b>：
+          耗时通常在一秒以内，期间提交类操作返回「请几秒后重试」，浏览与查看不受影响。
+        </p>
+        <p>
+          恢复会整体替换 <code>data/</code> 下的数据文件，现有数据归档到
+          <code>data/.pre-restore-*</code>，可手工退回。
+        </p>
+        <p class="backup-warn">
+          恢复前确认 <code>vault.key</code> 与 <code>pepper.key</code> 已就位：
+          前者缺失则已加密的源码打不开，后者缺失则全部口令无法验证。
+        </p>
+        <details class="restore-alt">
+          <summary>或者停服用命令行恢复</summary>
+          <pre class="restore-cmd">node tools/restore-backup.js &lt;备份文件&gt; --dry-run
+node tools/restore-backup.js &lt;备份文件&gt;</pre>
+        </details>
+      </div>
+      <div class="backup-actions">
+        <input id="restoreFile" class="visually-hidden" type="file" accept="application/json,.json">
+        <button id="restorePick" class="btn small btn-quiet" type="button">选择备份文件</button>
+        <button id="restoreCheck" class="btn small btn-quiet" type="button" disabled>校验这份备份</button>
+      </div>
+    </div>
+    <div id="restoreResult" class="restore-result" hidden></div>
+  </section>
+
+  <section class="card records" data-view="watermark">
+    <div class="card-head"><strong>水印反查</strong><button class="btn small" type="button" data-go="audit">操作审计</button></div>
+    <div id="wmPanel" class="wm-panel">
+      <div class="wm-intro">
+        <strong>截图与文本溯源</strong>
+        <p class="note">按 Ctrl + V 粘贴截图，或拖入原图。手机拍照请保留右侧任一完整二维码，尽量对焦并避开反光。旧截图仍可识别条纹。只有正文时会自动识别斜向 CJ 码，请尽量保留完整的一行短码。</p>
+      </div>
+      <textarea id="wmText" class="stdin" rows="4" spellcheck="false" aria-label="待反查文本"
+        placeholder="粘贴截图、原文，或输入 CJ-XXXX-XXXX、题名、题号…  Ctrl + Enter 查询"></textarea>
+      <div class="rec-actions">
+        <button id="wmResolveBtn" class="btn small" type="button">开始反查</button><button class="btn small" type="button" id="wmPaste">读取剪贴板</button>
+        <button id="wmImport" class="btn small" type="button">导入截图或文本</button>
+        <input hidden type="file" id="wmFile" accept=".png,.jpg,.jpeg,.webp,.txt,.md,.py,.c,.cpp,.csv">
+        <button id="wmClearBtn" class="btn small btn-quiet" type="button">清空</button>
+        <span id="wmCount" class="note"></span>
+      </div>
+      <p class="note">常规截图仅在浏览器识别，点击反查后发送文本。另选「服务器 OCR」并点击生成时，会将压缩图发往本站判题服务器识别。审计保留查询时间、操作人、指纹数量和匹配账号。</p>
+    </div>
+    <div id="wmResult" class="wm-result" role="status"></div>
+  </section>
+
+  <section class="card records" data-view="audit">
+
+    <div class="card-head">
+      <strong>操作审计</strong><button type="button" class="btn small" data-go="watermark">水印反查</button>
+      <button type="button" id="auditVerify" class="btn small">校验日志链</button>
+      <button id="auditExport" class="btn small" type="button"
+              title="导出全部符合筛选条件的记录">导出</button>
+    </div>
+
+    <div id="auditProof" class="note" role="status"></div>
+    <div class="rec-metrics" id="auditMetrics"></div>
+    <div class="filter-bar">
+      <input id="auditFilter" class="filter-input" type="search"
+             placeholder="搜索操作人或对象…" autocomplete="off" aria-label="搜索审计记录">
+      <select id="auditAction" class="filter-input filter-select" aria-label="按操作类型筛选">
+        <option value="">全部操作</option>
+      </select>
+      <select id="auditResult" class="filter-input filter-select" aria-label="操作结果">
+        <option value="">全部结果</option><option value="ok">成功</option><option value="fail">失败</option>
+      </select>
+      <input type="date" class="filter-input" id="auditSince" aria-label="审计起始日期">
+      <input type="date" class="filter-input" id="auditUntil" aria-label="审计结束日期">
+      <button type="button" class="btn small" id="auditReset">重置</button>
+      <button class="btn small rec-switch" id="auditLayout" type="button" aria-pressed="false">卡片视图</button>
+      <span class="filter-count" id="auditCount"></span>
+    </div>
+
+    <div id="auditTable" class="table-wrap"></div>
+    <div class="rec-pages">
+      <button type="button" class="btn small" id="auditPrevious">上一页</button>
+      <span id="auditPage" aria-live="polite"></span>
+      <button type="button" class="btn small" id="auditNext">下一页</button>
+    </div>
+  </section>
+
+  <section class="card records" data-view="exams">
+    <div class="card-head">
+      <strong>考试记录</strong>
+      <button id="examExportAll" class="btn small" type="button"
+              title="导出全部考试的名称、时间、题数、应考与交卷人数">导出全部</button>
+    </div>
+    <div class="rec-metrics" id="examMetrics"></div>
+    <div class="filter-bar">
+      <input id="examFilter" class="filter-input" type="search" placeholder="搜索考试名称或题目代号…"
+             autocomplete="off" aria-label="搜索考试">
+      <select id="examState" class="filter-input filter-select" aria-label="按状态筛选">
+        <option value="">全部状态</option>
+        <option value="active">进行中</option>
+        <option value="pending">未开始</option>
+        <option value="ended">已结束</option>
+      </select>
+      <select class="filter-input filter-select" id="examSort" aria-label="排序">
+        <option value="">默认顺序</option><option value="time">最近开考</option>
+        <option value="size">题数从多到少</option></select>
+      <button type="button" class="btn small" id="examReset">重置</button>
+      <button type="button" class="btn small" id="examLayout" aria-pressed="false">紧凑表格</button>
+      <span class="filter-count" id="examCount"></span>
+    </div>
+
+    <div id="examTable" class="table-wrap"></div>
+    <div class="rec-pages">
+      <button type="button" class="btn small" id="examPrevious">上一页</button>
+      <span id="examPage" aria-live="polite"></span>
+      <button type="button" class="btn small" id="examNext">下一页</button>
+    </div>
+    <div id="examDetail" class="exam-detail" hidden></div>
+  </section>
+
+  <p id="status" class="status" role="status" hidden></p>
+  </main>
+</div>
+
+<!-- 账号详情：点页头的徽标打开 -->
+<div class="acct-modal" id="acctModal" hidden>
+  <div class="acct-box" role="dialog" aria-modal="true" aria-labelledby="acctTitle">
+    <div class="acct-head">
+      <strong id="acctTitle">账号详情</strong>
+      <button class="tiny" type="button" id="acctClose">关闭</button>
+    </div>
+
+    <dl class="acct-list" id="acctList"></dl>
+
+    <div class="acct-actions">
+      <button class="btn small" type="button" id="acctRename">修改昵称</button>
+      <a class="btn small" href="/">返回主页</a>
+      <button class="btn small btn-quiet" type="button" id="acctLogout">退出登录</button>
+    </div>
+
+    <p class="acct-note" id="acctNote"></p>
+
+    <!-- 和学生端同一份「在线设备」，后台这边漏了会让两处行为不一致 -->
+    <details class="acct-devices" id="acctDevices">
+      <summary>在线设备 <span id="acctDeviceCount" class="note"></span></summary>
+      <div id="acctDeviceList" class="acct-device-list"></div>
+    </details>
+  </div>
+</div>
+
+<footer class="site-footer admin-foot">
+  <div class="footer-bar">
+    <span class="foot-brand">程序设计判题平台 · 管理后台</span>
+    <!--
+      自动刷新状态：老师在等数据时能确认「它自己在刷」。
+
+      旁边那句是给后台使用者看的提醒 —— 后台能做不可逆的破坏性操作，
+      而这些动作都会留痕（审计哈希链 + 访问留痕），写在这里比藏在文档里有用。
+    -->
+    <span class="foot-note" id="footNote"></span>
+    <span class="foot-hint" title="所有写操作都会记入审计日志，并带上一条的哈希">操作留痕 · 不可抵赖</span>
+    <div class="footer-info-links footer-info-links--admin" role="group" aria-label="帮助与条款">
+      <button type="button" class="footer-info-btn" data-info-open="help">
+        <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v16H6.5A2.5 2.5 0 0 0 4 21.5z"/><path d="M4 5.5v16M8 7h8M8 11h6"/></svg>使用帮助
+      </button>
+      <button type="button" class="footer-info-btn" data-info-open="disclaimer">
+        <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3l7 3v5c0 4.5-3 8-7 10-4-2-7-5.5-7-10V6z"/><path d="M9 12l2 2 4-4"/></svg>免责声明
+      </button>
+    </div>
+    <span id="footerTime"></span>
+  </div>
+</footer>
+
+<script type="module" src="js/admin.js"></script>
+<script type="module" src="js/teacher-tutor.js"></script>
+<script type="module" src="js/pwa.js"></script>
+</body>
+</html>

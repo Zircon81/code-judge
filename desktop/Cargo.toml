@@ -1,0 +1,26 @@
+[package]
+name = "code-judge-desktop"
+version = "0.10.8"
+edition = "2021"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+windows-sys = { version = "0.61", features = ["Win32_NetworkManagement_IpHelper", "Win32_NetworkManagement_Ndis", "Win32_System_Registry", "Win32_Security_WinTrust", "Win32_Security_Cryptography"] }
+tauri-plugin-single-instance = "2"
+if-addrs = "0.14"
+socket2 = "0.6"
+tauri = {version="2",features= ["tray-icon", "custom-protocol"] }
+tokio = {version="1",features= ["net", "io-util", "sync", "time", "macros"] }
+serde = {version="1",features= ["derive"] }
+serde_json = "1"
+reqwest = {version="0.12",default-features=false,features= ["blocking", "json", "native-tls"] }
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
+

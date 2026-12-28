@@ -1,0 +1,292 @@
+/**
+ * 最小 WebSocket 服务端。
+ *
+ * 项目是零依赖的（服务端只用 Node 原生模块），所以不能用 `ws` 库。
+ * 这里只实现推送需要的那一小部分协议：
+ *
+ *   · 握手（Sec-WebSocket-Accept）
+ *   · 收文本帧（客户端发的帧一定带 mask，要解）
+ *   · 发文本帧（服务端发的帧不能带 mask）
+ *   · ping / pong / close
+ *
+ * 不做：分片消息、二进制帧、扩展协商。
+ * 我们的推送都是几百字节的 JSON，一帧装得下，用不到分片。
+ *
+ * 安全：握手时校验 token，校验不过直接 401 ——
+ * 不带鉴权的 WebSocket 等于给所有人开了一条绕过登录的通道。
+ */
+import crypto from 'node:crypto';
+
+const GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
+
+/** 所有在线连接：userId -> Set<socket> */
+const clients = new Map();
+
+/** 心跳间隔。半分钟一次，比大多数代理的 60 秒空闲超时短。 */
+const PING_MS = 30_000;
+
+let pingTimer = null;
+
+/* ---------------- 帧编解码 ---------------- */
+
+/**
+ * 组装一个服务端 → 客户端的帧。
+ *
+ * 长度只有三种编码方式，按需选最省的那种：
+ *   < 126          → 7 位长度
+ *   < 65536        → 16 位
+ *   否则            → 64 位
+ *
+ * 服务端发出的帧**不加 mask**（RFC 6455 规定），
+ * 加了的话浏览器会直接断开连接。
+ */
+function encodeFrame(payload, opcode = 0x1) {
+  const data = Buffer.isBuffer(payload) ? payload : Buffer.from(String(payload), 'utf8');
+  const len = data.length;
+
+  let header;
+  if (len < 126) {
+    header = Buffer.alloc(2);
+    header[1] = len;
+  } else if (len < 65536) {
+    header = Buffer.alloc(4);
+    header[1] = 126;
+    header.writeUInt16BE(len, 2);
+  } else {
+    header = Buffer.alloc(10);
+    header[1] = 127;
+    header.writeBigUInt64BE(BigInt(len), 2);
+  }
+  header[0] = 0x80 | opcode;   // FIN + opcode
+
+  return Buffer.concat([header, data]);
+}
+
+/**
+ * 从缓冲区里解出尽可能多的帧。
+ *
+ * 一次 TCP 读可能包含半个帧，也可能包含好几个 —— 所以要把没解完的
+ * 尾巴留回缓冲区，不能直接丢掉。丢掉的后果是「偶尔丢一条消息」，
+ * 而且只在网络恰好切在帧中间时出现，最难查。
+ */
+function decodeFrames(buf) {
+  const frames = [];
+  let offset = 0;
+
+  while (offset + 2 <= buf.length) {
+    const opcode = buf[offset] & 0x0f;
+    const masked = (buf[offset + 1] & 0x80) === 0x80;
+    let len = buf[offset + 1] & 0x7f;
+    let pos = offset + 2;
+
+    if (len === 126) {
+      if (pos + 2 > buf.length) break;
+      len = buf.readUInt16BE(pos);
+      pos += 2;
+    } else if (len === 127) {
+      if (pos + 8 > buf.length) break;
+      len = Number(buf.readBigUInt64BE(pos));
+      pos += 8;
+    }
+
+    const maskLen = masked ? 4 : 0;
+    if (pos + maskLen + len > buf.length) break;   // 半个帧，等下一次数据
+
+    let payload = buf.subarray(pos + maskLen, pos + maskLen + len);
+    if (masked) {
+      const mask = buf.subarray(pos, pos + 4);
+      const out = Buffer.alloc(len);
+      for (let i = 0; i < len; i++) out[i] = payload[i] ^ mask[i % 4];
+      payload = out;
+    }
+
+    frames.push({ opcode, payload });
+    offset = pos + maskLen + len;
+  }
+
+  return { frames, rest: buf.subarray(offset) };
+}
+
+/* ---------------- 连接管理 ---------------- */
+
+function addClient(userId, socket) {
+  if (!clients.has(userId)) clients.set(userId, new Set());
+  clients.get(userId).add(socket);
+
+  socket.on('close', () => {
+    const set = clients.get(userId);
+    if (!set) return;
+    set.delete(socket);
+    if (!set.size) clients.delete(userId);
+  });
+
+  socket.on('error', () => {
+    try { socket.destroy(); } catch { /* 忽略 */ }
+  });
+}
+
+function sendTo(socket, text) {
+  try {
+    socket.write(encodeFrame(text));
+    return true;
+  } catch {
+    try { socket.destroy(); } catch { /* 忽略 */ }
+    return false;
+  }
+}
+
+/**
+ * 给某个用户推一条消息。
+ *
+ * @returns {number} 实际推送成功的连接数（多标签页会同时收到）
+ */
+export function pushToUser(userId, message) {
+  const set = clients.get(String(userId));
+  if (!set || !set.size) return 0;
+
+  const text = typeof message === 'string' ? message : JSON.stringify(message);
+  let sent = 0;
+  for (const socket of set) {
+    if (sendTo(socket, text)) sent += 1;
+  }
+  return sent;
+}
+
+/** Broadcast an invalidation only; user-specific amounts are fetched through authenticated API. */
+export function broadcastQuotaChange(){
+  for(const userId of clients.keys())pushToUser(userId,{type:'ai.quota.changed'});
+}
+
+/** 在线人数（去重到人，不是连接数）。 */
+export function onlineCount() {
+  return clients.size;
+}
+
+/* ---------------- 握手 ---------------- */
+
+/**
+ * 处理一次 HTTP upgrade。
+ *
+ * @param {import('node:http').IncomingMessage} req
+ * @param {import('node:net').Socket} socket
+ * @param {(token:string) => Promise<object|null>} verify
+ *        把 token 换成用户对象；返回 null 表示无效
+ */
+export async function handleUpgrade(req, socket, verify) {
+  /*
+   * 校验 Origin 之外的凭据。
+   *
+   * token 走 query string 而不是 header —— 浏览器的 WebSocket
+   * 构造函数不支持自定义 header，这是唯一可行的位置。
+   * 代价是 token 可能进服务端访问日志，所以 /ws 这条不记日志。
+   */
+  let userId = '';
+  try {
+    const url = new URL(req.url, 'http://localhost');
+
+    /*
+     * token 有两个来源：
+     *   · query string —— 前端显式传（浏览器不能给 WebSocket 加 header）
+     *   · Cookie —— 握手是同源请求，浏览器会自动带上
+     *
+     * 两个都试：只认 query 的话，走 cookie 登录的用户永远连不上；
+     * 只认 cookie 的话，某些跨域场景（前端在别的端口调试）会被挡。
+     */
+    const fromQuery = url.searchParams.get('token') || '';
+    const fromCookie = (() => {
+      const raw = String(req.headers.cookie || '');
+      const hit = raw.split(';').map(s => s.trim())
+        .find(s => s.startsWith('pyexam_session='));
+      return hit ? decodeURIComponent(hit.slice('pyexam_session='.length)) : '';
+    })();
+
+    let user = null;
+    for (const t of [fromQuery, fromCookie]) {
+      if (!t) continue;
+      /* eslint-disable no-await-in-loop */
+      user = await verify(t).catch(() => null);
+      /* eslint-enable no-await-in-loop */
+      if (user) break;
+    }
+
+    if (!user?.id) throw new Error('unauthorized');
+    userId = String(user.id);
+  } catch {
+    socket.write('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n');
+    socket.destroy();
+    return;
+  }
+
+  const key = req.headers['sec-websocket-key'];
+  if (!key) {
+    socket.write('HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n');
+    socket.destroy();
+    return;
+  }
+
+  const accept = crypto.createHash('sha1').update(key + GUID).digest('base64');
+
+  socket.write([
+    'HTTP/1.1 101 Switching Protocols',
+    'Upgrade: websocket',
+    'Connection: Upgrade',
+    `Sec-WebSocket-Accept: ${accept}`,
+    '', '',
+  ].join('\r\n'));
+
+  /* 有数据来也当心跳，重置空闲计时 */
+  socket.setNoDelay(true);
+
+  let buf = Buffer.alloc(0);
+
+  socket.on('data', chunk => {
+    buf = Buffer.concat([buf, chunk]);
+    const { frames, rest } = decodeFrames(buf);
+    buf = rest;
+
+    for (const f of frames) {
+      if (f.opcode === 0x8) {          // close
+        try { socket.write(encodeFrame('', 0x8)); } catch { /* 忽略 */ }
+        socket.destroy();
+        return;
+      }
+      if (f.opcode === 0x9) {          // ping → pong
+        try { socket.write(encodeFrame(f.payload, 0xA)); } catch { /* 忽略 */ }
+        continue;
+      }
+      /* 文本帧目前不用处理：客户端只发 ping，不推业务数据 */
+    }
+  });
+
+  addClient(userId, socket);
+
+  /* 立刻回一条 ready，前端据此点亮「实时」状态 */
+  sendTo(socket, JSON.stringify({ type: 'ready', at: Date.now() }));
+
+  /* 定时 ping，防止代理把空闲连接掐掉 */
+  if (!pingTimer) {
+    pingTimer = setInterval(() => {
+      for (const set of clients.values()) {
+        for (const s of set) {
+          try { s.write(encodeFrame(Buffer.alloc(0), 0x9)); } catch { /* 忽略 */ }
+        }
+      }
+    }, PING_MS);
+    /* 不阻止进程退出 —— 测试里起停服务时不会被这个定时器拖住 */
+    pingTimer.unref?.();
+  }
+}
+
+/** 关掉全部连接（测试收尾用）。 */
+export function closeAll() {
+  for (const set of clients.values()) {
+    for (const s of set) {
+      try { s.destroy(); } catch { /* 忽略 */ }
+    }
+  }
+  clients.clear();
+  if (pingTimer) {
+    clearInterval(pingTimer);
+    pingTimer = null;
+  }
+}

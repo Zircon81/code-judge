@@ -1,0 +1,82 @@
+# 依赖：npm install 可重建，约 115 MB（其中 monaco-editor 就占 97 MB）
+node_modules/
+
+# 便携编译器：约 850 MB，体积太大不进版本库。
+# 换机器时单独拷贝 tools/msys64 即可，runtime.js 会自动找到它。
+tools/msys64/
+tools/*.tar.xz
+
+# 前端打包产物可以重建（npm run build:vendor），
+# 但**故意保留**：断网环境要靠它开箱即用，且没有构建步骤时
+# 编辑器会直接降级到内置 textarea。若确定要进版本库的只有源码，
+# 把下面这行取消注释，并在 README 里强调必须先跑构建。
+# public/vendor/
+
+# 运行时数据：每个部署自己生成，不应共享
+data/certs/
+data/perf.json
+data/net.json
+data/*.json
+data/*.sqlite*
+data/*.key
+data/*.db*
+data/**/*.log
+# 本地凭据、开发工具与分发包
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+*.p12
+*.pfx
+*.jks
+*.keystore
+*.log
+*.tmp
+*.lnk
+*.rar
+*.zip
+*.apk
+*.hap
+*.msi
+*.exe
+快捷方式/
+.workbuddy/
+.godot-mcp/
+.idea/
+.vscode/
+tools/local-ai/
+tools/eval/
+mobile/harmony/signing/
+mobile/harmony/build-profile.json5
+# 但题库是源码，要保留
+!data/questions.json
+!public/data/topics.json
+
+# 测试产物
+data-test/
+data-test-certs/
+*.png
+!public/screenshots/*.png
+
+# 临时脚本
+tools/.tmp-*
+desktop/target/
+!desktop/ui/icon.png
+desktop/gen/
+desktop/ui/vendor/
+mobile/**/build/
+mobile/**/.gradle/
+mobile/**/.hvigor/
+mobile/**/oh_modules/
+mobile/**/local.properties
+!mobile/android/app/src/main/res/drawable/icon.png
+!mobile/harmony/**/app_icon.png
+mobile/harmony/.idea/
+mobile/harmony/oh-package-lock.json5
+mobile/harmony/entry/src/main/resources/rawfile/judge_ca.pem
+# 客户端构建生成的内置离线工作台与桌面内置证书
+desktop/ui/offline/
+desktop/ui/judge_ca.cer
+mobile/android/app/src/main/assets/offline/
+mobile/harmony/entry/src/main/resources/rawfile/offline/

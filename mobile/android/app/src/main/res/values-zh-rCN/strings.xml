@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Code Judge</string>
+    <string name="connect_title">连接判题平台</string>
+    <string name="status_hint">请粘贴桌面端的配对码或导入二维码。</string>
+    <string name="label_pair_code">配对码或服务器标识</string>
+    <string name="hint_pair_code">CJ1:… 或 24 位标识</string>
+    <string name="label_address">局域网地址（可选）</string>
+    <string name="hint_address">留空自动查找</string>
+    <string name="connect_button">连接平台</string>
+    <string name="import_qr">从相册导入二维码</string>
+    <string name="scan_qr">拍摄二维码</string>
+    <string name="open_offline">离线工作台</string>
+    <string name="connect_note">请使用桌面客户端「给其他设备配对」中的地址。切换网络后，应用会尝试重新发现服务器。</string>
+    <string name="err_ca_init">无法加载平台证书或初始化连接。</string>
+    <string name="err_camera_unavailable">相机不可用，请导入二维码图片。</string>
+    <string name="err_invalid_ip">请填写有效的局域网 IPv4 地址。</string>
+    <string name="status_verifying">正在验证服务器身份和 HTTPS 证书…</string>
+    <string name="err_webview_update">请更新 Android System WebView 后重试。</string>
+    <string name="status_connected">已连接。</string>
+    <string name="err_ssl">证书校验失败，请联系部署方更新客户端。</string>
+    <string name="status_reconnecting">连接中断，正在重新查找服务器…</string>
+    <string name="err_network">连接中断，请检查网络后重试。</string>
+    <string name="status_returned">已返回连接设置。</string>
+    <string name="err_qr_invalid">未识别到有效的配对二维码，请重新拍摄或粘贴配对码。</string>
+    <string name="status_offline_opening">正在打开离线工作台…</string>
+    <string name="err_offline_open">无法打开离线工作台。</string>
+    <string name="err_bad_id">服务器标识应为 24 位十六进制字符</string>
+    <string name="err_unverified">无法验证服务器。请检查网络、配对码和服务器证书。</string>
+    <string name="err_client_closed">客户端已退出</string>
+    <string name="paste_pair">粘贴配对码</string>
+    <string name="status_clipboard_pasted">已从剪贴板粘贴配对码。</string>
+    <string name="err_clipboard_empty">剪贴板为空。</string>
+    <string name="err_clipboard_invalid">剪贴板中没有有效的配对码。</string>
+</resources>

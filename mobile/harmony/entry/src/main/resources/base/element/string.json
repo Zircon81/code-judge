@@ -1,0 +1,132 @@
+{
+  "string": [
+    {
+      "name": "app_name",
+      "value": "Code Judge"
+    },
+    {
+      "name": "permission_camera_reason",
+      "value": "Scan pairing QR codes from the desktop app or capture problems"
+    },
+    {
+      "name": "permission_microphone_reason",
+      "value": "Voice questions and classroom voice input"
+    },
+    {
+      "name": "permission_photo_read_reason",
+      "value": "Select QR codes or problem images from the gallery"
+    },
+    {
+      "name": "permission_photo_write_reason",
+      "value": "Save images and screenshots exported from the platform"
+    },
+    {
+      "name": "permission_location_reason",
+      "value": "Discover and connect to the judge server on the same LAN"
+    },
+    {
+      "name": "title_connect",
+      "value": "Connect to Judge Platform"
+    },
+    {
+      "name": "status_hint",
+      "value": "Paste the pairing code from the desktop app, or scan the server QR code."
+    },
+    {
+      "name": "status_invalid_pair",
+      "value": "This is not a valid Code Judge pairing code."
+    },
+    {
+      "name": "status_scan_cancel",
+      "value": "Scan cancelled. You can paste the pairing code directly."
+    },
+    {
+      "name": "status_check_fields",
+      "value": "Check the server ID and LAN address."
+    },
+    {
+      "name": "status_searching",
+      "value": "Finding the server and verifying its certificate…"
+    },
+    {
+      "name": "status_unreachable",
+      "value": "Unable to connect. Check the network, pairing code and server certificate."
+    },
+    {
+      "name": "status_connect_failed",
+      "value": "Connection failed. Check your network and try again."
+    },
+    {
+      "name": "status_disconnected",
+      "value": "Connection lost. Check your network and try again."
+    },
+    {
+      "name": "status_returned",
+      "value": "Returned to connection settings."
+    },
+    {
+      "name": "status_offline_failed",
+      "value": "Unable to load the offline workspace. Please try again."
+    },
+    {
+      "name": "loading_platform",
+      "value": "Loading platform…"
+    },
+    {
+      "name": "loading_offline",
+      "value": "Loading offline workspace…"
+    },
+    {
+      "name": "label_pair",
+      "value": "Pairing code or server ID"
+    },
+    {
+      "name": "hint_pair",
+      "value": "CJ1:… or 24-character ID"
+    },
+    {
+      "name": "label_address",
+      "value": "LAN address (optional)"
+    },
+    {
+      "name": "hint_address",
+      "value": "Leave empty to auto-discover"
+    },
+    {
+      "name": "button_connecting",
+      "value": "Connecting…"
+    },
+    {
+      "name": "button_connect",
+      "value": "Connect"
+    },
+    {
+      "name": "button_scan",
+      "value": "Scan or import from gallery"
+    },
+    {
+      "name": "button_offline",
+      "value": "Offline workspace"
+    },
+    {
+      "name": "note_network",
+      "value": "Choose the same network as the desktop app. Trust the platform certificate on first use."
+    },
+    {
+      "name": "note_offline",
+      "value": "Built-in drafts, quick reference, quizzes and flashcards work without a network."
+    },
+    {
+      "name": "button_paste",
+      "value": "Paste pairing code"
+    },
+    {
+      "name": "status_clipboard_pasted",
+      "value": "Pairing code pasted from clipboard."
+    },
+    {
+      "name": "err_clipboard_empty",
+      "value": "Clipboard is empty or unavailable."
+    }
+  ]
+}

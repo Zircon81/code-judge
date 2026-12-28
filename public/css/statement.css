@@ -1,0 +1,117 @@
+/* 同一份题面用于练习、后台查阅和出题校对。 */
+.statement {
+  container: statement / inline-size;
+  display:grid;
+  grid-template-columns:minmax(0,1fr);
+  gap:18px;
+  margin-block:16px;
+  font-size:14px;
+  color:var(--fg);
+  line-height:1.8;
+}
+.statement :is(.statement-section,.statement-sample) {min-width:0}
+.statement .statement-heading {
+  display:flex; align-items:center; gap:8px; margin:0 0 6px;
+  font-size:14px; font-weight:650; line-height:1.6; color:var(--fg);
+}
+.statement-heading::before {
+  content:"";width:3px;height:14px;border-radius:2px;background:var(--brand);
+}
+.statement .statement-text.q-preview-text,
+.statement :is(#qDesc,#qInputFormat,#qOutputFormat,#qLimits) {
+  margin:0; padding:0; border:0; background:none; font:inherit; color:inherit;
+  white-space:pre-wrap; overflow-wrap:anywhere; word-break:normal;
+}
+.statement .statement-text.is-mono,.statement #qLimits {font-family:"Cambria Math","STIX Two Math","Latin Modern Math","Times New Roman",serif;letter-spacing:0;font-size:1.04em;}
+.statement .statement-samples {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.statement-sample .copy-btn {margin-left:auto}
+.statement .statement-sample .sample {
+  margin:0; padding:12px 14px; min-height:68px; max-height:260px;
+  border:1px solid var(--line); border-radius:9px; background:var(--bg);
+  font:14px/1.7 ui-monospace,Consolas,monospace; white-space:pre;
+  overflow:auto; overflow-wrap:normal; word-break:normal; tab-size:4;
+}
+@container statement (max-width: 510px) {
+  .statement .statement-samples {grid-template-columns:minmax(0,1fr)}
+}
+.question-level {--band:var(--brand)}
+.question-level[data-band="简单"] {--band:var(--ok)}
+.question-level[data-band="中等偏难"] {--band:var(--warn)}
+.question-level[data-band="困难"] {--band:var(--bad)}
+.question-level[data-band],#qLevel.question-level,.bank-level.question-level[data-band] {
+  color:var(--band);font-weight:600;font-variant-numeric:tabular-nums;
+}
+#qLevel.question-level,.daily-level.question-level {
+  background:color-mix(in srgb,var(--band) 10%,var(--bg-elev));
+  border-color:color-mix(in srgb,var(--band) 28%,transparent);
+}
+#questionCode {font-family:ui-monospace,Consolas,monospace}
+.statement-constraints {
+  display:flex; flex-wrap:wrap; gap:8px 18px; margin-top:10px;
+  font-size:13px; color:var(--fg-label); line-height:1.6;
+}
+.statement-constraints > span {display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
+.statement-constraints strong {font-weight:600;color:var(--fg);font-variant-numeric:tabular-nums}
+.statement-constraints svg {
+  width:16px;height:16px;stroke:var(--brand);fill:none;
+  stroke-width:1.7;stroke-linejoin:round;stroke-linecap:round;
+}
+.bank .q-preview-head {justify-content:flex-start;gap:8px}
+.bank .q-preview-head-main {margin-right:auto}
+.bank .q-preview-head button {flex-shrink:0}
+.edit-metadata,.edit-statement {display:grid;gap:14px;grid-template-columns:repeat(2,minmax(0,1fr));align-items:start}
+.edit-statement {padding-block:16px;margin-block:12px;border-block:1px solid var(--line-soft)}
+.edit-wide {grid-column:1/-1}
+:is(.edit-metadata,.edit-statement) .field {display:grid;gap:6px;min-width:0}
+:is(.edit-metadata,.edit-statement) :is(textarea,input,select) {min-width:0;max-width:100%;width:100%;box-sizing:border-box}
+.edit-statement textarea {resize:vertical;line-height:1.6}
+#editProof[open] {padding:16px;background:var(--bg-elev);border:1px solid var(--line);border-radius:12px}
+@media(max-width:700px){
+  .edit-metadata,.edit-statement {grid-template-columns:minmax(0,1fr)}
+}
+
+.scope-search {display:flex;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:8px}
+.scope-search input {flex:1;min-width:150px}
+#newExamScope .scope-questions {grid-template-columns:repeat(auto-fill,minmax(min(265px,100%),1fr))}
+#newExamScope [hidden] {display:none!important}
+#newExamScope .q-item {grid-template-columns:auto 1fr;gap:3px 9px;padding:9px;font-size:13px}
+#newExamScope .q-item:has(:checked) {background:var(--brand-soft)}
+#newExamScope .q-item input {grid-row:span 2}
+#newExamScope .q-title {white-space:normal;overflow-wrap:anywhere}
+.scope-meta,.scope-meta .q-level {font-size:12px;color:var(--fg-dim)}
+
+/* Long question codes must leave room for the title and controls. */
+#questionCode,.q-preview-sub,.rep-id,.question-stat .stat-name,.h-main,.fl-id,.asg-q-id {
+  white-space:normal;overflow-wrap:anywhere;min-width:0;
+}
+.fl-id,.asg-q-id {flex:0 1 36%;max-width:36%}
+#qSelect,#editPick {min-width:0;max-width:100%;text-overflow:ellipsis}
+#subQuestion {width:clamp(150px,22vw,320px)}
+
+.question-stat.stat-line {grid-template-columns:minmax(0,40%) minmax(0,1fr) auto}
+.rep-row {grid-template-columns:minmax(0,26%) minmax(0,1fr) 62px auto auto}
+.daily-cell {grid-template-columns:minmax(0,1fr);grid-template-areas:'wd' 'mark' 'id'}
+.daily-cell-id {min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+@media(max-width:640px) {
+  .rep-row {grid-template-columns:minmax(0,1fr) auto}
+  .rep-row .rep-id,.rep-row .rep-badge,.rep-row .rep-acts {grid-column:1/-1}
+  .daily-cell-id {display:none}
+}
+
+#questionStatement.has-screen-ref {position:relative;padding-inline-end:66px}
+#questionStatement.has-screen-ref::before {
+  content:"";position:absolute;inset:0 0 0 auto;width:58px;pointer-events:none;
+  background:var(--ref-codes,none);
+  opacity:.32;image-rendering:pixelated;
+}
+#questionStatement.has-screen-ref::after {
+  content:"";position:absolute;inset:0 66px 0 0;pointer-events:none;
+  background:var(--ref-layout,none);z-index:1;
+}
+
+.ai-practice {font-size:13px}
+.ai-practice #aiPracticeTitle {font-size:17px}
+.ai-line,.ai-list {display:flex;gap:7px;flex-wrap:wrap;padding-top:10px}
+.ai-line input {flex:1 1 200px;min-width:0}
+.ai-list .tiny {white-space:normal;text-align:left;max-width:100%}
+body.is-exam .ai-practice {display:none}

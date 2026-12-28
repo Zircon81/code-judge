@@ -1,0 +1,134 @@
+/* Admin question library */
+.bank-frame { container: bank / inline-size; --bank-tone: var(--brand); }
+.bank-heading,.bank-actions,.bank-pages,.bank-switch,.bank-switch button,.bank-actions label {
+  display:flex;align-items:center;gap:8px;
+}
+.bank-heading,.bank-actions {flex-wrap:wrap}
+.bank-heading h2,.bank-heading h3 {margin:0;line-height:1.5;color:var(--fg)}
+.bank-heading h2 {font-size:21px;margin-right:auto}
+.bank-heading h3 {font-size:17px;scroll-margin-top:100px}
+#bankTotal,#qCount,#bankTopicCount {font-weight:500;font-size:12px;color:var(--fg-dim)}
+#bankTotal {margin-left:7px}
+#bankImport {background:var(--brand);color:white;border-color:transparent}
+.bank button:focus-visible {outline:2px solid var(--brand);outline-offset:2px}
+#bankMetrics {display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin:18px 0 22px}
+.bank-metric,.bank-topic,.bank-switch button,.bank-actions button,.bank-edit {
+  color:var(--fg);font:inherit;background:none;border:0;cursor:pointer;
+}
+.bank-metric {display:grid;grid-template-columns:auto 1fr;gap:3px 13px;
+  align-items:center;text-align:left;border:1px solid var(--line);border-radius:12px;padding:14px 16px;
+  background:var(--bg);transition:background .15s,border-color .15s}
+.bank-metric:nth-child(2){--bank-tone:#9771ec}
+.bank-metric:nth-child(3){--bank-tone:var(--warn)}
+.bank-metric:nth-child(4){--bank-tone:var(--ok)}
+.bank-metric:is(:hover,[aria-pressed=true]){
+  border-color:var(--bank-tone);background:color-mix(in srgb,var(--bank-tone) 9%,var(--bg))}
+.bank-metric svg,.bank-switch svg {fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+.bank-metric svg {box-sizing:content-box;width:22px;height:22px;padding:10px;grid-row:span 2;
+  color:var(--bank-tone);background:color-mix(in srgb,currentColor 13%,transparent);border-radius:11px}
+.bank-metric span {font-size:12px;color:var(--fg-dim)}
+.bank-metric strong {font-size:24px;line-height:1.15;font-variant-numeric:tabular-nums}
+.bank-shell {display:grid;grid-template-columns:190px minmax(0,1fr);gap:20px;align-items:start}
+.bank-nav {position:sticky;top:82px;padding-right:14px;border-right:1px solid var(--line);min-width:0}
+.bank-nav strong {display:flex;justify-content:space-between;font-size:14px;align-items:center;padding:8px}
+#bankTopics {max-height:calc(100vh - 146px);overflow:auto;scrollbar-width:thin;padding:3px}
+.bank-topic {display:flex;align-items:center;text-align:left;font-size:13px;width:100%;padding:10px 8px;gap:4px;
+  margin-bottom:2px;border-radius:7px;line-height:1.35}
+.bank-topic span {margin-left:auto;font-size:12px;font-variant-numeric:tabular-nums;color:var(--fg-dim)}
+.bank-topic:hover,.bank-switch button:hover {background:var(--bg-chip)}
+.bank-topic[aria-pressed=true] {background:var(--brand-soft);color:var(--brand);font-weight:700;box-shadow:inset 3px 0 var(--brand)}
+.bank-topic[aria-pressed=true] span {color:inherit}
+.bank-content {min-width:0;container: results / inline-size}
+.bank-switch {margin-left:auto;gap:2px;border:1px solid var(--line);border-radius:9px;padding:3px;background:var(--bg)}
+.bank-switch button {font-size:12px;padding:5px 10px;border-radius:6px;color:var(--fg-dim);gap:5px}
+.bank-switch svg {width:14px;height:14px}
+.bank-switch [aria-pressed=true] {background:var(--brand-soft);color:var(--brand);font-weight:700}
+.bank .filter-bar {margin:13px 0 8px;gap:8px;display:grid;grid-template-columns:minmax(150px,1fr) 145px 108px 142px auto}
+.bank .filter-input {width:100%;max-width:none;min-width:0;font-size:13px;height:36px;padding:0 10px;box-sizing:border-box}
+.bank #qTopic {display:none}
+.bank select.filter-select {padding-right:25px}
+.bank-actions {font-size:12px;color:var(--fg-dim);margin:10px 0}
+.bank-actions label {gap:5px;cursor:pointer}
+.bank-actions input {margin:0;accent-color:var(--brand)}
+.bank-actions button,.bank-edit {color:var(--brand);font-weight:600;padding:5px}
+.bank-actions button:disabled {color:var(--fg-dim);opacity:.7;cursor:default}
+.bank #bankSize,.bank #bankPage {flex:none;width:auto;height:30px;font-size:12px}
+#bankSize {margin-left:auto}
+.bank-pages {justify-content:center;margin-top:18px}
+.bank [hidden] {display:none!important}
+#qBulk {flex-wrap:wrap}
+#qTable .note {display:grid;justify-items:center;gap:12px;padding:35px}
+#qTable td {font-variant-numeric:tabular-nums}
+#qTable tr:has(.bulk-check:checked){background:color-mix(in srgb,var(--brand) 7%,var(--bg))}
+#qTable .tag {cursor:pointer;font-size:12px}
+.bank-level {color:var(--brand);font-weight:600}
+.bank-level[data-level=简单]{color:var(--ok)}
+.bank-level[data-level=困难]{color:var(--bad)}
+.bank-edit:hover,.bank-actions button:hover{text-decoration:underline}
+.bank[data-layout=list] #qTable {max-height:72vh}
+.bank[data-layout=list] #qTable :is(td,th){padding:10px 7px;font-size:12px}
+.bank[data-layout=list] #qTable td:nth-child(2){min-width:115px;max-width:175px;font-family:monospace;overflow-wrap:anywhere;white-space:normal}
+.bank[data-layout=list] #qTable td:nth-child(3){white-space:normal;min-width:120px}
+.bank[data-layout=cards] #qTable {border:none;border-radius:0;overflow:visible}
+.bank[data-layout=cards] #qTable table {display:block}
+.bank[data-layout=cards] #qTable thead {display:none}
+.bank[data-layout=cards] #qTable tbody {display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,264px),1fr));gap:12px}
+.bank[data-layout=cards] #qTable tr {
+  --tile-border:var(--line);
+  display:grid;grid-template-columns:20px 1fr 1fr 1fr 1fr;
+  grid-template-areas:"check id id id id" "topic topic topic topic topic" "name name name name name" "level level level level level"
+    "score score tests rate refs" "state state state edit edit";
+  grid-template-rows:auto auto 1fr auto auto auto;align-items:center;gap:11px 4px;
+  min-width:0;padding:14px 15px 11px;background:var(--bg);
+  border:1px solid var(--tile-border);border-radius:12px;transition:border-color .15s,box-shadow .15s;
+}
+.bank[data-layout=cards] #qTable tr:is(:hover,:focus-within){--tile-border:var(--brand);box-shadow:0 4px 15px #101f3810}
+.bank[data-layout=cards] #qTable tr:has(:checked){--tile-border:var(--brand);background:color-mix(in srgb,var(--brand) 7%,var(--bg))}
+.bank[data-layout=cards] #qTable td {border:0;padding:0;min-width:0;font-size:12px;line-height:1.4;text-align:left}
+.bank[data-layout=cards] #qTable td:nth-child(1){grid-area:check;display:flex}
+.bank[data-layout=cards] #qTable td:nth-child(2){grid-area:id;color:var(--fg-dim);font-family:monospace;font-size:11.5px;overflow-wrap:anywhere;white-space:normal}
+.bank[data-layout=cards] #qTable td:nth-child(3){grid-area:name;white-space:normal;align-self:start}
+.bank[data-layout=cards] #qTable .q-title-btn {font-size:16px;font-weight:700;line-height:1.5;overflow-wrap:anywhere;white-space:normal}
+.bank[data-layout=cards] #qTable td:nth-child(4){grid-area:topic;text-align:left;color:var(--fg-dim);overflow:hidden;text-overflow:ellipsis}
+.bank[data-layout=cards] #qTable td:nth-child(5){grid-area:level}
+.bank[data-layout=cards] .bank-level {display:flex;align-items:center;gap:10px}
+.bank[data-layout=cards] .bank-level:after {content:"";flex:1;height:5px;border-radius:4px;background:linear-gradient(to right,currentColor var(--value),var(--bg-chip) var(--value))}
+.bank[data-layout=cards] #qTable td:nth-child(6){grid-area:score;--caption:"分值"}
+.bank[data-layout=cards] #qTable td:nth-child(7){grid-area:tests;--caption:"测试点"}
+.bank[data-layout=cards] #qTable td:nth-child(8){grid-area:rate;--caption:"通过率"}
+.bank[data-layout=cards] #qTable td:nth-child(9){grid-area:refs;--caption:"引用"}
+.bank[data-layout=cards] #qTable td:nth-child(n+6):nth-child(-n+9){font-size:14px;font-weight:600}
+.bank[data-layout=cards] #qTable td:nth-child(n+6):nth-child(-n+9):before {content:var(--caption);display:block;color:var(--fg-dim);font-weight:400;font-size:12px;margin-bottom:3px}
+.bank[data-layout=cards] #qTable td:nth-child(10){grid-area:edit;text-align:right}
+.bank[data-layout=cards] #qTable td:nth-child(11){grid-area:state}
+.bank[data-layout=cards] #qTable td:nth-child(n+10){border-top:1px solid var(--line-soft);padding-top:8px}
+.bank[data-layout=cards] #qTable .bank-edit {font-size:13px}
+@container bank (max-width: 965px){
+  .bank-shell {grid-template-columns:1fr}
+  .bank-nav {display:none}
+  .bank #qTopic {display:block}
+  .bank .filter-bar {grid-template-columns:repeat(3,minmax(0,1fr))}
+  .bank-metric {padding:10px;column-gap:8px}
+  .bank-metric svg {padding:7px;width:18px;height:18px}
+}
+@container bank (max-width: 650px){
+  #bankMetrics {grid-template-columns:1fr 1fr;gap:8px;margin:12px 0}
+  .bank .filter-bar {grid-template-columns:1fr 1fr}
+  #qFilter {grid-column:1/-1}
+  .bank-metric strong {font-size:20px}
+  .bank-heading h2 {font-size:17px}
+  .bank-switch button {padding:5px}
+  #qReset {grid-column:1/-1}
+  .bank-actions {justify-content:space-between}
+  .bank #bankSize {margin-left:0}
+}
+@media (max-width: 700px) {
+  .bank .q-preview-head {flex-wrap:wrap;gap:8px}
+  .bank .q-preview-head-main {flex-basis:100%}
+  .bank .q-preview-head .btn {padding:6px 9px}
+}
+@container results (max-width: 750px){
+  .bank-content .filter-bar {grid-template-columns:repeat(2,minmax(0,1fr))}
+  #qFilter {grid-column:1/-1}
+}
+

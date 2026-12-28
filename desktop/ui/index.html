@@ -1,0 +1,244 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="dark light">
+  <title>Code Judge · 连接与配对</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="style.css">
+  <script src="vendor/jsQR.js" defer></script>
+  <script type="module" src="app.js"></script>
+</head>
+<body>
+<main class="app">
+  <header class="topbar">
+    <div class="brand">
+      <img src="icon.png" alt="">
+      <div>
+        <p class="eyebrow">CODE JUDGE DESKTOP</p>
+        <h1>程序设计判题平台</h1>
+      </div>
+    </div>
+    <div class="top-meta">
+      <span id="role" class="pill">正在检查</span>
+      <span id="servicePill" class="pill pill-muted"><i></i><span id="servicePillText">服务检查中</span></span>
+      <button type="button" class="pill pill-btn pill-action" id="topQuickStart" title="启动（或复用）本机服务、启用手机扫码下载并打开判题平台" hidden>一键启动平台</button>
+      <button type="button" class="pill pill-btn" id="signaturePill" title="查看发布者签名与信任状态">签名检查中</button>
+      <button type="button" class="btn small primary" id="switchPlatform" title="切换到判题平台窗口（也可直接按 Alt+Tab 切换）" hidden>切换到判题平台</button>
+      <button type="button" class="btn small ghost" id="closePlatform" title="关闭判题平台窗口（连接器保持打开）" hidden>关闭平台</button>
+      <button type="button" class="pill pill-btn" id="autostartToggle" title="登录 Windows 后自动在托盘运行" aria-pressed="false">开机自启 · 关</button>
+      <button type="button" class="btn small ghost" id="fullscreenToggle" title="切换全屏（F11）" aria-pressed="true">退出全屏</button>
+    </div>
+  </header>
+
+  <div id="status" class="banner" role="status" aria-live="polite">正在读取连接配置…</div>
+
+  <form id="pairForm" class="card" novalidate>
+    <div class="card-head">
+      <div>
+        <p class="kicker">远程或本机服务器</p>
+        <h2>连接服务器</h2>
+      </div>
+      <div class="head-actions">
+        <button type="button" id="local" class="btn small" hidden>切换到本机</button>
+      </div>
+    </div>
+
+    <div class="grid two">
+      <label class="field">
+        <span>服务器标识 / 配对码</span>
+        <input id="identity" name="identity" required spellcheck="false" autocomplete="off"
+               placeholder="CJ1:… 或 24 位服务器标识">
+      </label>
+      <label class="field">
+        <span>局域网地址（可选）</span>
+        <input id="address" name="address" spellcheck="false" autocomplete="off"
+               placeholder="留空自动查找">
+      </label>
+    </div>
+
+    <div class="actions">
+      <button type="submit" class="btn primary" id="connect">连接平台</button>
+      <button type="button" class="btn" id="probe">测试连接</button>
+      <button type="button" class="btn" id="pastePair">粘贴配对码</button>
+      <button type="button" class="btn" id="import">导入二维码</button>
+      <button type="button" class="btn" id="offline">离线工作台</button>
+      <button type="button" class="btn ghost" id="clearForm">清空</button>
+      <span class="hint">支持粘贴配对码、整段二维码文本，或把二维码图片拖到窗口</span>
+    </div>
+    <div class="host-bar pref-bar">
+      <label class="switch"><input id="autoConnect" type="checkbox" checked><span>打开客户端后自动连接上次的服务器</span></label>
+      <span class="hint">关闭后只载入上次的服务器信息，不自动打开平台窗口</span>
+    </div>
+    <input type="file" id="image" accept="image/*" hidden>
+  </form>
+
+  <section class="card" id="historyCard" aria-labelledby="historyTitle">
+    <div class="card-head">
+      <div>
+        <p class="kicker">服务器档案</p>
+        <h2 id="historyTitle">我的服务器</h2>
+      </div>
+      <div class="card-tools">
+        <span id="historyCount" class="muted-chip">0 条</span>
+        <button type="button" class="btn small ghost" id="clearHistory">清空</button>
+      </div>
+    </div>
+    <div class="server-tools">
+      <input id="serverSearch" type="search" placeholder="搜索别名、标识或地址…" aria-label="搜索我的服务器" autocomplete="off" spellcheck="false">
+      <button type="button" class="btn small" id="testAll" title="并行检测全部已保存服务器的连通性与证书">检测全部</button>
+      <button type="button" class="btn small ghost" id="exportServers" title="导出服务器档案 JSON 到下载目录">导出档案</button>
+      <button type="button" class="btn small ghost" id="importServers" title="从 CodeJudge-Servers.json 合并导入别名、置顶与题库信息">导入档案</button>
+      <input type="file" id="serverFile" accept=".json,application/json" hidden>
+    </div>
+    <div id="historyEmpty" class="empty">连接成功后，服务器会自动保存在这里，可设置别名、置顶并批量检测在线状态；也可导入之前导出的 JSON 档案。</div>
+    <ul id="history" class="history"></ul>
+    <p class="note" id="historyNote" hidden>没有匹配的服务器，试试其它关键词。</p>
+  </section>
+
+  <section id="host" class="card" hidden>
+    <div class="card-head">
+      <div>
+        <p class="kicker">本机托管</p>
+        <h2>本机服务</h2>
+      </div>
+      <span id="serviceState" class="state"><i></i><span id="serviceStateText">正在检测…</span></span>
+    </div>
+
+    <div class="host-bar">
+      <label class="switch"><input id="auto" type="checkbox"><span>随客户端自动启动本机服务</span></label>
+      <span class="hint">关闭后需手动点击启动</span>
+    </div>
+
+    <div class="actions">
+      <button id="quickStart" class="btn primary" type="button" title="启动（或复用）本机服务、启用手机扫码下载并打开判题平台">一键启动平台</button>
+      <button id="start" class="btn" type="button">启动服务</button>
+      <button id="restart" class="btn" type="button">重启服务</button>
+      <button id="stop" class="btn danger" type="button">停止服务</button>
+      <button id="refreshStatus" class="btn ghost" type="button">刷新状态</button>
+    </div>
+    <p id="serviceInfo" class="note service-info" hidden></p>
+
+    <details id="share" class="subcard">
+      <summary><span>给其他设备配对</span><span class="summary-hint">手机扫码或输入配对码</span></summary>
+      <div class="share-body">
+        <div class="share-grid">
+          <div class="qr-wrap">
+            <canvas id="qr" width="320" height="320" aria-label="配对二维码"></canvas>
+              <span id="qrCaption" class="qr-caption">手机扫码：下载客户端并连接</span>
+            </div>
+            <div class="pair-box">
+              <label class="field">
+                <span>接入网卡</span>
+                <select id="adapters"></select>
+              </label>
+              <div class="field">
+                <span>二维码内容（手机相机扫码）</span>
+                <div class="qr-modes" role="group" aria-label="二维码内容">
+                  <button type="button" class="btn small primary" id="qrModeLink" aria-pressed="true">扫码下载并配对</button>
+                  <button type="button" class="btn small ghost" id="qrModeCode" aria-pressed="false">仅配对码</button>
+                </div>
+              </div>
+              <div class="field">
+                <span>配对码</span>
+                <div class="code-row">
+                  <code id="code"></code>
+                  <button type="button" class="btn small" id="copy">复制</button>
+                </div>
+              </div>
+              <div class="field">
+                <span>手机扫码链接（下载并配对）</span>
+                <div class="code-row">
+                  <code id="qrLink"></code>
+                  <button type="button" class="btn small" id="copyLink">复制链接</button>
+                </div>
+              </div>
+              <div class="actions">
+                <button type="button" class="btn small" id="copyId">仅复制服务器标识</button>
+                <button type="button" class="btn small" id="saveQr">保存二维码 PNG</button>
+              </div>
+              <p class="note">手机相机扫码会打开本机下载页（局域网 HTTP，无需信任 CA）：自动识别 Android / 鸿蒙并下载对应客户端，页面附配对码可一键复制。新版客户端用 App 内扫码同一张二维码也能直接识别配对；旧版客户端请切换「仅配对码」二维码。请确保手机与电脑处于同一网络，平台连接仍全程使用加密 HTTPS。</p>
+            </div>
+        </div>
+      </div>
+    </details>
+
+    <p class="note host-note">本机服务使用局域网 HTTPS（端口 443 / 本地 DNS 53），启动后同一 Wi-Fi 下的设备可扫码连接。托盘菜单同样可以启动、停止本机服务并把窗口收起为托盘后台运行。</p>
+  </section>
+
+  <details id="trustCard" class="card collapsible">
+    <summary><span>发布者签名与信任中心</span><span id="trustSummary" class="summary-hint">检查中…</span></summary>
+    <div class="diag-body">
+      <div class="trust-head">
+        <span id="trustBadge" class="state"><i></i><span id="trustBadgeText">检查中…</span></span>
+        <span id="trustIssuer" class="muted-chip">Zircon81 Code Judge</span>
+      </div>
+      <p id="trustDetail" class="note">正在验证当前程序的 Authenticode 签名…</p>
+      <p class="note">桌面客户端与安装包使用 <strong>Zircon81 Code Judge</strong> 自签名代码签名证书（SHA-256）进行 Authenticode 签名。在本机信任该证书后，Windows 将显示发布者名称并校验文件完整性；其他电脑可导出证书后安装到「受信任的根证书颁发机构」与「受信任的发布者」，或直接点击「在本机信任发布者」。私钥只保存在构建设备的用户证书存储中，不随安装包分发。</p>
+      <div class="actions">
+        <button type="button" class="btn small primary" id="trustPublisherBtn">在本机信任发布者</button>
+        <button type="button" class="btn small" id="savePublisher">导出发布者证书</button>
+        <button type="button" class="btn small ghost" id="recheckSignature">重新检测签名</button>
+      </div>
+    </div>
+  </details>
+
+  <details id="diag" class="card collapsible">
+    <summary><span>运行诊断与排障</span><span class="summary-hint">版本、系统环境、服务、服务器档案与数据目录</span></summary>
+    <div class="diag-body">
+      <div id="diagGrid" class="diag-grid"><p class="empty">展开后可读取当前运行状态。</p></div>
+      <div class="actions">
+        <button type="button" class="btn small primary" id="diagRefresh">重新检测</button>
+        <button type="button" class="btn small" id="diagCopy">复制诊断信息</button>
+        <button type="button" class="btn small" id="saveDiag">保存诊断报告</button>
+        <button type="button" class="btn small" id="revealData">打开数据目录</button>
+        <button type="button" class="btn small" id="revealInstall">打开程序目录</button>
+        <button type="button" class="btn small" id="saveCa">导出 CA 证书</button>
+        <button type="button" class="btn small danger-ghost" id="clearWebview">清理网页缓存</button>
+        <button type="button" class="btn small danger-ghost" id="forgetPair">清除当前连接记录</button>
+      </div>
+    </div>
+  </details>
+
+  <details id="helpCard" class="card collapsible">
+    <summary><span>连接帮助</span><span class="summary-hint">首次连接、自动发现与常见故障</span></summary>
+    <div class="diag-body help-list">
+      <ol>
+        <li>首次连接前，请在 Windows 中信任部署方提供的 CA 证书；可在下方「运行诊断 → 导出 CA 证书」保存客户端内置的证书后双击安装。</li>
+        <li>客户端会优先尝试上次可用的地址；地址失效时通过局域网组播自动查找同一台服务器，并在「我的服务器」中记录新地址与最近可达时间。</li>
+        <li>连接失败时请确认服务器正在运行，且两台设备处于可互访的同一局域网；「检测全部」可一次并行检查所有已保存的服务器。</li>
+        <li>部分校园网或企业网络会隔离设备；此时可开启手机热点或使用路由器下的有线 / 无线混合组网。</li>
+        <li>本机服务启动后可在「给其他设备配对」中切换网卡。默认二维码是「扫码下载并配对」链接：手机相机扫一扫即可打开下载页并获取 Android / 鸿蒙客户端；已装旧版客户端时切换为「仅配对码」再扫描即可。</li>
+        <li>「我的服务器」支持设置别名、置顶收藏、搜索过滤、导出 JSON 档案，以及导入此前导出的 `CodeJudge-Servers.json` 合并别名、置顶与题库数；双击条目可快速编辑别名，列表会保留上次检测的在线状态与耗时。</li>
+        <li>「一键启动平台」会启动（或复用）本机服务、自动把旧版本服务重启以启用手机扫码下载，然后直接打开判题平台；托盘「打开判题平台」与连接已保存的本机服务器也有相同效果。若下载端口仍不可用，请确认 8080 未被占用并放行防火墙。</li>
+        <li>剪贴板中有 `CJ1:…` 配对码时，点击「粘贴配对码」可自动识别并填入；也可以直接把二维码文本粘贴到服务器标识输入框。</li>
+        <li>右上角「开机自启」开启后，登录 Windows 会自动在系统托盘后台运行，不弹出窗口也不自动连接平台；点击托盘图标或再次运行客户端才会打开连接控制台。右键托盘图标可启动 / 停止本机服务、关闭平台窗口、打开离线工作台或退出。</li>
+        <li>「打开客户端后自动连接上次的服务器」关闭后，启动只填入上次的服务器信息（包括开机自启恢复窗口时），不会自动打开平台窗口；可在连接表单下方随时切换。</li>
+        <li>「发布者签名与信任中心」可检查当前程序 Authenticode 签名、导出发布者证书或在本机信任发布者；安装包也会把同一公钥证书附带在安装目录。若打开平台页面异常或需要重置各服务器登录状态，可在运行诊断中「清理网页缓存」（需先关闭平台窗口）。</li>
+        <li>连接成功后连接器窗口保持打开，与判题平台窗口同时存在；可按 Alt+Tab 在两个窗口间切换，也可点击连接器右上角「切换到判题平台」或「关闭平台」。关闭平台不会关闭连接器。</li>
+        <li>应用默认以全屏启动，便于投屏和考场统一展示；按 F11 或点击右上角按钮可切换全屏，Esc 可退出全屏。</li>
+        <li>启动器支持命令行参数：<code>--minimized</code> 托盘静默、<code>--offline</code> 直接打开离线工作台、<code>--diagnostics</code> 打开诊断面板、<code>--connect &lt;配对码或服务器标识&gt;</code> 启动后自动连接、<code>--no-fullscreen</code> 以窗口模式启动；再次运行客户端并传入这些参数会转发给已打开实例。</li>
+        <li>安装包可选创建开始菜单快捷方式与「Code Judge 离线工作台」桌面快捷方式（使用 <code>--offline</code>）；静默安装可用 <code>/S /D=目录</code> 配合 <code>/CJ_AUTOSTART</code>、<code>/CJ_NODESKTOP</code>、<code>/CJ_NOSTARTMENU</code>、<code>/CJ_OFFLINE</code> 等开关。</li>
+      </ol>
+      <div class="shortcut-grid" aria-label="键盘快捷键">
+        <span><kbd>F11</kbd> 切换全屏 / 退出全屏</span>
+        <span><kbd>Esc</kbd> 退出全屏</span>
+        <span><kbd>Ctrl</kbd> + <kbd>O</kbd> 导入二维码图片</span>
+        <span><kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>O</kbd> 打开离线工作台</span>
+        <span><kbd>F5</kbd> 刷新服务状态与诊断</span>
+        <span><kbd>Ctrl</kbd> + <kbd>D</kbd> 展开并刷新运行诊断</span>
+        <span><kbd>Ctrl</kbd> + <kbd>F</kbd> 搜索我的服务器</span>
+        <span><kbd>Ctrl</kbd> + <kbd>L</kbd> 聚焦服务器标识输入框</span>
+      </div>
+    </div>
+  </details>
+
+  <footer class="foot">
+    <span>Code Judge Desktop <span id="version">—</span></span>
+    <span>默认全屏启动 · F11 切换全屏 · 内置离线工作台 · 托盘与开机自启</span>
+    <span>© zircon81</span>
+  </footer>
+</main>
+</body>
+</html>

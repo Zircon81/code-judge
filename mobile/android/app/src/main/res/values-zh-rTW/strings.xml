@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Code Judge</string>
+    <string name="connect_title">連接判題平台</string>
+    <string name="status_hint">請貼上桌面端的配對碼或匯入 QR Code。</string>
+    <string name="label_pair_code">配對碼或伺服器識別碼</string>
+    <string name="hint_pair_code">CJ1:… 或 24 位識別碼</string>
+    <string name="label_address">區域網路位址（選填）</string>
+    <string name="hint_address">留空自動尋找</string>
+    <string name="connect_button">連線平台</string>
+    <string name="import_qr">從相簿匯入 QR Code</string>
+    <string name="scan_qr">拍攝 QR Code</string>
+    <string name="open_offline">離線工作台</string>
+    <string name="connect_note">請使用桌面用戶端「替其他裝置配對」中的位址。切換網路後，應用程式會嘗試重新尋找伺服器。</string>
+    <string name="err_ca_init">無法載入平台憑證或初始化連線。</string>
+    <string name="err_camera_unavailable">相機無法使用，請匯入 QR Code 圖片。</string>
+    <string name="err_invalid_ip">請填寫有效的區域網路 IPv4 位址。</string>
+    <string name="status_verifying">正在驗證伺服器身分與 HTTPS 憑證…</string>
+    <string name="err_webview_update">請更新 Android System WebView 後重試。</string>
+    <string name="status_connected">已連線。</string>
+    <string name="err_ssl">憑證驗證失敗，請聯絡部署方更新用戶端。</string>
+    <string name="status_reconnecting">連線中斷，正在重新尋找伺服器…</string>
+    <string name="err_network">連線中斷，請檢查網路後重試。</string>
+    <string name="status_returned">已返回連線設定。</string>
+    <string name="err_qr_invalid">未辨識到有效的配對 QR Code，請重新拍攝或貼上配對碼。</string>
+    <string name="status_offline_opening">正在開啟離線工作台…</string>
+    <string name="err_offline_open">無法開啟離線工作台。</string>
+    <string name="err_bad_id">伺服器識別碼應為 24 位十六進位字元</string>
+    <string name="err_unverified">無法驗證伺服器。請檢查網路、配對碼與伺服器憑證。</string>
+    <string name="err_client_closed">用戶端已結束</string>
+    <string name="paste_pair">貼上配對碼</string>
+    <string name="status_clipboard_pasted">已從剪貼簿貼上配對碼。</string>
+    <string name="err_clipboard_empty">剪貼簿是空的。</string>
+    <string name="err_clipboard_invalid">剪貼簿中沒有有效的配對碼。</string>
+</resources>

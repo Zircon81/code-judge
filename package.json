@@ -1,0 +1,46 @@
+{
+  "name": "code-judge",
+  "version": "1.0.0",
+  "private": true,
+  "description": "程序设计判题平台：模块化前端 + Node 后端 + 服务端 Python 判题",
+  "type": "module",
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "start": "node server/index.js",
+    "dev": "node --watch server/index.js",
+    "verify": "node tools/verify.js",
+    "build:cm": "esbuild vendor/codemirror-entry.js --bundle --format=esm --target=es2020 --minify --outfile=public/vendor/codemirror.js",
+    "build:monaco": "esbuild vendor/monaco-entry.js --bundle --format=esm --target=es2020 --minify --outfile=public/vendor/monaco.js --loader:.ttf=file --log-level=warning && esbuild node_modules/monaco-editor/esm/vs/editor/editor.worker.js --bundle --format=iife --target=es2020 --minify --outfile=public/vendor/monaco.worker.js --log-level=warning",
+    "build:katex": "esbuild vendor/katex-entry.js --bundle --format=esm --target=es2020 --minify --outfile=public/vendor/katex.js --log-level=warning",
+    "build:ai-markdown": "esbuild vendor/ai-markdown-entry.js --bundle --format=esm --target=es2020 --minify --external:katex --outfile=public/vendor/ai-markdown.js --log-level=warning",
+    "build:vendor": "npm run build:cm && npm run build:monaco && npm run build:katex && npm run build:ai-markdown",
+    "test": "node tools/run-tests.mjs",
+    "test:list": "node tools/run-tests.mjs --list",
+    "test:fast": "node tools/run-tests.mjs --jobs 4",
+    "test:core": "node tools/run-tests.mjs --core",
+    "test:ui": "node tools/run-tests.mjs --tier ui",
+    "test:env": "node tools/run-tests.mjs --tier env",
+    "test:all": "node tools/run-tests.mjs --all"
+  },
+  "dependencies": {
+    "@codemirror/autocomplete": "^6.20.4",
+    "@codemirror/commands": "^6.11.1",
+    "@codemirror/lang-cpp": "^6.0.3",
+    "@codemirror/lang-python": "^6.2.1",
+    "@codemirror/language": "^6.13.1",
+    "@codemirror/state": "^6.7.6",
+    "@codemirror/view": "^6.43.15",
+    "@lezer/cpp": "^1.1.6",
+    "@lezer/python": "^1.1.19",
+    "@yowasp/clang": "^22.0.0-git20542-10",
+    "@yowasp/runtime": "^11.0.72",
+    "katex": "^0.16.11",
+    "markdown-it": "^15.1.1",
+    "markdown-it-texmath": "^1.0.0"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2"
+  }
+}

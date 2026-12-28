@@ -1,0 +1,37 @@
+import {adminQuotaList,adminQuotaDetail,adminQuotaChange} from './api.js';
+import {renderUsageDetail,quotaWarning} from './ai-balance.js';
+
+const fields=[['fiveHourRequests','5 小时调用次数',5000],['fiveHourTokens','5 小时 Token',5000000],['weeklyRequests','每周调用次数',5000],['weeklyTokens','每周 Token',5000000]];
+const number=value=>value===null?'不限':Number(value).toLocaleString('zh-CN');
+function el(tag,text,className){const node=document.createElement(tag);if(text!==undefined)node.textContent=text;if(className)node.className=className;return node;}
+function limitLabel(quota,key){const w=quota.windows?.[key];if(!w)return '不限';return number(w.remainingTokens)+' / '+(w.limitTokens?number(w.limitTokens):'不限')+' Token';}
+function risk(quota){if(quota.unlimited)return 'unlimited';const states=Object.values(quota.windows).map(quotaWarning);return states.includes('exhausted')?'exhausted':states.includes('critical')?'critical':states.includes('low')?'low':'normal';}
+const RISK={unlimited:'不限',normal:'正常',low:'额度偏低',critical:'即将用尽',exhausted:'已用完'};
+export function mountQuotaAdmin(root){
+  root.innerHTML='<div class="ai-quota-admin-head"><div><h3>用户额度管理</h3><p>单独配置用户额度、查看用量及恢复时间，或重置指定周期。</p></div><button class="btn small" id="quotaAdminRefresh">刷新</button></div><div class="ai-quota-admin-filters"><input type="search" class="filter-input" id="quotaAdminSearch" placeholder="搜索用户名或昵称" aria-label="搜索用户"><select class="filter-input" id="quotaAdminFilter" aria-label="额度状态"><option value="all">全部学生</option><option value="exhausted">额度已用完</option><option value="low">额度偏低</option><option value="override">独立配置</option></select><span id="quotaAdminCount"></span></div><div id="quotaAdminDefaults" class="ai-quota-defaults"></div><div class="ai-usage-table-wrap" id="quotaAdminList"></div><div id="quotaAdminStatus" role="status" class="ai-quota-admin-status"></div>';
+  const $=id=>root.querySelector('#'+id);let data=null,selected=null,dialog=null,detail=null,version=0;
+  function render(){
+    const list=$('quotaAdminList');list.replaceChildren();if(!data)return;
+    $('quotaAdminDefaults').replaceChildren(el('strong','全局默认额度'),...fields.map(([key,label])=>el('span',label+' '+(data.defaults[key]?number(data.defaults[key]):'不限'))));
+    const q=$('quotaAdminSearch').value.trim().toLowerCase(),filter=$('quotaAdminFilter').value;
+    const rows=data.users.filter(user=>user.role!=='admin'&&(!q||[user.username,user.nickname].some(value=>String(value||'').toLowerCase().includes(q)))&&(filter==='all'||filter==='override'&&Object.keys(user.quota.overrides||{}).length||filter==='exhausted'&&risk(user.quota)==='exhausted'||filter==='low'&&['low','critical'].includes(risk(user.quota))));
+    $('quotaAdminCount').textContent=rows.length+' 名学生';
+    const table=el('table',undefined,'ai-usage-table ai-quota-admin-table'),head=el('thead'),headers=el('tr');for(const label of ['账号','5 小时剩余','每周剩余','额度策略','状态','操作'])headers.append(el('th',label));head.append(headers);table.append(head);const tbody=el('tbody');
+    for(const user of rows){const row=el('tr');const identity=el('td',user.nickname||user.username);if(user.nickname&&user.nickname!==user.username)identity.append(el('small',user.username,'ai-quota-user-name'));row.append(identity,el('td',limitLabel(user.quota,'fiveHour')),el('td',limitLabel(user.quota,'weekly')),el('td',Object.keys(user.quota.overrides||{}).length?'独立配置':'继承默认'));const state=el('td',RISK[risk(user.quota)]);state.dataset.tone=risk(user.quota);row.append(state);const action=el('td'),btn=el('button','管理','btn small');btn.onclick=()=>openUser(user);action.append(btn);row.append(action);tbody.append(row);}
+    table.append(tbody);list.append(table);if(!rows.length)list.append(el('p','没有符合条件的学生记录','ai-empty'));
+  }
+  async function load(){try{$('quotaAdminStatus').textContent='正在读取额度…';data=await adminQuotaList();render();$('quotaAdminStatus').textContent='';}catch(error){$('quotaAdminStatus').textContent=error.message;}}
+  $('quotaAdminRefresh').onclick=load;$('quotaAdminSearch').oninput=render;$('quotaAdminFilter').onchange=render;
+  function makeDialog(){
+    dialog=el('dialog',undefined,'tutor-panel ai-user-quota-dialog');dialog.setAttribute('aria-label','用户额度详情');dialog.innerHTML='<div><strong id="userQuotaTitle">用户额度详情</strong><button class="btn small" id="userQuotaClose">关闭</button></div><section class="ai-quota-edit"><h3>独立额度设置</h3><p>留空继承全局默认额度，0 表示不限。修改上限保留已使用量。</p><div id="userQuotaFields" class="ai-quota-edit-grid"></div><div class="ai-quota-edit-actions"><button class="btn small" id="userQuotaInherit">恢复继承</button><button class="btn primary" id="userQuotaSave">保存配置</button></div></section><section class="ai-quota-reset"><h3>重置周期额度</h3><p>指定周期立即恢复满额，下一次调用重新计时。历史使用记录保留。</p><div class="ai-quota-edit-actions"><button class="btn small" data-reset="fiveHour">重置 5 小时</button><button class="btn small" data-reset="weekly">重置每周</button><button class="btn small" data-reset="all">重置全部</button></div></section><p id="userQuotaStatus" role="status"></p><div class="ai-usage-detail-content" id="userQuotaDetail"></div>';
+    document.body.append(dialog);const $d=id=>dialog.querySelector('#'+id);$d('userQuotaClose').onclick=()=>dialog.close();
+    for(const [key,label,max] of fields){const field=el('label',label),input=el('input');input.type='number';input.min=0;input.max=max;input.step=1;input.className='filter-input';input.name=key;input.setAttribute('aria-label',label);field.append(input);$d('userQuotaFields').append(field);}
+    $d('userQuotaSave').onclick=()=>{const overrides={};for(const input of $d('userQuotaFields').querySelectorAll('input')){if(!input.checkValidity()){input.reportValidity();return;}overrides[input.name]=input.value===''?null:Number(input.value);}change({action:'configure',overrides});};
+    $d('userQuotaInherit').onclick=()=>{for(const input of $d('userQuotaFields').querySelectorAll('input'))input.value='';$d('userQuotaStatus').textContent='已恢复继承选项，保存后生效。';};
+    for(const btn of dialog.querySelectorAll('[data-reset]'))btn.onclick=()=>{if(confirm('确定'+btn.textContent+'？该周期恢复满额，历史用量保留。'))change({action:'reset',period:btn.dataset.reset});};
+  }
+  async function reloadDetail(){const id=selected?.id,seq=++version;if(!id)return;try{const result=await adminQuotaDetail(id);if(seq!==version||selected?.id!==id||!dialog.open)return;detail=result;for(const input of dialog.querySelectorAll('#userQuotaFields input')){input.value=detail.quota.overrides?.[input.name]??'';input.placeholder='继承 '+number(detail.quota.defaults?.[input.name]??0);}renderUsageDetail(dialog.querySelector('#userQuotaDetail'),detail);}catch(error){if(seq===version)dialog.querySelector('#userQuotaStatus').textContent=error.message;}}
+  function openUser(user){selected=user;if(!dialog)makeDialog();dialog.querySelector('#userQuotaTitle').textContent=(user.nickname||user.username)+' · AI 额度';dialog.querySelector('#userQuotaStatus').textContent='';dialog.querySelector('#userQuotaDetail').textContent='正在读取详细用量…';dialog.showModal();reloadDetail();}
+  async function change(body){if(!selected)return;const id=selected.id,status=dialog.querySelector('#userQuotaStatus');const buttons=[...dialog.querySelectorAll('#userQuotaSave,#userQuotaInherit,[data-reset]')];buttons.forEach(b=>b.disabled=true);try{await adminQuotaChange(id,body);status.textContent=body.action==='reset'?'额度已重置，历史用量保留。':'独立额度配置已保存。';await Promise.all([load(),reloadDetail()]);}catch(error){status.textContent=error.message;}finally{buttons.forEach(b=>b.disabled=false);}}
+  return load;
+}

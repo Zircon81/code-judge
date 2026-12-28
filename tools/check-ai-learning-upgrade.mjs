@@ -1,0 +1,30 @@
+import {mkdtempSync,copyFileSync} from 'node:fs';import os from 'node:os';import path from 'node:path';import assert from 'node:assert/strict';import {randomUUID} from 'node:crypto';import {spawn} from 'node:child_process';import {setTimeout as sleep} from 'node:timers/promises';import {createRequire} from 'node:module';
+const dir=mkdtempSync(path.join(os.tmpdir(),'judge-learning-ai-'));copyFileSync('data/ai-config.json',path.join(dir,'ai-config.json'));process.env.PYEXAM_DATA_DIR=dir;process.env.ADMIN_PASSWORD='learning-admin-1234';
+const {register,ensureBuiltinAdmin}=await import('../server/auth.js');const {loadQuestions,addSubmission}=await import('../server/store.js');await ensureBuiltinAdmin();
+const student=await register({username:'learningstudent',password:'learning-pass-1234',nickname:'学习测试'});
+const bank=await loadQuestions();const topics=['basics','lists','algorithms'];const chosen=topics.flatMap(key=>bank.filter(q=>q.topic===key&&q.published!==false).slice(0,2));
+assert.equal(chosen.length,6);
+for(const [i,q] of chosen.entries())await addSubmission({id:randomUUID(),userId:student.user.id,questionId:q.id,ts:Date.now()-i*1000,scope:'practice',all:i%2===0,verdict:i%2===0?'AC':'WA',score:i%2===0?10:0,language:'python'});
+const port=16906,base='http://127.0.0.1:'+port,child=spawn(process.execPath,['server/index.js'],{env:{...process.env,PORT:String(port),HOST:'127.0.0.1',HTTPS:'0',PYEXAM_TEST_MODE:'1',PYEXAM_AI_WARMUP:'0'},windowsHide:true,stdio:'ignore'});let browser,token;
+async function api(url,body){const res=await fetch(base+url,{method:'POST',headers:{'content-type':'application/json',Authorization:'Bearer '+(token||'')},body:JSON.stringify(body),signal:AbortSignal.timeout(180000)});return {status:res.status,data:await res.json()};}
+try{
+ for(let i=0;i<120;i++){try{if((await fetch(base+'/api/health')).ok)break}catch{}await sleep(250)}
+ const login=await api('/api/auth/login',{username:'learningstudent',password:'learning-pass-1234'});assert.equal(login.status,200);token=login.data.token;
+ if(!process.argv.includes('--ui')){
+ const profile=await api('/api/p1',{task:'mastery'});assert.equal(profile.status,200,JSON.stringify(profile.data).slice(0,300));assert.equal(profile.data.profile.attempted,6);assert.equal(profile.data.profile.solved,3);assert.ok(profile.data.graph.edges.length>10);assert.ok(profile.data.path.length);assert.equal(profile.data.profile.dimensions.length,4);console.log('Real mastery/profile/graph/path',profile.data.method,profile.data.graph.nodes.length,profile.data.path.length);
+ const paper=await api('/api/practice/paper',{mode:'auto',size:6,intelligent:true});assert.equal(paper.status,200,JSON.stringify(paper.data).slice(0,200));assert.equal(paper.data.questions.length,6);assert.equal(new Set(paper.data.questions.map(q=>q.id)).size,6);assert.ok(paper.data.stats.intelligent);assert.ok(paper.data.stats.intelligent.topics>0);console.log('AI paper generated',paper.data.stats.intelligent);
+ const plan=await api('/api/p1',{task:'learning-path'});assert.equal(plan.status,200);assert.ok(typeof plan.data.advice==='string'&&plan.data.advice.length>15,JSON.stringify(plan.data.adviceError));console.log('AI generated personal path',plan.data.model,plan.data.advice.slice(0,100));
+ const review=await api('/api/tutor',{task:'code-review',material:'Python\n1: def average(nums):\n2:     return sum(nums) / len(nums)\n题目允许空列表，此时应返回0。',strength:'light',model:'auto'});assert.equal(review.status,200,JSON.stringify(review.data).slice(0,300));assert.match(review.data.answer,/空|除零|ZeroDivision/);console.log('Actual AI code review',review.data.model);
+ }
+ const puppeteer=createRequire(import.meta.url)('puppeteer');browser=await puppeteer.launch({headless:true,args:['--disable-gpu']});const page=await browser.newPage();await page.setViewport({width:1280,height:900});await page.evaluateOnNewDocument(value=>{sessionStorage.setItem('pyexam_token',value);localStorage.setItem('pyexam:terms',JSON.stringify({version:'1.4',at:Date.now()}));},token);await page.goto(base+'/',{waitUntil:'domcontentloaded'});
+ await page.waitForSelector('#openAIHub',{visible:true});await new Promise(r=>setTimeout(r,600));await page.evaluate(()=>document.getElementById('openP1').click());await page.waitForSelector('#p1Task',{visible:true});assert.equal(await page.$eval('#p1Task',e=>e.value),'mastery');await page.click('#p1Go');await page.waitForSelector('.learning-graph',{timeout:150000});assert.ok(await page.$$eval('.learning-insight',nodes=>nodes.length>=3));await page.click('#p1Close');
+ assert.ok(await page.$eval('#paperOptsAi',e=>e.type==='checkbox'));console.log('Browser real profile rendering and paper control verified.');
+ const admin=await api('/api/auth/login',{username:'administrator',password:'learning-admin-1234'});assert.equal(admin.status,200);token=admin.data.token;
+ const teacher=await browser.newPage();await teacher.evaluateOnNewDocument(value=>{sessionStorage.setItem('pyexam_token',value);localStorage.setItem('pyexam:terms',JSON.stringify({version:'1.4',at:Date.now()}));},token);await teacher.goto(base+'/admin.html#publish',{waitUntil:'domcontentloaded'});
+ await teacher.waitForSelector('#paperAI',{visible:true});await teacher.waitForSelector('#newExamScope .q-cb',{timeout:30000});
+ await teacher.type('#paperIntent','基础整数运算、数组统计、排序');await teacher.$eval('#paperAiCount',e=>e.value='3');await teacher.click('#paperAI');
+ await teacher.waitForFunction(()=>document.querySelector('#paperResults')?.textContent.includes('采用推荐试卷'),{timeout:120000});
+ await teacher.evaluate(()=>[...document.querySelectorAll('#paperResults button')].find(button=>button.textContent==='采用推荐试卷').click());
+ assert.equal(await teacher.$$eval('#newExamScope .q-cb:checked',nodes=>nodes.length),3);
+ console.log('Admin semantic intelligent paper review and selection verified.');
+}finally{await browser?.close();try{const admin=await api('/api/auth/login',{username:'administrator',password:'learning-admin-1234'});token=admin.data.token;if(token)await api('/api/ai-management',{action:'release'});}catch{}child.kill();}

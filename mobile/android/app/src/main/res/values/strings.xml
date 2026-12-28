@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Code Judge</string>
+    <string name="connect_title">Connect to Judge Platform</string>
+    <string name="status_hint">Paste the pairing code from the desktop app, or import a QR code.</string>
+    <string name="label_pair_code">Pairing code or server ID</string>
+    <string name="hint_pair_code">CJ1:… or 24-character ID</string>
+    <string name="label_address">LAN address (optional)</string>
+    <string name="hint_address">Leave empty to auto-discover</string>
+    <string name="connect_button">Connect</string>
+    <string name="import_qr">Import QR from gallery</string>
+    <string name="scan_qr">Scan QR code</string>
+    <string name="open_offline">Offline workspace</string>
+    <string name="connect_note">Use the address shown in the desktop app’s “Pair another device”. After switching networks, the app tries to rediscover the server.</string>
+    <string name="err_ca_init">Unable to load the platform certificate or initialize the connection.</string>
+    <string name="err_camera_unavailable">Camera unavailable. Please import a QR code image.</string>
+    <string name="err_invalid_ip">Enter a valid private IPv4 address.</string>
+    <string name="status_verifying">Verifying server identity and HTTPS certificate…</string>
+    <string name="err_webview_update">Please update Android System WebView and try again.</string>
+    <string name="status_connected">Connected.</string>
+    <string name="err_ssl">Certificate verification failed. Ask the administrator to update the client.</string>
+    <string name="status_reconnecting">Connection lost. Rediscovering the server…</string>
+    <string name="err_network">Connection lost. Check your network and try again.</string>
+    <string name="status_returned">Returned to connection settings.</string>
+    <string name="err_qr_invalid">No valid pairing QR code found. Take another photo or paste the pairing code.</string>
+    <string name="status_offline_opening">Opening offline workspace…</string>
+    <string name="err_offline_open">Unable to open the offline workspace.</string>
+    <string name="err_bad_id">Server ID must be 24 hexadecimal characters.</string>
+    <string name="err_unverified">Unable to verify the server. Check the network, pairing code and server certificate.</string>
+    <string name="err_client_closed">The client has exited.</string>
+    <string name="paste_pair">Paste pairing code</string>
+    <string name="status_clipboard_pasted">Pairing code pasted from clipboard.</string>
+    <string name="err_clipboard_empty">Clipboard is empty.</string>
+    <string name="err_clipboard_invalid">Clipboard has no valid pairing code.</string>
+</resources>

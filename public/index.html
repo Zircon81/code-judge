@@ -1,0 +1,939 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>程序设计判题平台</title>
+
+<!-- 版权与作者：页脚有可见声明，这里再给一份机器可读的。
+     规范做法，也方便检索归属。 -->
+<meta name="author" content="zircon81">
+<meta name="copyright" content="Copyright © zircon81. All rights reserved.">
+<meta name="description" content="本地判题与编程训练环境：内置题库、编辑器、自动判题与提交记录，支持 Python、C、C++。">
+
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="favicon.svg">
+<link rel="stylesheet" href="css/base.css">
+<link rel="stylesheet" href="css/experience.css">
+<link rel="stylesheet" href="css/editor.css">
+<!-- KaTeX：数学公式排版（本地打包，不接 CDN） -->
+<link rel="stylesheet" href="vendor/katex/katex.min.css">
+  <script>
+    /* 在 CSS 生效前就把主题定下来，否则深色用户会先看到一帧白屏。
+       不是模块，不能延后执行。 */
+    (function () {
+      try {
+        var saved = localStorage.getItem('pyexam_theme');
+        var theme = (saved === 'light' || saved === 'dark')
+          ? saved
+          : (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+        document.documentElement.dataset.theme = theme;
+      } catch (e) {
+        document.documentElement.dataset.theme = 'light';
+      }
+    })();
+  </script>
+<link rel="stylesheet" href="css/statement.css">
+<link rel="manifest" href="/manifest.webmanifest">
+<meta name="theme-color" content="#0f172a">
+<link rel="apple-touch-icon" href="/icons/icon-192.png">
+<link rel="stylesheet" href="css/pwa.css">
+</head>
+<body>
+
+<!--
+  免责声明确认闸门：首次访问必须同意才能使用。
+  放在登录闸门之前 —— 顺序是先接受条款、再登录，逻辑上才顺。
+  没有关闭按钮：不同意就只能停在这一屏。
+-->
+<div id="termsGate" class="terms-gate" hidden>
+  <div class="terms-card" role="dialog" aria-modal="true" aria-labelledby="termsTitle">
+    <header class="terms-head">
+      <h2 id="termsTitle">免责声明</h2>
+      <p class="terms-sub">首次使用前请阅读并同意以下条款</p>
+    </header>
+
+
+
+    <!-- 正文由 JS 从页脚的免责声明克隆过来，避免两处维护 -->
+    <div class="terms-body" id="termsBody"></div>
+
+    <footer class="terms-foot">
+      <label class="terms-agree">
+        <input type="checkbox" id="termsAgree">
+        <span>我已阅读并同意上述全部条款</span>
+      </label>
+
+      <div class="terms-actions">
+        <button class="btn small" type="button" id="termsDecline">不同意</button>
+        <button class="btn small btn-quiet" type="button" id="termsAccept" disabled>同意并继续</button>
+      </div>
+
+      <p class="terms-tip" id="termsTip">
+        不同意将无法使用本平台的任何功能。
+      </p>
+    </footer>
+  </div>
+</div>
+
+<!-- 登录闸门：未登录时盖住整个界面 -->
+<div id="authGate" class="auth-gate" hidden>
+  <form class="auth-card" id="authForm" method="post" action="#" autocomplete="on">
+    <h1 class="auth-title">程序设计判题平台</h1>
+
+    <div class="auth-tabs" role="tablist">
+      <button id="tabLogin" class="auth-tab is-active" type="button" role="tab">登录</button>
+      <button id="tabRegister" class="auth-tab" type="button" role="tab">注册</button>
+    </div>
+
+    <div class="auth-field">
+      <label for="authUser">用户名</label>
+      <div class="auth-input-wrap">
+        <!-- 图标内联，不引外部资源；stroke 跟随文字色 -->
+        <span class="auth-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="17" height="17" fill="none"
+               stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"
+               focusable="false">
+            <circle cx="12" cy="8" r="3.6"/>
+            <path d="M4.8 20c0-3.7 3.2-6.2 7.2-6.2s7.2 2.5 7.2 6.2"/>
+          </svg>
+        </span>
+        <input id="authUser" name="username" type="text" autocomplete="username"
+               autocapitalize="off" autocorrect="off" spellcheck="false"
+               placeholder="3–20 位字母、数字、下划线" required>
+      </div>
+      <!-- 只在注册时出现：用户名注册后不可改，别让人以为能随时换 -->
+      <span class="auth-field-note" id="authUserNote" hidden>注册后不可修改</span>
+    </div>
+
+    <!-- 昵称：只在注册时填，之后每月可改一次 -->
+    <div class="auth-field" id="authNickField" hidden>
+      <label for="authNick">昵称</label>
+      <div class="auth-input-wrap">
+        <span class="auth-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="17" height="17" fill="none"
+               stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"
+               focusable="false">
+            <path d="M4 6h16M4 12h10M4 18h7"/>
+          </svg>
+        </span>
+        <input id="authNick" name="nickname" type="text" autocomplete="nickname"
+               placeholder="2–16 个字符，显示在排行榜上">
+      </div>
+      <span class="auth-field-note">留空则与用户名相同；之后每月可改一次</span>
+    </div>
+
+    <div class="auth-field">
+      <label for="authPass">密码</label>
+      <div class="auth-input-wrap">
+        <span class="auth-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="17" height="17" fill="none"
+               stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"
+               focusable="false">
+            <rect x="4.6" y="10.4" width="14.8" height="9.6" rx="2.2"/>
+            <path d="M8.2 10.4V7.9a3.8 3.8 0 0 1 7.6 0v2.5"/>
+          </svg>
+        </span>
+        <input id="authPass" name="password" type="password" autocomplete="current-password"
+               placeholder="至少 8 位" required>
+        <!-- 密码可见切换：输错时不用整段重打 -->
+        <button id="authPassToggle" class="auth-eye" type="button"
+                aria-label="显示密码" aria-pressed="false" tabindex="0">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none"
+               stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"
+               focusable="false" aria-hidden="true">
+            <path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12Z"/>
+            <circle cx="12" cy="12" r="3"/>
+          </svg>
+        </button>
+      </div>
+    </div>
+
+    <div id="authResetField" class="auth-field" hidden>
+      <label for="authNewPassword">设置新密码</label>
+      <div class="auth-input-wrap">
+        <input id="authNewPassword" type="password" autocomplete="new-password"
+               minlength="8" placeholder="至少 8 位">
+      </div>
+    </div>
+
+    <label class="auth-remember" for="authRemember">
+      <input id="authRemember" name="remember" type="checkbox" checked>
+      <span>记住我 <small>30 天内自动登录，下次无需再输入账号密码</small></span>
+    </label>
+
+    <p id="authStatus" class="status" role="status" hidden></p>
+    <button id="authSubmit" class="btn judge auth-submit" type="submit">登录</button>
+  </form>
+</div>
+
+<header class="site-header practice-header">
+  <div class="brand">
+    <!-- 图形标识：和 favicon 同一套图形 —— 蓝色「>」加一条黄色光标底座。
+         页脚用同一份（见下方 .fbr-mark），两处形状必须一致。 -->
+    <span class="brand-mark" aria-hidden="true">
+      <svg viewBox="0 0 24 24" width="20" height="20" focusable="false">
+        <path d="M6 7.5l5 4.5-5 4.5" fill="none" stroke="#3b82f6" stroke-width="2.6"
+              stroke-linecap="round" stroke-linejoin="round"/>
+        <rect x="13" y="14.4" width="7" height="2.6" rx="1.3" fill="#facc15"/>
+      </svg>
+    </span>
+    <div class="brand-text">
+      <h1 class="brand-title">程序设计判题平台</h1>
+      <p class="brand-tagline">本地判题与编程训练环境 · 逐题编写、自动评测、记录留存</p>
+    </div>
+  </div>
+
+  <div class="hs-group hs-health" title="服务端、判题内核与隔离方式">
+      <span id="serverBadge" class="status">检测服务端…</span>
+      <span id="runtimeBadge" class="status">内核未就绪</span>
+      <span id="isolationBadge" class="status" hidden></span>
+    </div>
+
+  <div class="header-status practice-toolbar">
+    <!-- ① 身份 -->
+    <div class="hs-group practice-account">
+      <!-- 用 button 而不是 span：要能 Tab 聚焦、能回车触发 -->
+    <button id="userBadge" class="user-badge is-clickable" type="button" hidden
+            aria-haspopup="dialog" aria-expanded="false"
+            title="账号详情">　</button>
+    </div>
+
+    <!-- ② 操作 -->
+    <div class="hs-group practice-navigation">
+      <button id="favListBtn" class="btn small" type="button" hidden>收藏</button>
+      <button id="rankBtn" class="btn small" type="button" hidden>排行榜</button>
+      <button id="myResultBtn" class="btn small" type="button" hidden>考试中心</button>
+      <button id="studyBtn" class="btn small" type="button" hidden>学习</button>
+      <a id="adminLink" class="btn small" href="admin.html" hidden>后台</a>
+      <button id="logoutBtn" class="btn small btn-quiet" type="button" hidden>退出</button>
+    </div>
+
+    <!-- ③ 元信息：只剩主题切换。
+         版本号已移除 —— 页脚已经写了「版本 1.0.0」，页头再放一次是重复。 -->
+    <div class="hs-group hs-meta">
+      <!-- 通知中心入口：有未读时右上角挂一个数字角标 -->
+      <button id="notifyBtn" class="btn small btn-icon notify-bell" type="button"
+              title="通知" aria-label="通知" aria-haspopup="dialog" aria-expanded="false"
+              data-unread="0">◔</button>
+      <button type="button" class="btn small btn-icon" id="quickJump" title="快速跳转（Ctrl / ⌘ + K）" aria-label="快速跳转" aria-keyshortcuts="Control+K Meta+K" aria-haspopup="dialog">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
+      </button>
+      <button id="themeBtn" class="btn small btn-icon" type="button"
+              title="切换主题" aria-label="切换主题">◐</button>
+    </div>
+
+  </div>
+</header>
+
+    <dialog id="aiPractice" class="tutor-panel ai-practice" aria-labelledby="aiPracticeTitle">
+      <div><strong id="aiPracticeTitle">智能找题 · 相似练习</strong><button class="btn small" id="aiPracticeClose">关闭</button></div>
+      <div class="ai-line">
+        <input class="filter-input" id="aiQuery" type="search" maxlength="500" aria-label="描述想练习的内容" placeholder="例如：用队列找迷宫最短路">
+        <button class="btn small" id="aiFind">语义搜索</button>
+        <button class="btn small" id="aiRelated">相似题</button>
+        <button class="btn small" id="aiStep">进阶练习</button>
+      </div>
+      <div id="aiPracticeResults" class="ai-list" role="status"></div>
+    </dialog>
+
+<!-- 考试锁屏：进入考试前必须先点「进入考试」，借此拿到全屏所需的手势 -->
+<div id="examLock" class="exam-lock" hidden>
+  <div class="exam-lock-card">
+    <h2 id="examLockTitle">考试即将开始</h2>
+    <p class="exam-lock-note">
+      进入后页面将全屏显示。考试期间：
+    </p>
+    <ul class="exam-lock-rules">
+      <li>禁止复制、粘贴、剪切与右键菜单</li>
+      <li>连续 5 分钟无操作、大段输入等仅供复核</li>
+      <li id="guardPolicy"></li>
+    </ul>
+    <p id="examLockMeta" class="metric"></p>
+    <button id="examEnterBtn" class="btn judge exam-lock-btn" type="button">进入考试（全屏）</button>
+    <p id="examLockStatus" class="status" role="status" hidden></p>
+    </div>
+    </div>
+
+    <!--
+      交卷后等待：整场考试还没结束，先交的人只能在这里等。
+      没有关闭按钮 —— 能关掉的话，等的人就能去看题库、把题面传给还在考的人。
+    -->
+    <div id="submitWait" class="exam-lock exam-wait" hidden>
+      <div class="exam-lock-card">
+        <h2>已交卷</h2>
+        <p class="exam-lock-note">
+          你的答卷已提交。本次考试还有其他人在作答，为防止题目外泄，
+          整场考试结束前页面会保持锁定。
+        </p>
+
+        <p class="exam-wait-clock">
+          距整场结束还有 <b id="waitClock">--:--</b>
+        </p>
+
+        <ul class="exam-lock-rules">
+          <li>本页不能关闭，也不能切到其他页面</li>
+          <li>成绩可以在「考试中心」查看，需等整场结束后</li>
+        </ul>
+
+        <p id="waitMeta" class="metric"></p>
+      </div>
+    </div>
+
+<!-- 考试状态条：仅在考试进行中显示 -->
+<div id="examBar" class="exam-bar" hidden>
+  <span class="exam-bar-lock" aria-hidden="true">🔒</span>
+  <span class="exam-name" id="examName">考试进行中</span>
+  <span class="exam-rest">剩余 <b id="examClock">--:--</b></span>
+  <span class="exam-hint">参考答案、提交历史、用例详情均已关闭</span>
+  <span id="guardInfo" role="status" hidden></span>
+  <button id="examEndBtn" class="btn small" type="button">交卷</button>
+</div>
+
+<!-- 开考面板已移除：下发考试统一在 /admin.html 的「发布考试」里完成 -->
+<main id="app">
+
+  <!-- 考试中心：点页头按钮展开。放在最上面，点完就能看到，不用往下找 -->
+  <section id="examHub" class="card exam-hub" hidden></section>
+
+  <!-- 学习面板：错题本 / 每日一题 / 打卡。与考试中心互斥显示 -->
+  <section id="studyPanel" class="card study-panel" hidden></section>
+
+  <!-- 题库选择 -->
+  <nav class="topic-bar" id="topicBar" aria-label="选择题库"></nav>
+
+  <!-- 题目 -->
+  <section class="card q-card">
+    <div class="card-head">
+      <!-- 题号 + 模式标识放在一起：两者都是「当前这道题处在什么状态」，
+           页眉那层是全局信息，模式放那里离题目太远。
+           考试模式下这个徽章会变红，就在题号旁边，一眼能看到。 -->
+      <div class="q-head-left">
+        <span class="section" id="qIndex">第 1 / 9 题</span>
+        <span id="modeBadge" class="mode-badge">练习模式</span>
+        <span id="selfPaperTag" class="self-paper-tag" hidden></span>
+        <!-- 卷子期间才出现：换一道、存档 -->
+        <button id="swapQuestionBtn" class="tiny self-paper-btn" type="button" hidden
+                title="换一道同专题同难度的题，已经做过的题不受影响">换一道</button>
+        <button id="savePaperBtn" class="tiny self-paper-btn" type="button" hidden
+                title="把当前这套卷子存起来，下次接着做">存档</button>
+
+        <!-- 一组「卷子相关」的入口，按「新建 → 收藏 → 查看」排列。
+             包在一个 nowrap 的容器里：外层 q-head-left 会换行，
+             但这一组要么整排待在同一行，要么整体换行 —— 不会拆成两段。 -->
+        <div class="paper-actions">
+          <button id="selfPaperBtn" class="tiny self-paper-btn" type="button"
+                  title="按「40% 做过 + 60% 新题、难度 3:4:3」自动组一套不限时的自测卷">发起自测</button>
+          <button id="mockPaperBtn" class="tiny self-paper-btn" type="button"
+                  title="按真题节奏组一套 6 题卷：由易到难，最后两道是困难题">真题卷</button>
+          <button id="retryPaperBtn" class="tiny self-paper-btn" type="button"
+                  title="只出错过的题，错得多的排前面">错题重练</button>
+          <button id="favBtn" class="tiny fav-btn" type="button" aria-pressed="false"
+                  title="收藏这道题，方便以后回看">收藏</button>
+          <button id="savedPapersBtn" class="tiny self-paper-btn" type="button"
+                  title="查看已保存的卷子并载入">我的卷子</button>
+        </div>
+      </div>
+      <div class="head-tools">
+        <!-- 窄屏把搜索折进这个图标，点开才展开输入框，省出一整行。
+             用 SVG 而不是 ⌕ 字符：那个字符在小字号下几乎看不清。 -->
+        <button id="searchToggle" class="tiny search-toggle" type="button"
+                aria-label="搜索题目" aria-expanded="false" title="搜索题目">
+          <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true" focusable="false">
+            <circle cx="7" cy="7" r="4.6" fill="none" stroke="currentColor" stroke-width="1.6"/>
+            <line x1="10.4" y1="10.4" x2="14" y2="14" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+          </svg>
+        </button>
+        <input id="qSearch" class="q-search" type="search" placeholder="搜题号、题名、题型或难度"
+               aria-label="搜索题目" autocomplete="off">
+        <select id="qSelect" aria-label="选择题目"></select>
+        <select id="qFilter" aria-label="筛选状态" title="按通过状态筛选">
+          <option value="all">全部</option>
+          <option value="todo">未通过</option>
+          <option value="done">已通过</option>
+        </select>
+        <button id="prevBtn" class="tiny" title="上一题">←</button>
+        <button id="nextBtn" class="tiny" title="下一题">→</button>
+      </div>
+    </div>
+    <!-- 进度条 + 文字：光一根蓝条看不出代表什么，配一句「通过 3 / 10」 -->
+    <div class="bar-row">
+      <div class="bar"><span id="progressBar"></span></div>
+      <span class="bar-label" id="progressLabel"></span>
+    </div>
+
+    <!-- 元信息：专题、难度、分值、时限、内存、测试点数量。
+         后三项是判题约束，学生写之前就该知道，不该藏在看不到的地方。 -->
+    <div class="q-summary">
+    <h2 id="qTitle"></h2>
+    <div class="chips">
+      <span id="questionCode"></span>
+      <span id="qChapter"></span>
+      <span id="qLevel"></span>
+      <span id="qScore"></span>
+    </div>
+    <div class="statement-constraints" role="group" aria-label="判题限制">
+      <span title="单个测试点的时间上限">
+        <svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+        单点时限 <strong id="qTimeLimit"></strong>
+      </span>
+      <span title="进程峰值内存上限">
+        <svg aria-hidden="true" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="3"/><path d="M9 2v3m6-3v3M9 19v3m6-3v3M2 9h3m-3 6h3m14-6h3m-3 6h3M9 9h6v6H9z"/></svg>
+        内存限制 <strong id="qMemLimit"></strong>
+      </span>
+      <span title="正式判题使用的测试点总数">
+        <svg aria-hidden="true" viewBox="0 0 24 24"><path d="m3 7 2 2 4-5m-6 12 2 2 4-5M13 7h8m-8 9h8"/></svg>
+        测试点 <strong id="qTestCount"></strong>
+      </span>
+    </div>
+
+
+    </div>
+    <div class="ux-load ux-article ux-start" role="status" aria-label="正在加载题目"><div><i></i><i></i><i></i></div><div><i></i><i></i><i></i></div><div><i></i><i></i><i></i></div></div>
+    <div id="questionStatement"><div id="qDesc"></div></div>
+
+    <!-- 本题统计：别人做了多少次、多少人做对。
+         这类信息对判断难度有参考价值，但只在练习模式显示 ——
+         考试期间任何关于「通过分布」的提示都会变成猜答案的线索。 -->
+    <p class="q-stats" id="qStats" hidden></p>
+
+    <!-- 解题提示：题库里有 hint 字段，但一直没展示出来。
+         收在折叠区里，想看的人点开，不想看的不占地方。 -->
+    <!--
+      解题提示：分三级，由浅入深。
+
+      原来是一次性把整段提示摊开，而题库里那条 hint 往往直接就是
+      「用 xx 方法」—— 看一眼就没得想了。
+
+      现在默认只给第一级（观察输入输出），要看方法得点第二级，
+      要看完整思路再点第三级。点开就收起折叠区也能展开。
+    -->
+    <details id="hintBox" class="hint-box" hidden>
+      <summary>解题提示</summary>
+      <div id="hintLevels" class="hint-levels"></div>
+      <button id="hintMore" class="hint-more" type="button" hidden></button>
+    </details>
+  </section>
+
+  <!--
+    左右分栏的拖动条。
+
+    只在宽屏显示（≥1080px）—— 窄屏是上下堆叠，没有「左右占比」可言。
+    键盘也能调：聚焦后用左右方向键，双击复位。
+  -->
+  <div class="split-bar" id="splitBar" role="separator" aria-orientation="vertical"
+       aria-label="拖动调整题面与代码的宽度" tabindex="0"
+       title="拖动调整宽度，双击复位"></div>
+
+  <!-- 右栏整体：页签 + 编辑器/结果 + 历史。
+       包成一个容器，桌面端才能让「编辑器」和「控制台」叠在同一格，
+       同时页签始终留在顶部（放在被隐藏的容器里就再也切不回来了）。 -->
+  <div class="work-col">
+
+  <!-- 桌面端「代码 / 结果」切换。窄屏不显示，两个区块自然上下堆叠。 -->
+  <div class="work-tabs" id="workTabs" role="tablist" aria-label="切换代码与结果">
+    <button type="button" class="work-tab is-active" data-work="code" role="tab" aria-selected="true">代码</button>
+    <button type="button" class="work-tab" data-work="result" role="tab" aria-selected="false">结果</button>
+  </div>
+
+  <!-- 编辑器 -->
+  <section class="card editor-card">
+    <div class="editor-bar">
+      <!-- 左：语言 + 文件名。两者是「当前在编辑什么」，属于同一组 -->
+      <div class="eb-left">
+        <select id="langSelect" class="lang-select" aria-label="选择编程语言" title="选择编程语言">
+          <option value="python">Python 3</option>
+        </select>
+        <span id="editorFileName">main.py</span>
+        <!-- 只在「C++ 且离线」时出现：浏览器内的编译器没有异常运行时。
+             服务端在线时走真 g++，异常正常，不该提示。 -->
+        <span id="cppNote" class="cpp-note" hidden
+              title="浏览器内编译器使用 -fno-exceptions 链接，异常会失效">离线编译 · 异常不可用</span>
+      </div>
+
+      <!-- 右：按用途分成三组，组间用竖线隔开。
+           之前七个按钮平铺、权重完全一样，看不出哪个常用、哪个危险。 -->
+      <div class="eb-right">
+        <div class="eb-group" role="group" aria-label="字号">
+          <button id="fontDecBtn" class="tiny" type="button" title="缩小字号" aria-label="缩小字号">A-</button>
+          <button id="fontIncBtn" class="tiny" type="button" title="放大字号" aria-label="放大字号">A+</button>
+        </div>
+
+        <span class="eb-sep" aria-hidden="true"></span>
+
+        <div class="eb-group" role="group" aria-label="编辑">
+          <button id="undoBtn" class="tiny eb-icon" type="button" title="撤销（Ctrl+Z）" aria-label="撤销">↶</button>
+          <button id="redoBtn" class="tiny eb-icon" type="button" title="重做（Ctrl+Y）" aria-label="重做">↷</button>
+          <button id="completeBtn" class="tiny" type="button" title="补全（Ctrl+Space）">补全</button>
+        </div>
+
+        <span class="eb-sep" aria-hidden="true"></span>
+
+        <div class="eb-group" role="group" aria-label="文件">
+          <button id="saveBtn" class="tiny save-btn eb-primary" type="button" title="保存草稿（Ctrl+S）">保存</button>
+          <button id="resetBtn" class="tiny eb-quiet" type="button" title="恢复到该语言的初始模板">重置</button>
+        </div>
+
+        <span class="eb-sep" aria-hidden="true"></span>
+
+        <!-- 初始代码开关：只在练习模式出现。
+             考试统一不给模板 —— 那是考试公平性的一部分，不该让考生自己切。 -->
+        <div class="eb-group" id="starterGroup" role="group" aria-label="初始代码">
+          <label class="eb-switch" title="新题是否预填该语言的初始代码">
+            <input type="checkbox" id="starterToggle" checked>
+            <span class="eb-switch-text">初始代码</span>
+          </label>
+        </div>
+      </div>
+    </div>
+    <div class="editor" id="editorBox">
+      <!-- 编辑器加载骨架：Monaco 有 5.6 MB，局域网下要几秒。
+           没有它的话，编辑器区域在这几秒里是纯黑一块，看起来像坏了。
+           延迟 150ms 才显示，避免本地加载极快时闪一下。 -->
+      <div class="editor-skeleton" id="editorSkeleton" aria-hidden="true">
+        <div class="sk-line" style="width: 38%"></div>
+        <div class="sk-line" style="width: 62%"></div>
+        <div class="sk-line" style="width: 74%"></div>
+        <div class="sk-line" style="width: 45%"></div>
+        <div class="sk-line" style="width: 58%"></div>
+        <div class="sk-line" style="width: 30%"></div>
+        <p class="sk-hint">正在加载编辑器…</p>
+      </div>
+      <div class="gutter"><div class="linecount" id="lineNumbers">1</div></div>
+      <div class="edit-area">
+        <pre id="highlight" class="highlight" aria-hidden="true"></pre>
+        <textarea id="source" class="source" spellcheck="false" autocapitalize="off"
+                  autocomplete="off" wrap="off" aria-label="源代码"></textarea>
+        <div class="suggest" id="suggestBox"></div>
+      </div>
+
+      <!--
+        编辑器高度手柄：拖右下角上下伸缩，双击复位。
+
+        必须放在 .editor 的直接子级，不能塞进 .edit-area ——
+        后者没有任何 CSS 规则（靠父级 flex 分配空间），
+        绝对定位在那里会拿不到正确的参照，实测尺寸是 0×0。
+      -->
+      <div class="editor-resize" id="editorResize" role="separator"
+           aria-orientation="horizontal" aria-label="拖动调整编辑器高度"
+           tabindex="0" title="拖动调整高度，双击复位"></div>
+    </div>
+    <div class="editor-foot">
+      <!-- 默认只保留最高频的两个：运行、判题。
+           其余收进「全部快捷键」，避免一行挤八个、换行后还孤零零挂一个。 -->
+      <div class="foot-hints">
+        <span class="fk"><kbd>Ctrl</kbd><kbd>Enter</kbd><span>运行</span></span>
+        <span class="fk"><kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>Enter</kbd><span>判题</span></span>
+        <button id="keysToggle" class="fk-toggle" type="button"
+                aria-expanded="false" aria-controls="keysPanel">全部快捷键</button>
+      </div>
+
+      <span id="cursorPos" class="foot-pos">Ln 1, Col 1</span>
+
+      <!-- 面板向上弹出，不参与文档流：展开时不会把下方内容顶下去 -->
+      <div id="keysPanel" class="keys-panel" hidden>
+        <div class="keys-group">
+          <p class="keys-title">编辑</p>
+          <dl class="keys-list">
+            <div><dt><kbd>Tab</kbd></dt><dd>缩进（多选时整块）</dd></div>
+            <div><dt><kbd>Shift</kbd><kbd>Tab</kbd></dt><dd>反缩进</dd></div>
+            <div><dt><kbd>Ctrl</kbd><kbd>Z</kbd></dt><dd>撤销</dd></div>
+            <div><dt><kbd>Ctrl</kbd><kbd>Y</kbd></dt><dd>重做</dd></div>
+            <div><dt><kbd>Ctrl</kbd><kbd>/</kbd></dt><dd>注释 / 取消注释</dd></div>
+            <div><dt><kbd>Ctrl</kbd><kbd>D</kbd></dt><dd>复制当前行</dd></div>
+            <div><dt><kbd>Alt</kbd><kbd>↑</kbd><kbd>↓</kbd></dt><dd>上移 / 下移行</dd></div>
+          </dl>
+        </div>
+
+        <div class="keys-group">
+          <p class="keys-title">运行</p>
+          <dl class="keys-list">
+            <div><dt><kbd>Ctrl</kbd><kbd>Enter</kbd></dt><dd>试运行</dd></div>
+            <div><dt><kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>Enter</kbd></dt><dd>正式判题</dd></div>
+            <div><dt><kbd>Ctrl</kbd><kbd>S</kbd></dt><dd>保存草稿</dd></div>
+          </dl>
+        </div>
+      </div>
+    </div>
+
+    <div class="input-box">
+      <div class="card-head" style="margin-bottom:6px">
+        <strong style="font-size:12px">标准输入 stdin</strong>
+        <button id="restoreBtn" class="tiny">恢复样例</button>
+      </div>
+      <textarea id="stdin" class="stdin" spellcheck="false" aria-label="标准输入"></textarea>
+    </div>
+
+    <div class="buttons">
+      <button id="runBtn" class="btn run">▶ 试运行</button>
+      <button id="judgeBtn" class="btn judge">正式判题</button>
+      <button id="cancelJudgeBtn" type="button" class="btn" hidden>取消判题</button>
+      <button id="nextQBtn" class="btn">下一题 →</button>
+    </div>
+
+    <details id="solutionBox" class="solution" hidden>
+      <summary>参考答案</summary>
+      <div class="solution-body">
+        <p id="solutionLock" class="note">
+          展开后加载参考答案。建议先自己写一遍再看，但不会拦着你——练习阶段看懂思路比做出来更重要。
+        </p>
+        <div id="solutionContent" hidden>
+          <p class="metric" id="solutionMeta"></p>
+          <pre class="log" id="solutionCode"></pre>
+          <p class="note" id="solutionIdea"></p>
+          <div class="actions">
+            <button id="solutionFill" class="tiny">填入编辑器</button>
+          </div>
+        </div>
+        <p id="solutionStatus" class="status" role="status" hidden></p>
+      </div>
+    </details>
+  </section>
+
+  <!-- 控制台 -->
+  <section class="card console-card">
+    <div class="console-head">
+      <strong>控制台与判题</strong>
+      <span id="stateBadge" class="status">尚未运行</span>
+    </div>
+    <div class="console">
+      <p class="metric">退出码：<b id="exitCode">—</b>　执行时间：<b id="runTime">—</b>　判题来源：<b id="judgeSource">—</b></p>
+      <!-- 考试期间这两个区块整块隐藏：服务端不给输出内容，
+           留着两个空框只会让人以为「程序没输出」。 -->
+      <div class="label" id="stdoutLabel">stdout · 标准输出</div>
+      <pre class="log" id="stdout">（尚未运行）</pre>
+      <div class="label" id="stderrLabel">stderr · 错误输出</div>
+      <pre class="log error" id="stderr">（尚未运行）</pre>
+      <div id="results" class="results" hidden></div>
+
+      <!-- 性能画像：按数据规模看耗时趋势，判断自己是 O(n²) 还是 O(n log n) -->
+      <div class="label" id="profileLabel">
+        性能画像
+        <button id="profileBtn" class="tiny" type="button"
+                title="跑一遍全部测试点，按数据规模画出耗时趋势">生成</button>
+      </div>
+      <div id="profileChart" class="profile-chart" hidden></div>
+    </div>
+  </section>
+
+  <!-- 笔记与题解：自己的记录，自动保存 -->
+  <section class="card notes-card">
+    <div class="card-head">
+      <span class="section">笔记与题解</span>
+      <span class="metric" id="notesHint">切换题目会自动保存</span>
+    </div>
+    <div class="notes-body">
+      <label class="notes-field">
+        <span class="label">随手记</span>
+        <textarea id="noteInput" class="notes-input" rows="4" spellcheck="false"
+                  placeholder="记录本次做题的过程与线索，不必成文：&#10;· 卡在哪一步（哪个测试点、哪一行、什么现象）&#10;· 当时是怎么想的，试过哪些方向&#10;· 下次遇到同类问题，先检查什么"></textarea>
+      </label>
+      <label class="notes-field">
+        <span class="label">复盘总结</span>
+        <textarea id="solutionInput" class="notes-input" rows="4" spellcheck="false"
+                  placeholder="通过之后写下结论，供日后回看：&#10;· 思路：这个解法为什么成立，关键一步是什么&#10;· 复杂度：时间 O(　)、空间 O(　)&#10;· 易错点：边界、溢出、初始化、下标&#10;· 更优解：若有，写清差异"></textarea>
+      </label>
+    </div>
+  </section>
+
+  <!-- 历史：考试期间整个隐藏（里面有通过代码，能直接抄） -->
+  <section class="card history-card" id="historyCard">
+    <div class="card-head">
+      <span class="section">提交历史</span>
+      <button id="refreshHistory" class="tiny">刷新</button>
+    </div>
+    <div class="console">
+      <p class="metric" id="historyMetric">暂无提交记录</p>
+      <div id="historyList"></div>
+      <div id="historyPages" hidden>
+        <button id="historyPrevious" class="tiny" type="button">上一页</button>
+        <button id="historyNext" class="tiny" type="button">下一页</button>
+      </div>
+    </div>
+  </section>
+
+  </div><!-- /.work-col -->
+
+
+  <!-- C/C++ 工具链下载进度：固定在右下角，不挤占布局。
+       只在首次下载时出现，之后浏览器缓存命中就不会再看到。 -->
+  <div class="clang-loading" id="clangLoading" hidden>
+    <span class="clang-loading__text" id="clangLoadingText">正在加载 C/C++ 工具链…</span>
+    <span class="spt-bar"><i id="clangLoadingBar" style="width:0%"></i></span>
+  </div>
+
+  <!-- 组卷预览：先看清这套卷子长什么样，再决定做不做。
+       组一次是毫秒级的事，但一套卷子要做一两小时 —— 值得先确认。 -->
+  <div class="paper-preview" id="paperPreview" hidden>
+    <div class="pp-box" role="dialog" aria-modal="true" aria-labelledby="ppTitle">
+      <div class="pp-head">
+        <strong id="ppTitle">卷子已生成</strong>
+        <button class="tiny" type="button" id="ppClose">关闭</button>
+      </div>
+      <p class="metric" id="ppSummary"></p>
+      <div class="pp-stats" id="ppStats"></div>
+      <ul class="pp-list" id="ppList"></ul>
+      <div class="pp-actions">
+        <button class="tiny" type="button" id="ppReroll">换一套</button>
+        <button class="tiny" type="button" id="ppStart">就做这套</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 我的卷子：已保存的存档，点一条即可载入 -->
+  <div class="paper-preview" id="savedPapers" hidden>
+    <div class="pp-box" role="dialog" aria-modal="true" aria-labelledby="spTitle">
+      <div class="pp-head">
+        <strong id="spTitle">我的卷子</strong>
+        <button class="tiny" type="button" id="spClose">关闭</button>
+      </div>
+      <p class="metric" id="spHint">载入后可以接着做，之前的作答记录不受影响。</p>
+      <ul class="pp-list" id="spList"></ul>
+    </div>
+  </div>
+
+  <!-- 我的收藏：点一条直接跳到那道题 -->
+  <div class="paper-preview" id="favList" hidden>
+    <div class="pp-box" role="dialog" aria-modal="true" aria-labelledby="flTitle">
+      <div class="pp-head">
+        <strong id="flTitle">我的收藏</strong>
+        <button class="tiny" type="button" id="flClose">关闭</button>
+      </div>
+      <p class="metric" id="flHint"></p>
+      <ul class="pp-list" id="flItems"></ul>
+    </div>
+  </div>
+
+  <!-- 排行榜：总分 = 做题分 + 通过奖励 + 打卡分 -->
+  <div class="paper-preview" id="rankBoard" hidden>
+    <div class="pp-box pp-box--wide" role="dialog" aria-modal="true" aria-labelledby="rkTitle">
+      <div class="pp-head">
+        <strong id="rkTitle">排行榜</strong>
+        <button class="tiny" type="button" id="rkClose">关闭</button>
+      </div>
+      <!--
+        范围切换：全部 / 各个班。
+
+        由 JS 按身份填充 —— 学生只看到自己所在的班，
+        管理员能看到全部班级（便于逐班查看）。没有班时只有一个「全部」。
+      -->
+      <div class="rk-scope" id="rkScope" role="tablist" aria-label="排行榜范围"></div>
+      <p class="metric" id="rkHint"></p>
+      <div class="rk-table-wrap">
+        <table class="rk-table">
+          <thead>
+            <tr>
+              <!-- 名次按总分推出，再给一个排序入口就是重复的 -->
+              <th class="rk-c-rank">名次</th>
+              <th class="rk-c-name" data-sort="name" title="点击按用户名排序">用户</th>
+              <th class="rk-c-num" data-sort="practice"
+                  title="每题历史最高分 × 难度系数（简单 1 / 中等 1.3 / 困难 1.7）+ 通过题数 × 5">做题</th>
+              <th class="rk-c-num" data-sort="active" title="活跃天数 × 2，上限 100">打卡</th>
+              <th class="rk-c-num" data-sort="exam"
+                  title="正式考试里全过的题按分值累加，打五折、上限 50">考试</th>
+              <th class="rk-c-num rk-c-total" data-sort="total" title="点击按总分排序">总分</th>
+            </tr>
+          </thead>
+          <tbody id="rkRows"></tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <!-- 组卷设置：题量 + 难度，确认后才请求后端 -->
+  <div class="acct-modal" id="paperOpts" hidden>
+    <div class="acct-box" role="dialog" aria-modal="true" aria-labelledby="paperOptsTitle">
+      <div class="acct-head">
+        <strong id="paperOptsTitle">组卷设置</strong>
+        <button class="tiny" type="button" id="paperOptsClose">关闭</button>
+      </div>
+
+      <dl class="acct-list">
+        <dt>题量</dt>
+        <dd>
+          <input id="paperOptsSize" class="paper-size-input" type="number"
+                 min="3" max="30" step="1" inputmode="numeric">
+          <span class="paper-size-tip">3–30 题</span>
+        </dd>
+
+        <dt>难度</dt>
+        <dd>
+          <div class="paper-levels">
+            <label class="paper-level"><input type="checkbox" value="简单" class="paper-level-cb">简单</label>
+            <label class="paper-level"><input type="checkbox" value="中等" class="paper-level-cb">中等</label>
+            <label class="paper-level"><input type="checkbox" value="困难" class="paper-level-cb">困难</label>
+          </div>
+        </dd>
+      </dl>
+
+      <label id="paperOptsAiLabel" class="paper-level"><input type="checkbox" id="paperOptsAi" checked> AI 智能组卷 · 根据知识掌握度优先补弱</label>
+      <details id="paperCustomRules" class="paper-rule-panel">
+        <summary>自定义组卷规则</summary>
+        <div class="paper-rule-grid">
+          <label>专题范围<select id="paperRuleTopics" class="filter-input" multiple size="4" aria-label="专题范围"></select><small>不选则自动按已学专题推荐</small></label>
+          <div><label>难度比例（合计 100%）</label><div class="paper-ratios"><label>简单<input id="paperRuleEasy" type="number" min="0" max="100" value="30"></label><label>中等<input id="paperRuleMedium" type="number" min="0" max="100" value="40"></label><label>困难<input id="paperRuleHard" type="number" min="0" max="100" value="30"></label></div></div>
+          <label>已练题比例 <input id="paperRuleSeen" type="range" min="0" max="100" value="40" step="10"><output id="paperRuleSeenValue">40%</output></label>
+          <label>题目顺序<select id="paperRuleCurve" class="filter-input"><option value="random">随机分布</option><option value="gradient">由易到难</option><option value="wave">难度集中于中段</option></select></label>
+        </div><label class="paper-level"><input id="paperRuleEnabled" type="checkbox"> 使用自定义规则</label><p id="paperRuleError" class="acct-note" role="status"></p>
+      </details>
+      <p id="paperOptsFeedback" class="paper-opts-feedback" role="alert" hidden></p>
+      <p class="acct-note" id="paperOptsNote">不勾选难度表示三档都要。</p>
+
+      <div class="acct-actions">
+        <button class="btn small" type="button" id="paperOptsCancel">取消</button>
+        <button class="btn small btn-quiet" type="button" id="paperOptsGo">生成</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 交卷确认：列清剩余时间与未答题，二次确认后才提交 -->
+  <div class="acct-modal" id="submitModal" hidden>
+    <div class="acct-box" role="dialog" aria-modal="true" aria-labelledby="submitTitle">
+      <div class="acct-head">
+        <strong id="submitTitle">确认交卷？</strong>
+        <button class="tiny" type="button" id="submitClose">关闭</button>
+      </div>
+
+      <dl class="acct-list" id="submitList"></dl>
+
+      <p class="submit-warn" id="submitWarn" hidden></p>
+
+      <div class="acct-actions">
+        <button class="btn small" type="button" id="submitCancel">继续作答</button>
+        <button class="btn small btn-quiet" type="button" id="submitNow">确认交卷</button>
+      </div>
+
+      <p class="acct-note">交卷后不能修改答案，成绩在考试结束后可查看。</p>
+    </div>
+  </div>
+
+  <!-- 账号详情：点页头的徽标打开。只提供「改昵称」「改密码」，
+       「重置密码」是管理员的功能，前台没有入口。 -->
+  <div class="acct-modal" id="acctModal" hidden>
+    <div class="acct-box" role="dialog" aria-modal="true" aria-labelledby="acctTitle">
+      <div class="acct-head">
+        <strong id="acctTitle">账号详情</strong>
+        <button class="tiny" type="button" id="acctClose">关闭</button>
+      </div>
+
+      <dl class="acct-list" id="acctList"></dl>
+
+      <div class="acct-actions">
+        <button class="btn small" type="button" id="acctRename">修改昵称</button>
+        <button class="btn small" type="button" id="acctPasswd">修改密码</button>
+      </div>
+
+      <p class="acct-note" id="acctNote"></p>
+
+      <!--
+        在线设备。
+
+        一个账号最多 3 台同时在线，超了会被自动挤掉最早的那台 ——
+        这个列表让用户自己看得见、也能主动踢掉不认识的设备。
+      -->
+      <details class="acct-devices" id="acctDevices">
+        <summary>在线设备 <span id="acctDeviceCount" class="note"></span></summary>
+        <div id="acctDeviceList" class="acct-device-list"></div>
+      </details>
+    </div>
+  </div>
+
+</main>
+
+<footer class="site-footer">
+  <!-- 上半：品牌区 + 三栏说明。
+       品牌独立成块，不再和三栏挤在同一行网格里 ——
+       之前「程序设计判题平台」孤零零吊在底部条左侧，和上面的内容没有关系。 -->
+  <div class="footer-main">
+    <div class="footer-brand">
+      <!-- 与页头、favicon 同一套图形，只改尺寸 -->
+      <span class="fbr-mark" aria-hidden="true">
+        <svg viewBox="0 0 24 24" width="20" height="20" focusable="false">
+          <path d="M6 7.5l5 4.5-5 4.5" fill="none" stroke="#3b82f6" stroke-width="2.6"
+                stroke-linecap="round" stroke-linejoin="round"/>
+          <rect x="13" y="14.4" width="7" height="2.6" rx="1.3" fill="#facc15"/>
+        </svg>
+      </span>
+      <div class="fbr-text">
+        <p class="fbr-name">程序设计判题平台</p>
+      </div>
+      <p class="fbr-desc">本地判题、编程训练与考试环境</p>
+      <p class="fbr-mode"><span class="fbr-dot" aria-hidden="true"></span>数据存放在本机服务器，不接外部服务</p>
+      <div class="fbr-tags" aria-label="平台特性">
+        <span>本地判题</span><span>AI 辅助</span><span>数据自持</span>
+      </div>
+    </div>
+
+    <div class="footer-grid">
+      <section class="footer-col">
+        <h2 class="footer-title">关于</h2>
+        <p>面向程序设计的本地平台：内置题库、在线编辑器、自动判题与提交记录，用于日常练习、作业、自测与正式考试。</p>
+        <p>支持按班级布置作业、按班级统计完成率，也支持用一份 CSV 名单批量建号分班。练习、作业与考试共用同一套判题引擎，但完成度分别记账，互不影响。</p>
+        <p>账号、成绩与提交记录都保存在本机服务器的数据文件里，不上传任何外部服务。</p>
+      </section>
+
+      <section class="footer-col">
+        <h2 class="footer-title">技术构成</h2>
+        <ul class="footer-list">
+          <li><b>前端：</b>原生 ES Modules，编辑器为本地打包的 Monaco / CodeMirror</li>
+          <li><b>后端：</b>Node.js 原生 http + 手写 WebSocket，服务端编译与执行 Python、C、C++</li>
+          <li><b>离线：</b>浏览器内 Pyodide 作为回退执行器</li>
+          <li><b>传输：</b>HTTPS 之上再套一层信封加密（RSA-2048 握手 + AES-256-GCM 会话）</li>
+          <li><b>存储：</b>作业源码以 AES-256-GCM 加密落盘，密钥单独存放</li>
+          <li><b>审计：</b>写操作留哈希链，可校验是否被改动</li>
+        </ul>
+      </section>
+
+      <section class="footer-col">
+        <h2 class="footer-title">评测环境</h2>
+        <ul class="footer-list">
+          <li><b>语言：</b>Python 3、C（C11）、C++（C++17）</li>
+          <li><b>单用例时限：</b>逐题实测设定，C/C++ 与 Python 分别显示（如 0.8 s / Python 0.9 s）；内存同样按题设定（如 24 MB / Python 48 MB），超时判 TLE、超内存判 MLE</li>
+          <li><b>分档赋分：</b>按数据规模分为基础档、进阶档、完整档（逐题设百分比，通常 15%～25% / 25%～35% / 45%～60%），同档全部通过才得该档分数</li>
+          <li><b>运行方式：</b>Docker 隔离容器，无网络、根文件系统只读</li>
+          <li><b>隔离策略：</b>容器不可用时拒绝 C/C++ 服务端执行，Python 使用进程内沙箱</li>
+          <li><b>数据目录：</b>服务端 <code>data/</code>，按类型分文件存放</li>
+          <li><b>会话：</b>同一账号最多 3 台设备同时在线</li>
+        </ul>
+      </section>
+    </div>
+  </div>
+
+  <div class="footer-legal">
+    <div class="legal-identity">
+      <p class="legal-copy">
+        <span class="legal-owner">© zircon81</span>
+        <span class="legal-rights">保留所有权利。</span>
+        <span lang="en">All rights reserved.</span>
+      </p>
+      <nav class="legal-contact" aria-label="版权方链接">
+        <a href="https://github.com/Zircon81" target="_blank" rel="noopener noreferrer" aria-label="GitHub" title="GitHub">
+          <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 19c-4.3 1.4-4.3-2.5-6-3m12 6v-3.9a3.4 3.4 0 0 0-.9-2.6C17 15.2 20 14.1 20 9a4 4 0 0 0-1.1-2.8A3.8 3.8 0 0 0 18.8 3S17.7 2.7 15 4.5a11 11 0 0 0-6 0C6.3 2.7 5.2 3 5.2 3a3.8 3.8 0 0 0-.1 3.2A4 4 0 0 0 4 9c0 5.1 3 6.2 5.9 6.5a3.4 3.4 0 0 0-.9 2.6V22"/></svg>
+        </a>
+        <a href="https://zircon.taile9deb3.ts.net/" target="_blank" rel="noopener noreferrer" aria-label="主站" title="主站">
+          <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m3 10 9-7 9 7v10a1 1 0 0 1-1 1h-5v-8H9v8H4a1 1 0 0 1-1-1z"/></svg>
+        </a>
+        <a href="mailto:2549427662@qq.com" aria-label="发送邮件" title="发送邮件">
+          <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/></svg>
+        </a>
+      </nav>
+    </div>
+    <div class="footer-info-links" role="group" aria-label="帮助与条款">
+      <button type="button" class="footer-info-btn" data-info-open="help">
+        <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v16H6.5A2.5 2.5 0 0 0 4 21.5z"/><path d="M4 5.5v16M8 7h8M8 11h6"/></svg>使用帮助
+      </button>
+      <button type="button" class="footer-info-btn" data-info-open="disclaimer">
+        <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3l7 3v5c0 4.5-3 8-7 10-4-2-7-5.5-7-10V6z"/><path d="M9 12l2 2 4-4"/></svg>免责声明
+      </button>
+    </div>
+    <p class="legal-meta">
+      <span>单机部署 · 不对外服务</span>
+      <span>限本地或可信网络</span>
+    </p>
+  </div>
+</footer>
+
+<script type="module" src="js/main.js"></script>
+<script type="module" src="js/pwa.js"></script>
+</body>
+</html>
