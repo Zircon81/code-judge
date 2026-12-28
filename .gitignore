@@ -45,12 +45,22 @@ data/**/*.log
 .godot-mcp/
 .idea/
 .vscode/
-tools/local-ai/
-tools/eval/
+tools/local-ai/*
+!tools/local-ai/*.py
+!tools/local-ai/*.mjs
+!tools/local-ai/package.json
+!tools/local-ai/package-lock.json
+tools/eval/**/*.json
+!tools/eval/ai-tutor/benchmark.json
+!tools/eval/mm-import/manifest.json
+!tools/eval/rag/cases.json
+!server/JobRunner.exe
+!public/vendor/pyodide/*/python_stdlib.zip
 mobile/harmony/signing/
 mobile/harmony/build-profile.json5
 # 但题库是源码，要保留
 !data/questions.json
+!data/solutions.json
 !public/data/topics.json
 
 # 测试产物
@@ -58,6 +68,8 @@ data-test/
 data-test-certs/
 *.png
 !public/screenshots/*.png
+!public/icons/icon-192.png
+!public/icons/icon-512.png
 
 # 临时脚本
 tools/.tmp-*

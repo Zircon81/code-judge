@@ -1,0 +1,336 @@
+{
+  "version": 1,
+  "generatedAt": "2026-12-20T02:19:35.100Z",
+  "generator": "tools/build-mm-import-eval.js",
+  "note": "题面渲染自真实题库（按 statement.js 分段），变体用于模拟压缩、倾斜、深色、低分辨率与轻模糊截图。",
+  "variants": [
+    "clean",
+    "compressed",
+    "rotated",
+    "dark",
+    "small",
+    "blur"
+  ],
+  "samples": [
+    {
+      "id": "b10-clean",
+      "questionId": "b10",
+      "variant": "clean",
+      "image": "images/b10-clean.jpg",
+      "bytes": 118747,
+      "expected": {
+        "title": "简单计算器",
+        "description": "给定形如「a op b」的表达式，其中 op 是 + - * / 之一。计算并输出结果。\n除法的结果保留 2 位小数，其余运算输出整数。\n\n**样例说明**：输入的运算符为加号，计算 3 + 5 得到 8。",
+        "inputFormat": "输入一行，依次输入整数 a、运算符 op、整数 b，用空格分隔。",
+        "outputFormat": "输出一个数。除法保留 2 位小数。",
+        "limits": "−10⁴ ≤ a, b ≤ 10⁴；除法保证 b ≠ 0。",
+        "sampleInput": "3 + 5",
+        "sampleOutput": "8"
+      }
+    },
+    {
+      "id": "b10-blur",
+      "questionId": "b10",
+      "variant": "blur",
+      "image": "images/b10-blur.jpg",
+      "bytes": 51077,
+      "expected": {
+        "title": "简单计算器",
+        "description": "给定形如「a op b」的表达式，其中 op 是 + - * / 之一。计算并输出结果。\n除法的结果保留 2 位小数，其余运算输出整数。\n\n**样例说明**：输入的运算符为加号，计算 3 + 5 得到 8。",
+        "inputFormat": "输入一行，依次输入整数 a、运算符 op、整数 b，用空格分隔。",
+        "outputFormat": "输出一个数。除法保留 2 位小数。",
+        "limits": "−10⁴ ≤ a, b ≤ 10⁴；除法保证 b ≠ 0。",
+        "sampleInput": "3 + 5",
+        "sampleOutput": "8"
+      }
+    },
+    {
+      "id": "s02-clean",
+      "questionId": "s02",
+      "variant": "clean",
+      "image": "images/s02-clean.jpg",
+      "bytes": 102095,
+      "expected": {
+        "title": "统计字符出现次数",
+        "description": "给定一个字符串和一个字符，统计该字符在字符串中出现的次数。\n\n**样例说明**：hello 和 world 中各有一个小写字母 o，合计 2 个。",
+        "inputFormat": "第一行输入一个字符串 s。\n第二行输入一个字符 c。",
+        "outputFormat": "输出一个整数，表示出现次数。",
+        "limits": "1 ≤ |s| ≤ 1000。",
+        "sampleInput": "hello world\no",
+        "sampleOutput": "2"
+      }
+    },
+    {
+      "id": "s02-compressed",
+      "questionId": "s02",
+      "variant": "compressed",
+      "image": "images/s02-compressed.jpg",
+      "bytes": 36786,
+      "expected": {
+        "title": "统计字符出现次数",
+        "description": "给定一个字符串和一个字符，统计该字符在字符串中出现的次数。\n\n**样例说明**：hello 和 world 中各有一个小写字母 o，合计 2 个。",
+        "inputFormat": "第一行输入一个字符串 s。\n第二行输入一个字符 c。",
+        "outputFormat": "输出一个整数，表示出现次数。",
+        "limits": "1 ≤ |s| ≤ 1000。",
+        "sampleInput": "hello world\no",
+        "sampleOutput": "2"
+      }
+    },
+    {
+      "id": "l01-clean",
+      "questionId": "l01",
+      "variant": "clean",
+      "image": "images/l01-clean.jpg",
+      "bytes": 113097,
+      "expected": {
+        "title": "求和与平均值",
+        "description": "给定 n 个整数，输出它们的总和与平均值。平均值保留 2 位小数。\n\n**样例说明**：5 个数的和为 15，平均值为 15 ÷ 5 = 3，保留两位小数得到 3.00。",
+        "inputFormat": "第一行输入一个整数 n。\n第二行输入 n 个整数。",
+        "outputFormat": "依次输出总和与平均值，用空格分隔。平均值保留 2 位小数。",
+        "limits": "1 ≤ n ≤ 10⁵，|aᵢ| ≤ 10⁴。",
+        "sampleInput": "5\n1 2 3 4 5",
+        "sampleOutput": "15 3.00"
+      }
+    },
+    {
+      "id": "l01-rotated",
+      "questionId": "l01",
+      "variant": "rotated",
+      "image": "images/l01-rotated.jpg",
+      "bytes": 80806,
+      "expected": {
+        "title": "求和与平均值",
+        "description": "给定 n 个整数，输出它们的总和与平均值。平均值保留 2 位小数。\n\n**样例说明**：5 个数的和为 15，平均值为 15 ÷ 5 = 3，保留两位小数得到 3.00。",
+        "inputFormat": "第一行输入一个整数 n。\n第二行输入 n 个整数。",
+        "outputFormat": "依次输出总和与平均值，用空格分隔。平均值保留 2 位小数。",
+        "limits": "1 ≤ n ≤ 10⁵，|aᵢ| ≤ 10⁴。",
+        "sampleInput": "5\n1 2 3 4 5",
+        "sampleOutput": "15 3.00"
+      }
+    },
+    {
+      "id": "d01-clean",
+      "questionId": "d01",
+      "variant": "clean",
+      "image": "images/d01-clean.jpg",
+      "bytes": 101482,
+      "expected": {
+        "title": "字符频次统计",
+        "description": "统计字符串中每个字符出现的次数，按字符的升序逐行输出「字符:次数」。\n\n**样例说明**：l 出现两次，e、h、o 各出现一次。按字符升序逐行列出。",
+        "inputFormat": "输入一行，包含一个字符串 s。",
+        "outputFormat": "每行输出一个「字符:次数」。",
+        "limits": "1 ≤ |s| ≤ 1000。",
+        "sampleInput": "hello",
+        "sampleOutput": "e:1\nh:1\nl:2\no:1"
+      }
+    },
+    {
+      "id": "d01-dark",
+      "questionId": "d01",
+      "variant": "dark",
+      "image": "images/d01-dark.jpg",
+      "bytes": 70959,
+      "expected": {
+        "title": "字符频次统计",
+        "description": "统计字符串中每个字符出现的次数，按字符的升序逐行输出「字符:次数」。\n\n**样例说明**：l 出现两次，e、h、o 各出现一次。按字符升序逐行列出。",
+        "inputFormat": "输入一行，包含一个字符串 s。",
+        "outputFormat": "每行输出一个「字符:次数」。",
+        "limits": "1 ≤ |s| ≤ 1000。",
+        "sampleInput": "hello",
+        "sampleOutput": "e:1\nh:1\nl:2\no:1"
+      }
+    },
+    {
+      "id": "adv01-clean",
+      "questionId": "adv01",
+      "variant": "clean",
+      "image": "images/adv01-clean.jpg",
+      "bytes": 123105,
+      "expected": {
+        "title": "有效括号",
+        "description": "给定一个只由 ( ) [ ] { } 六种字符组成的字符串 s，判断其中的括号是否配对且嵌套正确。\n配对的含义是：每个左括号都有同类型的右括号与之对应，且按正确顺序闭合。\n\n**样例说明**：三对括号分别完整闭合，最终没有未匹配的括号。",
+        "inputFormat": "输入一行，包含一个只含括号的字符串 s。",
+        "outputFormat": "有效时输出 YES，无效输出 NO。",
+        "limits": "1 ≤ |s| ≤ 10⁵。",
+        "sampleInput": "()[]{}",
+        "sampleOutput": "YES"
+      }
+    },
+    {
+      "id": "adv01-small",
+      "questionId": "adv01",
+      "variant": "small",
+      "image": "images/adv01-small.jpg",
+      "bytes": 35845,
+      "expected": {
+        "title": "有效括号",
+        "description": "给定一个只由 ( ) [ ] { } 六种字符组成的字符串 s，判断其中的括号是否配对且嵌套正确。\n配对的含义是：每个左括号都有同类型的右括号与之对应，且按正确顺序闭合。\n\n**样例说明**：三对括号分别完整闭合，最终没有未匹配的括号。",
+        "inputFormat": "输入一行，包含一个只含括号的字符串 s。",
+        "outputFormat": "有效时输出 YES，无效输出 NO。",
+        "limits": "1 ≤ |s| ≤ 10⁵。",
+        "sampleInput": "()[]{}",
+        "sampleOutput": "YES"
+      }
+    },
+    {
+      "id": "dp01-clean",
+      "questionId": "dp01",
+      "variant": "clean",
+      "image": "images/dp01-clean.jpg",
+      "bytes": 127958,
+      "expected": {
+        "title": "01 背包",
+        "description": "有 n 件物品和一个容量为 W 的背包。第 i 件物品重量 wᵢ、价值 vᵢ，每件最多选一次。\n求在总重量不超过 W 的前提下能获得的最大价值。\n\n**样例说明**：选取第 2、3 件物品，重量为 2 + 3 = 5，总价值为 4 + 4 = 8。",
+        "inputFormat": "第一行输入两个整数 n、W。\n随后 n 行，每行输入两个整数 wᵢ、vᵢ。",
+        "outputFormat": "输出一个整数，表示最大价值。",
+        "limits": "1 ≤ n ≤ 100，1 ≤ W ≤ 1000，1 ≤ wᵢ ≤ 1000，0 ≤ vᵢ ≤ 10⁴。",
+        "sampleInput": "4 5\n1 2\n2 4\n3 4\n4 5",
+        "sampleOutput": "8"
+      }
+    },
+    {
+      "id": "dp01-compressed",
+      "questionId": "dp01",
+      "variant": "compressed",
+      "image": "images/dp01-compressed.jpg",
+      "bytes": 44223,
+      "expected": {
+        "title": "01 背包",
+        "description": "有 n 件物品和一个容量为 W 的背包。第 i 件物品重量 wᵢ、价值 vᵢ，每件最多选一次。\n求在总重量不超过 W 的前提下能获得的最大价值。\n\n**样例说明**：选取第 2、3 件物品，重量为 2 + 3 = 5，总价值为 4 + 4 = 8。",
+        "inputFormat": "第一行输入两个整数 n、W。\n随后 n 行，每行输入两个整数 wᵢ、vᵢ。",
+        "outputFormat": "输出一个整数，表示最大价值。",
+        "limits": "1 ≤ n ≤ 100，1 ≤ W ≤ 1000，1 ≤ wᵢ ≤ 1000，0 ≤ vᵢ ≤ 10⁴。",
+        "sampleInput": "4 5\n1 2\n2 4\n3 4\n4 5",
+        "sampleOutput": "8"
+      }
+    },
+    {
+      "id": "gr01-clean",
+      "questionId": "gr01",
+      "variant": "clean",
+      "image": "images/gr01-clean.jpg",
+      "bytes": 129970,
+      "expected": {
+        "title": "无权图最短路",
+        "description": "给定一个 n 个点、m 条边的无向图（边权均为 1），求从 s 到 t 的最短路径长度（经过的边数）。\n如果 s 与 t 不连通，输出 -1。s = t 时输出 0。\n\n**样例说明**：从 1 到 5 必须依次经过 2、3、4，共经过 4 条边。",
+        "inputFormat": "第一行输入四个整数 n、m、s、t。\n随后 m 行，每行输入两个整数 u、v。",
+        "outputFormat": "输出一个整数，表示最短边数，或 -1。",
+        "limits": "1 ≤ n ≤ 1000，0 ≤ m ≤ 10⁴，1 ≤ u, v, s, t ≤ n。",
+        "sampleInput": "5 4 1 5\n1 2\n2 3\n3 4\n4 5",
+        "sampleOutput": "4"
+      }
+    },
+    {
+      "id": "gr01-rotated",
+      "questionId": "gr01",
+      "variant": "rotated",
+      "image": "images/gr01-rotated.jpg",
+      "bytes": 91898,
+      "expected": {
+        "title": "无权图最短路",
+        "description": "给定一个 n 个点、m 条边的无向图（边权均为 1），求从 s 到 t 的最短路径长度（经过的边数）。\n如果 s 与 t 不连通，输出 -1。s = t 时输出 0。\n\n**样例说明**：从 1 到 5 必须依次经过 2、3、4，共经过 4 条边。",
+        "inputFormat": "第一行输入四个整数 n、m、s、t。\n随后 m 行，每行输入两个整数 u、v。",
+        "outputFormat": "输出一个整数，表示最短边数，或 -1。",
+        "limits": "1 ≤ n ≤ 1000，0 ≤ m ≤ 10⁴，1 ≤ u, v, s, t ≤ n。",
+        "sampleInput": "5 4 1 5\n1 2\n2 3\n3 4\n4 5",
+        "sampleOutput": "4"
+      }
+    },
+    {
+      "id": "sz05-clean",
+      "questionId": "sz05",
+      "variant": "clean",
+      "image": "images/sz05-clean.jpg",
+      "bytes": 261172,
+      "expected": {
+        "title": "会议室预订",
+        "description": "一间会议室接受预订，同一时段只能有一个会议。给定按提交顺序到达的 m 条请求，每条为下列之一：\n  BOOK 开始 结束   —— 申请预订区间 [开始, 结束]，若与已有的**已确认**预订冲突则失败；\n  CANCEL 开始 结束 —— 取消一条完全匹配的已确认预订；不存在则失败。\n冲突定义为两个区间有交集，且交集长度大于 0（即端点相接不算冲突）。\n预订成功后该区间立即生效，后续请求都要与它比较。\n请输出所有失败请求的编号，以及最终被确认的会议总时长。\n\n**样例说明**：第 2 次预订与第一场冲突。第 4 次操作取消第一场后，第 5 次预订仍与 [10,20] 冲突。最终仅保留时长为 10 的会议。",
+        "inputFormat": "第一行输入一个整数 m。\n随后 m 行，每行输入一个操作名与两个整数。",
+        "outputFormat": "第一行输出若干个整数（失败的请求编号，升序，空格分隔）；若全部成功输出 -1。\n第二行一个整数，表示所有已确认预订的总时长。",
+        "limits": "1 ≤ m ≤ 1000，0 ≤ 开始 < 结束 ≤ 10⁶。",
+        "sampleInput": "5\nBOOK 0 10\nBOOK 5 15\nBOOK 10 20\nCANCEL 0 10\nBOOK 0 20",
+        "sampleOutput": "2 5\n10"
+      }
+    },
+    {
+      "id": "sz05-blur",
+      "questionId": "sz05",
+      "variant": "blur",
+      "image": "images/sz05-blur.jpg",
+      "bytes": 102926,
+      "expected": {
+        "title": "会议室预订",
+        "description": "一间会议室接受预订，同一时段只能有一个会议。给定按提交顺序到达的 m 条请求，每条为下列之一：\n  BOOK 开始 结束   —— 申请预订区间 [开始, 结束]，若与已有的**已确认**预订冲突则失败；\n  CANCEL 开始 结束 —— 取消一条完全匹配的已确认预订；不存在则失败。\n冲突定义为两个区间有交集，且交集长度大于 0（即端点相接不算冲突）。\n预订成功后该区间立即生效，后续请求都要与它比较。\n请输出所有失败请求的编号，以及最终被确认的会议总时长。\n\n**样例说明**：第 2 次预订与第一场冲突。第 4 次操作取消第一场后，第 5 次预订仍与 [10,20] 冲突。最终仅保留时长为 10 的会议。",
+        "inputFormat": "第一行输入一个整数 m。\n随后 m 行，每行输入一个操作名与两个整数。",
+        "outputFormat": "第一行输出若干个整数（失败的请求编号，升序，空格分隔）；若全部成功输出 -1。\n第二行一个整数，表示所有已确认预订的总时长。",
+        "limits": "1 ≤ m ≤ 1000，0 ≤ 开始 < 结束 ≤ 10⁶。",
+        "sampleInput": "5\nBOOK 0 10\nBOOK 5 15\nBOOK 10 20\nCANCEL 0 10\nBOOK 0 20",
+        "sampleOutput": "2 5\n10"
+      }
+    },
+    {
+      "id": "tr01-clean",
+      "questionId": "tr01",
+      "variant": "clean",
+      "image": "images/tr01-clean.jpg",
+      "bytes": 129725,
+      "expected": {
+        "title": "树上仓库的最短总运距",
+        "description": "n 个节点构成一棵树，根为 1，所有边长为 1。在一个节点设仓库，求到所有节点距离之和的最小值。\n\n**样例说明**：中心 2 到其余三点的距离均为 1。",
+        "inputFormat": "第一行输入一个整数 n。\n第二行依次输入节点 2 至 n 的父编号。n=1 时省略第二行。",
+        "outputFormat": "输出一个整数，表示仓库到所有节点的最小距离总和。",
+        "limits": "1 ≤ n ≤ 50000，父编号至少为 1 且小于子编号。",
+        "sampleInput": "4\n1 2 2",
+        "sampleOutput": "3"
+      }
+    },
+    {
+      "id": "tr01-dark",
+      "questionId": "tr01",
+      "variant": "dark",
+      "image": "images/tr01-dark.jpg",
+      "bytes": 93467,
+      "expected": {
+        "title": "树上仓库的最短总运距",
+        "description": "n 个节点构成一棵树，根为 1，所有边长为 1。在一个节点设仓库，求到所有节点距离之和的最小值。\n\n**样例说明**：中心 2 到其余三点的距离均为 1。",
+        "inputFormat": "第一行输入一个整数 n。\n第二行依次输入节点 2 至 n 的父编号。n=1 时省略第二行。",
+        "outputFormat": "输出一个整数，表示仓库到所有节点的最小距离总和。",
+        "limits": "1 ≤ n ≤ 50000，父编号至少为 1 且小于子编号。",
+        "sampleInput": "4\n1 2 2",
+        "sampleOutput": "3"
+      }
+    },
+    {
+      "id": "co01-clean",
+      "questionId": "co01",
+      "variant": "clean",
+      "image": "images/co01-clean.jpg",
+      "bytes": 110168,
+      "expected": {
+        "title": "每组都有成员",
+        "description": "将 n 位不同学生分到 k 个有编号的小组，每人加入一组，每组至少一人，求分法数。\n\n**样例说明**：三人分两组共有八种自由选择，减去两种全在同组的情况。",
+        "inputFormat": "输入一行，包含两个整数 n、k。",
+        "outputFormat": "输出满足条件的分组方案数对 1000000007 取余的结果。",
+        "limits": "1 ≤ n ≤ 10⁵，0 ≤ k ≤ n。",
+        "sampleInput": "3 2",
+        "sampleOutput": "6"
+      }
+    },
+    {
+      "id": "co01-small",
+      "questionId": "co01",
+      "variant": "small",
+      "image": "images/co01-small.jpg",
+      "bytes": 32121,
+      "expected": {
+        "title": "每组都有成员",
+        "description": "将 n 位不同学生分到 k 个有编号的小组，每人加入一组，每组至少一人，求分法数。\n\n**样例说明**：三人分两组共有八种自由选择，减去两种全在同组的情况。",
+        "inputFormat": "输入一行，包含两个整数 n、k。",
+        "outputFormat": "输出满足条件的分组方案数对 1000000007 取余的结果。",
+        "limits": "1 ≤ n ≤ 10⁵，0 ≤ k ≤ n。",
+        "sampleInput": "3 2",
+        "sampleOutput": "6"
+      }
+    }
+  ]
+}

@@ -1,0 +1,66 @@
+{
+  "version": 1,
+  "note": "RAG 检索质量基线：问题应命中的预置资料标题片段（在知识库答案来源 top5 中查找）。",
+  "cases": [
+    {
+      "id": "rag-1",
+      "query": "平台使用规则有哪些",
+      "expect": "平台使用与判题规则"
+    },
+    {
+      "id": "rag-2",
+      "query": "判题结果 TLE 是什么",
+      "expect": "判题结果"
+    },
+    {
+      "id": "rag-3",
+      "query": "WA 常见原因有哪些",
+      "expect": "判题结果"
+    },
+    {
+      "id": "rag-4",
+      "query": "Python 怎么读入含空格的一整行",
+      "expect": "Python 常见错误"
+    },
+    {
+      "id": "rag-5",
+      "query": "Python 二维数组初始化为什么全是同一行",
+      "expect": "Python 常见错误"
+    },
+    {
+      "id": "rag-6",
+      "query": "C 语言 scanf 要加什么符号",
+      "expect": "C 与 C\\+\\+"
+    },
+    {
+      "id": "rag-7",
+      "query": "C++ 数组越界怎么排查",
+      "expect": "C 与 C\\+\\+"
+    },
+    {
+      "id": "rag-8",
+      "query": "24 个专题怎么安排学习顺序",
+      "expect": "24 个专题"
+    },
+    {
+      "id": "rag-9",
+      "query": "并查集题要注意什么",
+      "expect": "24 个专题"
+    },
+    {
+      "id": "rag-10",
+      "query": "继承和组合应该怎么选",
+      "expect": "面向对象"
+    },
+    {
+      "id": "rag-11",
+      "query": "老师怎么设置违规扣分规则",
+      "expect": "命题"
+    },
+    {
+      "id": "rag-12",
+      "query": "如何保证题面样例与判题一致",
+      "expect": "命题"
+    }
+  ]
+}
