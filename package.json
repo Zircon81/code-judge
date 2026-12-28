@@ -9,6 +9,9 @@
   },
   "scripts": {
     "start": "node server/index.js",
+    "local": "node tools/launcher.mjs start local http",
+    "models": "python tools/local-ai/restore.py",
+    "local:ai": "python tools/local-ai/restore.py --setup && npm run local",
     "dev": "node --watch server/index.js",
     "verify": "node tools/verify.js",
     "build:cm": "esbuild vendor/codemirror-entry.js --bundle --format=esm --target=es2020 --minify --outfile=public/vendor/codemirror.js",

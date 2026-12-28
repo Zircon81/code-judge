@@ -1,0 +1,9 @@
+rapidocr==3.10.1
+onnxruntime==1.32.0
+pillow==13.0.0
+faster-whisper==1.2.1
+piper-tts==1.9.2
+pymupdf==2.3
+python-docx==1.2.0
+scikit-learn==1.10.0
+tokenizers==0.23.3

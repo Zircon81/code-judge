@@ -50,6 +50,32 @@ tools/local-ai/*
 !tools/local-ai/*.mjs
 !tools/local-ai/package.json
 !tools/local-ai/package-lock.json
+!tools/local-ai/models.json
+!tools/local-ai/MODELS.md
+!tools/local-ai/requirements.txt
+!tools/local-ai/*LICENSE.txt
+!tools/local-ai/Apache-2.0.txt
+!tools/local-ai/Huayan-MODEL_CARD.txt
+!tools/local-ai/multilingual/
+!tools/local-ai/weights/
+!tools/local-ai/rag/
+!tools/local-ai/whisper-turbo/
+tools/local-ai/multilingual/*
+tools/local-ai/weights/*
+tools/local-ai/rag/*
+tools/local-ai/whisper-turbo/*
+!tools/local-ai/rag/embedding/
+!tools/local-ai/rag/reranker/
+!tools/local-ai/multilingual/*.json
+!tools/local-ai/weights/tokenizer.json
+!tools/local-ai/rag/*/*.json
+!tools/local-ai/whisper-turbo/*.json
+tools/local-ai/**/*.onnx
+tools/local-ai/**/*.bin
+tools/local-ai/**/*.partial
+tools/local-ai/**/index.json
+tools/local-ai/**/README.md
+tools/local-ai/**/*.tmp
 tools/eval/**/*.json
 !tools/eval/ai-tutor/benchmark.json
 !tools/eval/mm-import/manifest.json
@@ -61,6 +87,7 @@ mobile/harmony/build-profile.json5
 # 但题库是源码，要保留
 !data/questions.json
 !data/solutions.json
+!data/public-statistics.json
 !public/data/topics.json
 
 # 测试产物
