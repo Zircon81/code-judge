@@ -11,13 +11,15 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: tools/local-ai
       - name: Restore missing model assets from pinned source revisions
         shell: bash
         run: |
           set -eu
-          for file in restore.py models.json; do
-            curl -fsSL --retry 4 "https://raw.githubusercontent.com/Zircon81/code-judge/0062ea0141273d7400129bb7daaaf36da66f7cf9/tools/local-ai/$file" -o "$file"
-          done
+          cd tools/local-ai
           python - <<'PY'
           from pathlib import Path
           from hashlib import sha256, file_digest
