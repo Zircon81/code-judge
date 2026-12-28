@@ -11,6 +11,7 @@
     "start": "node server/index.js",
     "local": "node tools/launcher.mjs start local http",
     "clients": "python tools/create-shortcuts.py --download",
+    "compiler": "python tools/install-compiler.py",
     "models": "python tools/local-ai/restore.py",
     "local:ai": "python tools/local-ai/restore.py --setup && npm run local",
     "dev": "node --watch server/index.js",

@@ -118,6 +118,8 @@ docker run --rm -p 127.0.0.1:4567:4567 -v code-judge-data:/app/state ghcr.io/zir
 
 容器提供 Python 服务端判题，C/C++ 可在浏览器运行公开样例。Windows 本地 AI 运行环境使用下方的源码启动方式。
 
+Windows x64 需要本机 C/C++ 判题时，可运行 `npm run compiler` 从 MSYS2 下载并校验 UCRT64 编译器及其依赖。安装后重启服务。该命令保留现有工具链。
+
 在 Windows x64 上安装 Node.js 22 或更高版本及 Python 3.12，克隆仓库后在项目目录运行：
 
 ```powershell
