@@ -8,12 +8,22 @@ import shutil
 import subprocess
 import sys
 import time
-from urllib.request import urlopen
+from urllib.error import HTTPError
+from urllib.request import Request, urlopen
 
 
 ROOT = Path(__file__).resolve().parent
 MANIFEST = json.loads((ROOT / "models.json").read_text(encoding="utf-8"))
 BASE = "https://github.com/Zircon81/code-judge/releases/download/" + MANIFEST["tag"]
+UPSTREAM = {
+    "qwen": "unsloth/Qwen3.5-9B-GGUF/resolve/3885219b6810b007914f3a7950a8d1b469d598a5/Qwen3.5-9B-Q4_K_M.gguf",
+    "deepseek": "bartowski/DeepSeek-Coder-V2-Lite-Instruct-GGUF/resolve/8f248fa2072348f77a8bc37754e470de1f61866e/DeepSeek-Coder-V2-Lite-Instruct-Q4_K_M.gguf",
+    "embedding": "onnx-community/Qwen3-Embedding-0.6B-ONNX/resolve/c25a394dd583836952667c12f008335071b3f43d/onnx/model_quantized.onnx",
+    "reranker": "onnx-community/bge-reranker-v2-m3-ONNX/resolve/6f5ff65298512715a1e669753bc754d2bc8f367b/onnx/model_quantized.onnx",
+    "whisper": "mobiuslabsgmbh/faster-whisper-large-v3-turbo/resolve/0a363e9161cbc7ed1431c9597a8ceaf0c4f78fcf/model.bin",
+    "minilm": "Xenova/paraphrase-multilingual-MiniLM-L12-v2/resolve/2c4055b12046f11709e9df2c122e59ffbdc2f900/onnx/model_quantized.onnx",
+    "jina": "jinaai/jina-embeddings-v2-base-code/resolve/516f4baf13dec4ddddda8631e019b5737c8bc250/onnx/model_quantized.onnx",
+}
 
 
 def digest(path):
@@ -21,7 +31,7 @@ def digest(path):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def download(url, target, expected, size=None):
+def download(url, target, expected, size=None, offset=None):
     """Keep a verified cache entry and retry interrupted transfers."""
     if target.exists() and digest(target) == expected:
         return
@@ -31,19 +41,55 @@ def download(url, target, expected, size=None):
     temp = target.with_name(target.name + ".partial")
     for attempt in range(3):
         try:
-            with urlopen(url, timeout=90) as response, temp.open("wb") as output:
+            request = Request(url)
+            if offset is not None:
+                request.add_header("Range", f"bytes={offset}-{offset + size - 1}")
+            with urlopen(request, timeout=90) as response, temp.open("wb") as output:
+                if offset is not None and response.status != 206:
+                    raise ValueError(f"Missing range support: {url}")
                 shutil.copyfileobj(response, output, length=1024 * 1024)
             if (size is not None and temp.stat().st_size != size) or digest(temp) != expected:
                 raise ValueError(f"Invalid download: {url}")
             temp.replace(target)
             return
+        except HTTPError as error:
+            if error.code in (403, 404) or attempt == 2:
+                raise
+            time.sleep(2 ** attempt)
         except (OSError, ValueError):
             if attempt == 2:
                 raise
             time.sleep(2 ** attempt)
 
 
-def restore(model):
+def release_part(name, target, expected, size):
+    """Large blocks may be shipped as individually verified smaller assets."""
+    fragments = MANIFEST.get("splits", {}).get(name)
+    if not fragments:
+        download(f"{BASE}/{name}.part", target, expected, size)
+        return
+    if target.exists() and digest(target) == expected:
+        return
+    step = MANIFEST["splitSize"]
+    with target.open("a+b") as output:
+        output.seek(0)
+        for i, part_hash in enumerate(fragments):
+            count = min(step, size - i * step)
+            if hashlib.sha256(output.read(count)).hexdigest() == part_hash:
+                continue
+            output.seek(i * step)
+            output.truncate()
+            fragment = target.with_name(target.name + ".fragment.tmp")
+            download(f"{BASE}/{name}-{i:02}.part", fragment, part_hash, count)
+            with fragment.open("rb") as source:
+                shutil.copyfileobj(source, output, length=1024 * 1024)
+            output.flush()
+            fragment.unlink()
+    if target.stat().st_size != size or digest(target) != expected:
+        raise ValueError(f"Invalid assembled part: {name}")
+
+
+def restore(model, upstream=False):
     target = ROOT / model["path"]
     if target.exists():
         if digest(target) != model["sha256"]:
@@ -61,9 +107,22 @@ def restore(model):
                 continue
             output.seek(i * part_size)
             output.truncate()
-            name = f'{model["name"]}-{i:03}.part'
+            name = f'{model["name"]}-{i:03}'
             print(f'{model["path"]} ({i + 1}/{len(model["parts"])})', flush=True)
-            download(f"{BASE}/{name}", chunk, expected, size)
+            if not upstream:
+                try:
+                    release_part(name, chunk, expected, size)
+                except HTTPError as error:
+                    if error.code not in (403, 404):
+                        raise
+                    print("Release unavailable. Using the verified upstream revision.", flush=True)
+                    upstream = True
+            if upstream:
+                url = "https://huggingface.co/" + UPSTREAM[model["name"]]
+                # A previous release attempt may have left verified fragments here.
+                if chunk.exists() and chunk.stat().st_size < size:
+                    chunk.unlink()
+                download(url, chunk, expected, size, i * part_size)
             with chunk.open("rb") as source:
                 shutil.copyfileobj(source, output, length=1024 * 1024)
             output.flush()
@@ -101,6 +160,7 @@ def setup():
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--setup", action="store_true", help="install Windows AI dependencies too")
+    parser.add_argument("--upstream", action="store_true", help="use the original model repositories")
     parser.add_argument("models", nargs="*", help="optional model names from models.json")
     args = parser.parse_args()
     selected = set(args.models)
@@ -111,6 +171,6 @@ if __name__ == "__main__":
         parser.error("--setup requires all models")
     for model in MANIFEST["models"]:
         if not selected or model["name"] in selected:
-            restore(model)
+            restore(model, args.upstream)
     if args.setup:
         setup()

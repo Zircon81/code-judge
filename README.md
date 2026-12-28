@@ -118,7 +118,7 @@ npm run local
 
 需要本地 AI 时，请先停止服务，再运行 `npm run local:ai`。首次安装需要联网、足够的内存及至少 25 GB 可用空间。脚本恢复模型、安装 Python 和 Node.js 依赖、下载推理引擎及中文语音模型，然后启动本机服务。已有模型会校验后复用。只下载权重可以运行 `npm run models`，例如 `npm run models -- qwen`。断开后重跑同一命令可复用已校验的分片。普通判题无需下载大模型。
 
-七份权重共约 19.13 GB，按分片发布在 [models-v1](https://github.com/Zircon81/code-judge/releases/tag/models-v1)。模型来源和许可见 [模型说明](tools/local-ai/MODELS.md)。使用 DeepSeek 模型须遵守其许可第 5 条的使用限制。
+七份权重共约 19.13 GB。脚本优先使用 [models-v1](https://github.com/Zircon81/code-judge/releases/tag/models-v1)，发行版尚未开放时从 Hugging Face 的固定版本下载。可用 `npm run models -- --upstream` 直接访问上游。模型来源和许可见 [模型说明](tools/local-ai/MODELS.md)。使用 DeepSeek 模型须遵守其许可第 5 条的使用限制。
 
 双击 `start.bat` 打开菜单。按 1 使用局域网 HTTPS（默认 443），按 2 使用局域网 HTTP，按 3 使用本机 HTTPS，按 4 退出。按 5 检查环境，按 6 查看实例，按 7 重启服务，按 8 构建并安装鸿蒙客户端。5 秒内没有选择时按局域网 HTTPS 启动，服务就绪后自动打开本次启动的访问地址。
 
