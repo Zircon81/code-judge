@@ -1,5 +1,7 @@
 # 依赖：npm install 可重建，约 115 MB（其中 monaco-editor 就占 97 MB）
 node_modules/
+__pycache__/
+*.pyc
 
 # 便携编译器：约 850 MB，体积太大不进版本库。
 # 换机器时单独拷贝 tools/msys64 即可，runtime.js 会自动找到它。

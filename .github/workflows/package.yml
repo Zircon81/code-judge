@@ -1,0 +1,42 @@
+name: Publish Code Judge container
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+permissions:
+  contents: read
+  packages: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build server image and check its health
+        env:
+          IMAGE: ghcr.io/zircon81/code-judge
+        run: |
+          set -eu
+          docker build --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" -t "$IMAGE:latest" .
+          docker run -d --name judge-test -p 127.0.0.1:4567:4567 "$IMAGE:latest"
+          trap 'docker rm -f -v judge-test >/dev/null' EXIT
+          curl -fsS --retry 20 --retry-all-errors --retry-delay 2 http://127.0.0.1:4567/api/health \
+            | python -c 'import json,sys; h=json.load(sys.stdin); assert h["questions"] == 720 and h["python"]'
+          curl -fsS http://127.0.0.1:4567/vendor/pyodide/0.28.3/python_stdlib.zip -o /dev/null
+      - name: Publish to GitHub Packages
+        env:
+          IMAGE: ghcr.io/zircon81/code-judge
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker push "$IMAGE:latest"
+          docker tag "$IMAGE:latest" "$IMAGE:sha-$GITHUB_SHA"
+          docker push "$IMAGE:sha-$GITHUB_SHA"
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            docker tag "$IMAGE:latest" "$IMAGE:$GITHUB_REF_NAME"
+            docker push "$IMAGE:$GITHUB_REF_NAME"
+          fi
