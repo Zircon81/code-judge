@@ -71,14 +71,22 @@ async function main() {
   await page.setViewport({ width: 1280, height: 1000 });
 
   const errors = [];
-    page.on('pageerror', e => errors.push('pageerror: ' + e.message));
-  page.on('console', m => { if (m.type() === 'error' && !m.text().includes('favicon')) errors.push('console: ' + m.text()); });
+  let checkingAccount = false;
+  page.on('pageerror', e => errors.push('pageerror: ' + e.message));
+  page.on('console', m => {
+    if (m.type() !== 'error' || m.text().includes('favicon')) return;
+    // 首次运行时 ensureLogin 先试登录，再注册。只有这个探测允许 401。
+    if (checkingAccount && m.location().url === BASE + '/api/auth/login' && m.text().includes('401')) return;
+    errors.push('console: ' + m.text() + ' ' + m.location().url);
+  });
 
   const out = { health: { python: health.python, questions: health.questions } };
 
   await page.goto(BASE + '/', { waitUntil: 'domcontentloaded' });
   // 有账号体系后，未登录时页面停在登录闸门，题目下拉永远是空的
+  checkingAccount = true;
   await ensureLogin(page);
+  checkingAccount = false;
   if (await page.$('#termsGate:not([hidden])')) {
     await page.click('#termsAgree');
     await page.click('#termsAccept');
