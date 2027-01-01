@@ -203,7 +203,8 @@ try {
   const html = read('public/index.html');
   assert.ok(html.includes('id="campusInfo"'));
   const serverSrc = read('server/tencent-map.js');
-  assert.ok(!/PXMBZ-/.test(serverSrc), '代码中不得硬编码真实 Key');
+  assert.ok(serverSrc.includes('TENCENT_MAP_KEY') && serverSrc.includes('tencent-map.key'), '服务端应只从环境变量或本地 Key 文件读取');
+  assert.ok(!/key\s*=\s*['"][A-Z0-9-]{20,}['"]/i.test(serverSrc), '代码中不得硬编码 Key');
 
   console.log(JSON.stringify({
     ok: true,
