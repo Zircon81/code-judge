@@ -2,6 +2,7 @@
 mod relay;
 mod tray;
 mod autostart;
+mod single_instance;
 use serde::{Deserialize, Serialize};
 use std::{
     net::{Ipv4Addr, SocketAddr, TcpStream, UdpSocket},
@@ -1633,7 +1634,7 @@ fn main() {
     SILENT_START.store(launch.minimized, Ordering::SeqCst);
     let _ = LAUNCH.set(launch.clone());
     tauri::Builder::default()
-        .plugin(tauri_plugin_single_instance::init(|app, args, _| {
+        .plugin(single_instance::init(|app, args, _| {
             handle_second_instance(app, args)
         }))
         .setup(move |app| {

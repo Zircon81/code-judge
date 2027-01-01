@@ -476,6 +476,15 @@ check('桌面构建脚本内置发布者证书且产物证书有效（DER）',
 check('桌面主窗口、平台窗口与离线窗口均以全屏创建',
   deskMain.includes('.fullscreen(true)') && deskMain.includes('main.set_fullscreen(true)')
   && deskMain.includes('existing.set_fullscreen(true)') && deskTray.includes('toggle_fullscreen'));
+check('桌面端单实例使用内置 Windows 实现，无 zbus/zvariant 未维护依赖',
+  read('desktop/src/main.rs').includes('mod single_instance;')
+  && read('desktop/src/main.rs').includes('single_instance::init')
+  && !read('desktop/Cargo.toml').includes('tauri-plugin-single-instance')
+  && read('desktop/Cargo.toml').includes('Win32_System_DataExchange')
+  && read('desktop/src/single_instance.rs').includes('CreateMutexW')
+  && !/^name = "zbus"/m.test(read('desktop/Cargo.lock'))
+  && !/^name = "zvariant/m.test(read('desktop/Cargo.lock'))
+  && !/^name = "tauri-plugin-single-instance"/m.test(read('desktop/Cargo.lock')));
 check('桌面构建脚本生成离线资源并内置 CA 证书',
   deskBuild.includes('build-client-bundles.mjs') && deskBuild.includes('ui/judge_ca.cer'));
 check('桌面支持一键启动平台（启动服务/自动重启旧服务启用扫码下载/打开平台）',

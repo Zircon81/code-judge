@@ -923,6 +923,11 @@ pepper 丢失将导致全部口令无法验证。迁移环境时 `data/pepper.ke
 - **历史考试列表缺少 `questionIds` 空值保护（`server/exam.js`）**：旧数据缺 `questionIds` 时 `historyForUser` 直接读 `.length` 会抛错，导致「我的考试」列表 500。改为空值兜底。
 - **回归**：`check-draft-sync` 增加 stdin 跨地址恢复断言；`check-realtime` 验证送达才落标记与 `marksForUser`/`markReminded`；`check-assignment` 增加 PATCH classIds 收窄名单与拒绝失效名单；`check-assignment-remind` 增加前端回写服务端标记断言；`check-session-fixes` 增加上述接线断言；`check-csv-encoding`、`check-class-rate`、`check-admin-records`、`check-exam-admin`、`check-docs`、`check-harness` 通过；测试规模保持 259 个（core 87 / ui 142 / env 16 / diag 14），默认 245。
 
+**Cargo unmaintained 告警清零：内置 Windows 单实例（2027-01-01）**
+
+- **问题**：`desktop/Cargo.lock` 里曾有 3 条信息类 `RUSTSEC`（`zbus_names` / `zvariant` / `zvariant_derive` 已停止独立维护并合并进 `zbus 6`）。它们来自 `tauri-plugin-single-instance 2.5.5` 仅 Linux 目标使用的 `zbus ^5.9` 依赖链；Windows 构建实际不编译这些 crate，但锁文件扫描仍会报出，且 5.x 没有修复版本可升级。
+- **修复**：桌面端本身只面向 Windows，把插件的 Windows 单实例实现（命名互斥量 + 隐藏消息窗口 + `WM_COPYDATA` 转发参数，Apache-2.0 / MIT）内联为 `desktop/src/single_instance.rs`，保留原有互斥量名、窗口类名与两代消息格式；`desktop/Cargo.toml` 移除 `tauri-plugin-single-instance` 并补齐 `windows-sys` 所需特性。`desktop/Cargo.lock` 移除 `zbus` / `zbus_names` / `zbus_macros` / `zvariant` / `zvariant_derive` / `zvariant_utils` 共 6 个包（389 行），`cargo check` 与 `cargo metadata --locked` 通过；对 412 个 Cargo 包做 OSV 扫描为 0 条告警（原先含 3 条安全公告与 3 条 unmaintained）。`check-client-bundles` 增加无旧插件与锁文件断言。
+
 **v0.10.10 发布、CI 合并与工程安全配置（2027-01-01）**
 
 - **依赖安全清零**：根项目 `katex` 升至 0.19.8（重建 `public/vendor/katex.js`）、`htmlparser2` 升至 12.0.0（`domutils` 4.1.2）；`tools/local-ai` 的 `@huggingface/transformers` 升至 4.4.0，移除受影响的 `sharp 0.34.5` 与 `tar 7.5.24`；`desktop/Cargo.lock` 的 `zbus` / `zvariant` 升至 5.19.3 / 5.15.3；Python `pillow` 不再锁定到尚无补丁的 13.0.0（`ocr.py` 不使用受影响的 ImageMath）；`npm audit` 与 GitHub 安全告警归零。`tools/smoke.js` 适配鉴权流程，全新克隆可直接运行。
