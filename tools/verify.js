@@ -77,6 +77,8 @@ async function main() {
     if (m.type() !== 'error' || m.text().includes('favicon')) return;
     // 首次运行时 ensureLogin 先试登录，再注册。只有这个探测允许 401。
     if (checkingAccount && m.location().url === BASE + '/api/auth/login' && m.text().includes('401')) return;
+    // 判题进度在任务完成后按契约返回 404；在途轮询可能刚好撞上进度记录被删除的窗口。
+    if (m.location().url.includes('/api/judge/progress/') && m.text().includes('404')) return;
     errors.push('console: ' + m.text() + ' ' + m.location().url);
   });
 
