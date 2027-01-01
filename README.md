@@ -108,7 +108,7 @@ C/C++ 的浏览器内编译需首次加载约 100 MB 工具链，此后由浏览
 
 ### 2.1 快速启动
 
-Windows、Android 和鸿蒙客户端及 Windows 快捷方式可从 [客户端发行版](https://github.com/Zircon81/code-judge/releases/tag/v0.10.10) 获取。克隆后运行 `npm run clients` 可下载并校验四个文件，生成七个相对路径快捷方式。已有文件将保留。移动端内置原部署的 CA 公钥，独立站点需要为其自身证书重新构建客户端。鸿蒙包受签名配置限制。
+Windows、Android 和鸿蒙客户端及 Windows 快捷方式可从 [客户端发行版](https://github.com/Zircon81/code-judge/releases) 获取（GitHub 上已发布的安装包为 v0.10.8；桌面端 v0.10.10 可按 `desktop/build.ps1` 从源码构建）。克隆后运行 `npm run clients` 可下载并校验四个发行包文件（v0.10.8），生成七个相对路径快捷方式。已有文件将保留。移动端内置原部署的 CA 公钥，独立站点需要为其自身证书重新构建客户端。鸿蒙包受签名配置限制。
 
 也可以用 [GitHub Packages 容器](https://github.com/users/Zircon81/packages/container/package/code-judge) 运行本机服务，数据持久化到 Docker 卷：
 
