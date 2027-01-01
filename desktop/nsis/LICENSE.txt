@@ -1,7 +1,7 @@
 ﻿Code Judge 桌面客户端软件许可与使用协议
 
 发布者 Publisher：Zircon81
-适用版本 Version：0.10.10
+适用版本 Version：0.10.11
 适用平台 Platform：Windows 10 / 11 (x64)
 
 一、协议确认
@@ -43,7 +43,7 @@ English
 Code Judge Desktop Client — Software License and Terms of Use
 
 Publisher: Zircon81
-Version: 0.10.10
+Version: 0.10.11
 Platform: Windows 10 / 11 (x64)
 
 1. Acceptance of Terms

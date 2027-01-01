@@ -108,7 +108,7 @@ C/C++ 的浏览器内编译需首次加载约 100 MB 工具链，此后由浏览
 
 ### 2.1 快速启动
 
-Windows、Android 和鸿蒙客户端及 Windows 快捷方式可从 [客户端发行版](https://github.com/Zircon81/code-judge/releases/tag/v0.10.10-r1) 获取（当前最新客户端版本为 v0.10.10；仓库启用不可变发布，发行标签为 `v0.10.10-r1`）。克隆后运行 `npm run clients` 可下载并校验四个发行包文件（v0.10.10），生成七个相对路径快捷方式。已有文件将保留。移动端内置原部署的 CA 公钥，独立站点需要为其自身证书重新构建客户端。鸿蒙包受签名配置限制。
+Windows、Android 和鸿蒙客户端及 Windows 快捷方式可从 [客户端发行版](https://github.com/Zircon81/code-judge/releases/tag/v0.10.11) 获取（当前最新客户端版本为 v0.10.11，桌面发行包基于当前 `main` 源码构建）。克隆后运行 `npm run clients` 可下载并校验四个发行包文件，生成七个相对路径快捷方式。已有文件将保留。移动端内置原部署的 CA 公钥，独立站点需要为其自身证书重新构建客户端。鸿蒙包受签名配置限制。
 
 也可以用 [GitHub Packages 容器](https://github.com/users/Zircon81/packages/container/package/code-judge) 运行本机服务，数据持久化到 Docker 卷：
 
@@ -922,6 +922,12 @@ pepper 丢失将导致全部口令无法验证。迁移环境时 `data/pepper.ke
 - **PATCH 作业不支持改 `classIds`，失效名单会被存成空数组（`server/assignment.js`、`server/routes/admin/assignments.js`）**：修改名单时 `classIds` 被静默忽略；若传入的账号或班级全部失效，旧实现会把空数组落盘，而空 `assignees` + 空 `classIds` 在展开时等于「布置给全体学生」。现在支持改 `classIds`，并按与发布一致的规则过滤失效项、全部失效时返回 400。
 - **历史考试列表缺少 `questionIds` 空值保护（`server/exam.js`）**：旧数据缺 `questionIds` 时 `historyForUser` 直接读 `.length` 会抛错，导致「我的考试」列表 500。改为空值兜底。
 - **回归**：`check-draft-sync` 增加 stdin 跨地址恢复断言；`check-realtime` 验证送达才落标记与 `marksForUser`/`markReminded`；`check-assignment` 增加 PATCH classIds 收窄名单与拒绝失效名单；`check-assignment-remind` 增加前端回写服务端标记断言；`check-session-fixes` 增加上述接线断言；`check-csv-encoding`、`check-class-rate`、`check-admin-records`、`check-exam-admin`、`check-docs`、`check-harness` 通过；测试规模保持 259 个（core 87 / ui 142 / env 16 / diag 14），默认 245。
+
+**桌面客户端 v0.10.11：与 HEAD 源码对应的重建发行（2027-01-01）**
+
+- **重建范围**：按当前 `main` 源码重新构建 Windows 桌面安装包与便携程序，纳入内联 Windows 单实例实现（移除 `tauri-plugin-single-instance` 及 zbus/zvariant 依赖链）、桌面端依赖更新（tokio 1.55.1 / if-addrs 0.16.0 / windows-sys 0.101.0）以及最新的离线工作台、前端修复与本地化资源；同时更新 `Cargo.toml` / `Cargo.lock` / `tauri.conf.json` / 许可协议 / 校验说明版本号至 0.10.11。
+- **构建与签名**：`desktop/build.ps1 -Clean` 完整构建通过；安装包 `Code Judge_0.10.11_x64-setup.exe`（301,012,472 字节，SHA-256 `e43b76b18eb9b7de9563a02b995c7c235682a7a1bb83df9375b08da99c991c4b`）与便携程序 `code-judge-desktop.exe`（5,228,728 字节，SHA-256 `d54cebfe8882369c3ad01f5aea9fcfbcf8813c68ce0b753c2c0c86465714080f`）均通过 Authenticode `Valid` 校验（CN=Zircon81 Code Judge）。
+- **发布与校验**：`tools/create-shortcuts.py` 的发行标签改为跟随当前版本（`v0.10.11`）并更新安装包/便携程序 SHA-256；移动端 APK/HAP 源码未变更，沿用校验一致的现有构建产物；`tools/check-client-bundles.js` 断言同步到 0.10.11；发布 `v0.10.11` Release 并设为 latest。
 
 **安全告警清零、依赖升级与构建规范化（2027-01-01）**
 

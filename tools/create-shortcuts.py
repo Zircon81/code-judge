@@ -9,20 +9,20 @@ import uuid
 
 
 ROOT = Path(__file__).resolve().parents[1]
-# 版本以桌面端配置为准；仓库启用不可变发布，已发布过的标签名会被永久保留，
-# 因此发行标签单独指定（首次 v0.10.10 被不可变发布占用，实际发行标签为 v0.10.10-r1）。
+# 版本以桌面端配置为准；发行标签与客户端版本号保持一致，
+# 历史标签 v0.10.10 被不可变发布占用后曾使用 v0.10.10-r1 过渡。
 VERSION = json.loads((ROOT / "desktop/tauri.conf.json").read_text(encoding="utf-8"))["version"]
-RELEASE_TAG = "v0.10.10-r1"
+RELEASE_TAG = "v" + VERSION
 RELEASE = f"https://github.com/Zircon81/code-judge/releases/download/{RELEASE_TAG}/"
 SETUP_FILE = f"Code Judge_{VERSION}_x64-setup.exe"
 CLIENTS = {
     f"Code-Judge-{VERSION}-x64-setup.exe": (
         f"desktop/target/release/bundle/nsis/{SETUP_FILE}",
-        "c57424ee8710a734e48a6fcb20aed5bb691fbaee5f95a70eb170febb0a7f7cb4",
+        "e43b76b18eb9b7de9563a02b995c7c235682a7a1bb83df9375b08da99c991c4b",
     ),
     "code-judge-desktop.exe": (
         "desktop/target/release/code-judge-desktop.exe",
-        "d9be63a152e2e4767e558a480ba9a90500038debdd887b85810b771c87d7fcaf",
+        "d54cebfe8882369c3ad01f5aea9fcfbcf8813c68ce0b753c2c0c86465714080f",
     ),
     "CodeJudge-debug.apk": (
         "mobile/android/build/CodeJudge-debug.apk",

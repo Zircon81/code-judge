@@ -78,7 +78,7 @@ for (const target of targets) {
 
 /* ---------------- 3. 桌面端 ---------------- */
 const tauri = JSON.parse(read('desktop/tauri.conf.json'));
-check('桌面端版本 0.10.10', tauri.version === '0.10.10' && read('desktop/Cargo.toml').includes('version = "0.10.10"'));
+check('桌面端版本 0.10.11', tauri.version === '0.10.11' && read('desktop/Cargo.toml').includes('version = "0.10.11"'));
 check('桌面主窗口默认全屏启动', tauri.app?.windows?.[0]?.fullscreen === true);
 check('NSIS 安装器禁止降级覆盖（allowDowngrades=false）', tauri.bundle?.windows?.allowDowngrades === false);
 check('桌面程序与安装器使用发布者证书自动签名（signCommand + signtool）',
@@ -499,23 +499,23 @@ check('二维码内容按钮始终可点击（缺少下载端口时自动重启�
   && deskJs.includes("await restartForDownload()") && deskCss.includes('grid-template-columns: repeat(2, minmax(0, 1fr))'));
 check('桌面构建产物包含内置 CA 证书（DER）',
   existsSync(join(ROOT, 'desktop/ui/judge_ca.cer')) && size('desktop/ui/judge_ca.cer') > 64 && readBuf('desktop/ui/judge_ca.cer')[0] === 0x30);
-check('桌面客户端可执行文件存在（v0.10.10 构建产物）',
+check('桌面客户端可执行文件存在（v0.10.11 构建产物）',
   existsSync(join(ROOT, 'desktop/target/release/code-judge-desktop.exe')) && size('desktop/target/release/code-judge-desktop.exe') > 1_000_000);
-const setupRel = 'desktop/target/release/bundle/nsis/Code Judge_0.10.10_x64-setup.exe';
+const setupRel = 'desktop/target/release/bundle/nsis/Code Judge_0.10.11_x64-setup.exe';
 check('桌面可执行文件与安装包已嵌入 Authenticode 发布者签名（Zircon81 Code Judge）',
   readBuf('desktop/target/release/code-judge-desktop.exe').includes(Buffer.from('Zircon81 Code Judge', 'latin1'))
   && existsSync(join(ROOT, setupRel)) && readBuf(setupRel).includes(Buffer.from('Zircon81 Code Judge', 'latin1'))
   && existsSync(join(ROOT, 'desktop/target/release/bundle/nsis/SHA256SUMS.txt'))
   && read('desktop/target/release/bundle/nsis/SHA256SUMS.txt').includes('code-judge-desktop.exe')
-  && read('desktop/target/release/bundle/nsis/SHA256SUMS.txt').includes('Code Judge_0.10.10_x64-setup.exe')
+  && read('desktop/target/release/bundle/nsis/SHA256SUMS.txt').includes('Code Judge_0.10.11_x64-setup.exe')
   && (() => {
     const release = JSON.parse(read('desktop/target/release/bundle/nsis/RELEASE.json'));
-    return release.version === '0.10.10'
+    return release.version === '0.10.11'
       && Array.isArray(release.artifacts) && release.artifacts.length >= 2
       && release.artifacts.every(item => item.bytes > 0 && /^[0-9a-f]{64}$/.test(item.sha256) && item.authenticode === 'Valid')
       && release.branding?.header?.includes('600x228') && release.branding?.sidebar?.includes('656x1256');
   })()
-  && readBuf('快捷方式/桌面安装包.lnk').includes(Buffer.from('Code Judge_0.10.10_x64-setup.exe', 'utf16le')));
+  && readBuf('快捷方式/桌面安装包.lnk').includes(Buffer.from('Code Judge_0.10.11_x64-setup.exe', 'utf16le')));
 const desktopRelease = JSON.parse(read('desktop/target/release/bundle/nsis/RELEASE.json'));
 const setupAsset = desktopRelease.artifacts.find(item => item.name.includes('setup'));
 const shortcutScript = read('tools/create-shortcuts.py');
