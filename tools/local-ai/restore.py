@@ -13,6 +13,23 @@ from urllib.request import Request, urlopen
 
 
 ROOT = Path(__file__).resolve().parent
+
+
+def python_target():
+    """目标 Python 主次版本：环境变量优先，其次仓库根 .python-version，禁止写死。"""
+    raw = os.environ.get("PYEXAM_PYTHON_VERSION", "").strip()
+    if not raw:
+        version_file = ROOT.parents[1] / ".python-version"
+        try:
+            raw = version_file.read_text(encoding="utf-8").splitlines()[0].strip()
+        except (OSError, IndexError):
+            raise SystemExit("缺少 Python 版本配置：请设置 PYEXAM_PYTHON_VERSION 或在仓库根提供 .python-version")
+    parts = raw.split(".")
+    if len(parts) < 2 or not all(part.isdigit() for part in parts[:2]):
+        raise SystemExit(f"Python 版本格式无效：{raw}（应形如 主版本.次版本）")
+    return f"{int(parts[0])}.{int(parts[1])}"
+
+
 MANIFEST = json.loads((ROOT / "models.json").read_text(encoding="utf-8"))
 BASE = "https://github.com/Zircon81/code-judge/releases/download/" + MANIFEST["tag"]
 UPSTREAM = {
@@ -137,10 +154,11 @@ def setup():
         raise SystemExit("The bundled AI workers require Windows x64.")
     python = ROOT / ".venv/Scripts/python.exe"
     if not python.exists():
+        target = python_target()
         if shutil.which("uv"):
-            subprocess.run(["uv", "venv", "--python", "3.13", ".venv"], cwd=ROOT, check=True)
+            subprocess.run(["uv", "venv", "--python", target, ".venv"], cwd=ROOT, check=True)
         else:
-            subprocess.run(["py", "-3.13", "-m", "venv", ".venv"], cwd=ROOT, check=True)
+            subprocess.run(["py", f"-{target}", "-m", "venv", ".venv"], cwd=ROOT, check=True)
     pip = ["uv", "pip", "install", "--python", str(python)] if shutil.which("uv") else [
         str(python), "-m", "pip", "install"
     ]

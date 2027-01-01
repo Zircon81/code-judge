@@ -2,6 +2,7 @@ import {mkdtempSync,writeFileSync,readFileSync,existsSync} from 'node:fs';
 import {spawnSync} from 'node:child_process';
 import {alignPythonRefactor,normalizePythonSelection} from '../public/js/p0.js';
 import os from 'node:os';
+import {IMAGES} from '../server/docker.js';
 import path from 'node:path';
 process.env.PYEXAM_DATA_DIR=mkdtempSync(path.join(os.tmpdir(),'judge-specialist-'));
 const {infer,manageAI,aiManagement,refreshAIResources,aiStatus}=await import('../server/ai-engine.js');
@@ -21,7 +22,7 @@ const tests=[
 ];
 function isolated(source,test){
  const program=test?source+'\n'+test+'\nprint("PASS")':source;
- const args=['run','--rm','--network','none','--read-only','--memory','128m','--pids-limit','32','-i','docker.m.daocloud.io/library/python:3.13-alpine','python','-I','-'];
+ const args=['run','--rm','--network','none','--read-only','--memory','128m','--pids-limit','32','-i',IMAGES.python,'python','-I','-'];
  if(!test){
   // Use python -c to keep input separate from generated source.
   args[args.length-1]='-c';args.push(program);

@@ -11,6 +11,7 @@
 !data/bank/**
 !package.json
 !package-lock.json
+!.python-version
 **/.env*
 **/*.key
 **/*.pem

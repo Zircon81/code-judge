@@ -1,9 +1,13 @@
 FROM node:26-trixie-slim
-RUN apt-get update && apt-get install -y --no-install-recommends python3 \
-    && rm -rf /var/lib/apt/lists/*
+COPY .python-version /tmp/.python-version
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends python3 \
+    && test "$(python3 -c 'import sys; print("%d.%d" % sys.version_info[:2])')" = "$(cut -d. -f1,2 /tmp/.python-version)" \
+    && rm -rf /var/lib/apt/lists/* /tmp/.python-version
 WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev --no-fund --no-audit
+COPY .python-version ./
 COPY public/ public/
 COPY server/ server/
 COPY data/questions.json data/solutions.json data/public-statistics.json data/

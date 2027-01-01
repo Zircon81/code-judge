@@ -16,8 +16,9 @@ import { mkdtemp, writeFile, rm } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { IMAGES } from '../server/docker.js';
 
-const IMAGE = process.env.PYEXAM_DOCKER_PY_IMAGE || 'docker.m.daocloud.io/library/python:3.13-alpine';
+const IMAGE = IMAGES.python;
 
 const BASE = [
   'run', '--rm',

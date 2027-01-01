@@ -12,6 +12,7 @@
  */
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
+import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -33,19 +34,35 @@ const out = {};
     'Python 解释器候选应按版本号数值降序，而不是字典序');
   out.versionOrder = ordered.map(item => /Python(\d+)/.exec(item)?.[1]);
 
-  // 统一目标版本 3.13 优先于更高版本；没有 3.13 时才按版本降序回退
+  // 统一目标版本来自 .python-version / PYEXAM_PYTHON_VERSION；优先于更高版本，缺失时才按版本降序回退
+  const [major, minor] = j.PYTHON_TARGET.split('.').map(Number);
+  const higher = `${major}.${minor + 1}`;
+  const lower = `${major}.${minor - 1}`;
+  const candidate = (ver, patch) => ({
+    cmd: `C:\\Python${ver.replace('.', '')}\\python.exe`,
+    version: `Python ${ver}.${patch}`,
+    source: 'common-path',
+  });
+  const targetCandidate = candidate(j.PYTHON_TARGET, 15);
   const preferred = j.pickPreferredPython([
-    { cmd: 'C:\\Python314\\python.exe', version: 'Python 3.14.7', source: 'common-path' },
-    { cmd: 'C:\\Python313\\python.exe', version: 'Python 3.13.15', source: 'common-path' },
-    { cmd: 'C:\\Python312\\python.exe', version: 'Python 3.12.13', source: 'common-path' },
+    candidate(higher, 7),
+    targetCandidate,
+    candidate(lower, 13),
   ]);
-  assert.equal(preferred?.cmd, 'C:\\Python313\\python.exe', '应优先选择统一版本 Python 3.13，而不是机器上更高的 3.14');
+  assert.equal(preferred?.cmd, targetCandidate.cmd, '应优先选择统一目标版本，而不是机器上更高的版本');
   const fallback = j.pickPreferredPython([
-    { cmd: 'C:\\Python314\\python.exe', version: 'Python 3.14.7', source: 'common-path' },
-    { cmd: 'C:\\Python312\\python.exe', version: 'Python 3.12.13', source: 'common-path' },
+    candidate(higher, 7),
+    candidate(lower, 13),
   ]);
-  assert.equal(fallback?.cmd, 'C:\\Python314\\python.exe', '没有 3.13 时应按版本降序回退');
-  assert.equal(j.PYTHON_TARGET, '3.13');
+  assert.equal(fallback?.cmd, candidate(higher, 7).cmd, '没有目标版本时应按版本降序回退');
+  assert.equal(j.normalizePythonTarget(`${j.PYTHON_TARGET}.99`), j.PYTHON_TARGET, '补丁版本应归一化为主次版本');
+  const fileTarget = fs.readFileSync(path.join(ROOT, '.python-version'), 'utf8')
+    .trim().split(/\r?\n/)[0].trim().split('.').slice(0, 2).join('.');
+  assert.equal(j.resolvePythonTarget({}), fileTarget, '未设置环境变量时应读取仓库 .python-version');
+  assert.equal(j.resolvePythonTarget({ PYEXAM_PYTHON_VERSION: ` ${j.PYTHON_TARGET}.1 ` }), j.PYTHON_TARGET,
+    '环境变量应优先于 .python-version 并允许补丁版本');
+  assert.throws(() => j.resolvePythonTarget({ PYEXAM_PYTHON_VERSION: 'not-a-version' }), /格式无效/,
+    '非法环境变量应明确报错而不是静默回退');
   out.preferred = preferred?.version || null;
   out.fallback = fallback?.version || null;
 
@@ -57,7 +74,8 @@ const out = {};
     source: py?.source || null,
     pathHasPython: (process.env.PATH || '').split(';').some(p => /python/i.test(p)),
   };
-  assert.ok(py && /Python 3\.13(\.|$)/.test(py.version), '探测结果应优先使用 Python 3.13，当前为：' + (py?.version || '未找到'));
+  assert.ok(py && py.version.startsWith(`Python ${j.PYTHON_TARGET}.`),
+    `探测结果应优先使用目标版本 Python ${j.PYTHON_TARGET}，当前为：` + (py?.version || '未找到'));
 }
 
 // ②③ 把 PATH 里的 Python 目录删掉，重新加载模块（缓存要清）

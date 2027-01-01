@@ -7,7 +7,10 @@ import {checkOutput,scoreTests,defaultGroups} from './pro-judge.js';
  * 公网部署必须换成容器，README 里已写明。
  */
 import { spawn } from 'node:child_process';
+import { PYTHON_TARGET, normalizePythonTarget, resolvePythonTarget } from './python-target.js';
 import { pythonSandboxEnv } from './runtime.js';
+
+export { PYTHON_TARGET, normalizePythonTarget, resolvePythonTarget };
 import { mkdtemp, writeFile, rm } from 'node:fs/promises';
 import { existsSync, readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -71,10 +74,7 @@ async function whichCmd(cmd) {
   return found.find(line => /\.exe$/i.test(line)) || found[0] || null;
 }
 
-/** 统一目标版本：与 README、CI、容器镜像及浏览器内 Pyodide（CPython 3.13.2）保持一致。 */
-export const PYTHON_TARGET = '3.13';
-
-/** 从 `Python 3.13.14` 这类输出中解析版本号。 */
+/** 从 `Python 主.次.修订` 这类输出中解析版本号。 */
 export function pythonVersionFromText(text) {
   const m = /Python\s+(\d+)\.(\d+)(?:\.(\d+))?/i.exec(String(text || ''));
   if (!m) return null;
@@ -82,7 +82,7 @@ export function pythonVersionFromText(text) {
 }
 
 /**
- * 在候选解释器中选出判题解释器：优先统一目标版本（3.13），
+ * 在候选解释器中选出判题解释器：优先统一目标版本（PYTHON_TARGET），
  * 没有时再按版本号从高到低回退，避免机器上留有更高版本时静默偏离统一基线。
  */
 export function pickPreferredPython(candidates) {
@@ -176,7 +176,7 @@ export async function detectPython() {
     }
   }
 
-  // ① 常见安装位置 + PATH；统一按目标版本 3.13 优先，再按版本降序
+  // ① 常见安装位置 + PATH；统一按目标版本 PYTHON_TARGET 优先，再按版本降序
   for (const exe of commonPythonPaths()) await add(exe, 'common-path');
   for (const name of ['python', 'python3', 'py']) await add(await whichCmd(name), 'which');
   const best = pickPreferredPython(candidates);

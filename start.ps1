@@ -248,7 +248,18 @@ if (-not $dockerCmd) {
         $script:dockerOk = $true
         Write-Step 'OK' ("Docker   daemon " + $dkVer.Trim() + "（判题在容器内执行）")
 
-        $img = 'docker.m.daocloud.io/library/python:3.13-alpine'
+        $pyTarget = "$($env:PYEXAM_PYTHON_VERSION)".Trim()
+        if (-not $pyTarget) {
+            $versionFile = Join-Path $PSScriptRoot '.python-version'
+            if (Test-Path -LiteralPath $versionFile) {
+                $pyTarget = "$(Get-Content -LiteralPath $versionFile -ErrorAction SilentlyContinue | Select-Object -First 1)".Trim()
+            }
+        }
+        if ($pyTarget -match '^(\d+)\.(\d+)(?:\.\d+)?$') { $pyTarget = "$($Matches[1]).$($Matches[2])" }
+        else { throw "Python 版本配置无效：请设置 PYEXAM_PYTHON_VERSION 或在 .python-version 写入主次版本号" }
+        $dockerHub = if ($env:PYEXAM_DOCKER_HUB) { $env:PYEXAM_DOCKER_HUB } else { 'docker.m.daocloud.io/library' }
+        $img = if ($env:PYEXAM_DOCKER_PY_IMAGE) { $env:PYEXAM_DOCKER_PY_IMAGE } else { "$dockerHub/python:$pyTarget-alpine" }
+        $cImg = if ($env:PYEXAM_DOCKER_C_IMAGE) { $env:PYEXAM_DOCKER_C_IMAGE } else { "$dockerHub/gcc:13" }
         $hasImg = $false
         try {
             & docker image inspect $img *> $null
@@ -260,7 +271,7 @@ if (-not $dockerCmd) {
         } else {
             Write-Step 'INFO' '判题镜像尚未拉取（首次判题会提示拉取命令）'
             Write-Host ('         docker pull ' + $img) -ForegroundColor DarkGray
-            Write-Host '         docker pull docker.m.daocloud.io/library/gcc:13' -ForegroundColor DarkGray
+            Write-Host ('         docker pull ' + $cImg) -ForegroundColor DarkGray
         }
     }
 }
