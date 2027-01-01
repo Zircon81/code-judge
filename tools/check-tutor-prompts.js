@@ -82,7 +82,7 @@ assert.equal(visualPromptFor('ocr'), null);
 
 /* 平台背景、强度与自由对话 */
 const withBackground = promptFor('hint', material);
-assert.ok(withBackground.includes('【平台背景】') && withBackground.includes('AC') && withBackground.includes('810'), '应包含平台预置背景');
+assert.ok(withBackground.includes('【平台背景】') && withBackground.includes('AC') && withBackground.includes('1020'), '应包含平台预置背景');
 const customBackground = promptFor('hint', material, false, { background: '本校要求：先给思路再给代码。' });
 assert.ok(customBackground.includes('【自定义背景与要求】') && customBackground.includes('本校要求'));
 assert.ok(!withBackground.includes('【自定义背景与要求】'));

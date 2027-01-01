@@ -187,5 +187,54 @@
     "icon": "📁",
     "level": "入门 → 进阶",
     "description": "打开、读写、追加、随机定位、重命名与删除文件，处理文本、CSV、日志、配置与二进制记录。"
+  },
+  {
+    "key": "pointers",
+    "name": "指针与内存管理",
+    "icon": "📍",
+    "level": "入门 → 进阶",
+    "description": "指针与数组、指针运算、字符串指针、动态内存与多维数据，理解地址与生命周期。"
+  },
+  {
+    "key": "structs",
+    "name": "结构体与自定义类型",
+    "icon": "🧱",
+    "level": "入门 → 进阶",
+    "description": "struct 嵌套、typedef、enum/union、记录排序与分组，以及结构体内存与位域直觉。"
+  },
+  {
+    "key": "linked-list",
+    "name": "链表与链式结构",
+    "icon": "🔗",
+    "level": "入门 → 进阶",
+    "description": "单链表遍历、反转、删除、合并、环形检测与链式大数加法，练熟指针与节点操作。"
+  },
+  {
+    "key": "divide-conquer",
+    "name": "分治与归并",
+    "icon": "✂️",
+    "level": "进阶",
+    "description": "归并排序、逆序对、快速选择、二分查找与二分答案、最近点对与分治计数。"
+  },
+  {
+    "key": "exceptions-generators",
+    "name": "异常处理与生成器",
+    "icon": "⚡",
+    "level": "入门 → 进阶",
+    "description": "try/except/finally、自定义校验与惰性序列生成：安全运算、边界处理、yield 与流式输出。"
+  },
+  {
+    "key": "trie",
+    "name": "字典树与字符串结构",
+    "icon": "🌲",
+    "level": "进阶",
+    "description": "Trie 插入/查询/前缀计数、删除与权重聚合、01 Trie 异或最值、通配与后缀匹配。"
+  },
+  {
+    "key": "regex",
+    "name": "正则表达式与文本处理",
+    "icon": "🔎",
+    "level": "入门 → 进阶",
+    "description": "字符类校验、锚点与子串计数、通配与日志/配置/CSV 解析，以及常见格式（邮箱/电话/日期/金额/颜色）校验。"
   }
 ]

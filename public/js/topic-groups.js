@@ -8,13 +8,13 @@
 export const TOPIC_GROUPS = [
   {
     id: 'fundamentals', name: '语言基础', icon: '📘', level: '入门',
-    desc: '语法、字符串、列表、字典与函数，先把语言用熟',
-    keys: ['basics', 'strings', 'strplus', 'lists', 'dicts', 'functions'],
+    desc: '语法、字符串、列表、字典、函数、指针结构体与异常生成器',
+    keys: ['basics', 'strings', 'strplus', 'lists', 'dicts', 'functions', 'pointers', 'structs', 'exceptions-generators'],
   },
   {
     id: 'algorithms', name: '算法与实现', icon: '⚙️', level: '进阶',
-    desc: '枚举、模拟、贪心、搜索、位运算与前缀优化',
-    keys: ['algorithms', 'advanced', 'simulation', 'scenario', 'search', 'greedy', 'bitwise', 'prefix'],
+    desc: '枚举、模拟、贪心、搜索、位运算、前缀优化与分治归并',
+    keys: ['algorithms', 'advanced', 'simulation', 'scenario', 'search', 'greedy', 'bitwise', 'prefix', 'divide-conquer'],
   },
   {
     id: 'math', name: '数学与动态规划', icon: '📐', level: '进阶',
@@ -23,13 +23,13 @@ export const TOPIC_GROUPS = [
   },
   {
     id: 'structures', name: '数据结构与图论', icon: '🌳', level: '进阶',
-    desc: '线性结构、树、图论与并查集',
-    keys: ['datastruct', 'graph', 'dsu', 'trees'],
+    desc: '线性结构、链表、字典树、树、图论与并查集',
+    keys: ['datastruct', 'linked-list', 'trie', 'graph', 'dsu', 'trees'],
   },
   {
     id: 'oop', name: '面向对象与工具', icon: '🧩', level: '进阶',
-    desc: '类与对象设计、文件读写、STL 与常用库',
-    keys: ['oop', 'classes', 'stl', 'fileio'],
+    desc: '类与对象设计、文件读写、STL 常用库与正则文本处理',
+    keys: ['oop', 'classes', 'stl', 'fileio', 'regex'],
   },
 ];
 

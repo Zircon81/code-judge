@@ -6,7 +6,7 @@ import { judgeLimits } from '../server/limits.js';
 import { judge } from '../server/judge.js';
 
 const questions = JSON.parse(fs.readFileSync(new URL('../data/questions.json', import.meta.url), 'utf8'));
-assert.equal(questions.length, 810);
+assert.equal(questions.length, 1020);
 
 const tierLabel = { basic: '基础档', medium: '进阶档', full: '完整档' };
 const shapes = new Set();

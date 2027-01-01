@@ -39,6 +39,7 @@ export const TIERS = {
     'check-exam-geo.js',
     'check-oop-analysis.js',
     'check-file-topic.js',
+    'check-bank-2027.js',
     'check-existing-optimizations.js',
     'check-learning-workflows.js',
     'check-sandbox.js',
