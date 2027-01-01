@@ -2982,7 +2982,7 @@ spanOffset 与 cbOffset 相差 1000px        位置错误
 8. P1 模型与依赖均位于 tools/local-ai。迁移模型时复制 .gguf、whisper-turbo、voice、rag、multilingual、weights 目录。重新安装 Python 环境时可执行：
 
 ```powershell
-uv pip install --python .venv/Scripts/python.exe faster-whisper==1.2.1 piper-tts==1.9.2 pymupdf==2.3 python-docx==1.2.0 scikit-learn==1.10.0
+uv pip install --python .venv/Scripts/python.exe faster-whisper==1.2.1 piper-tts==1.9.3 pymupdf==2.3 python-docx==1.2.0 scikit-learn==1.10.0
 python install-p1.py assets turbo 9b
 ```
 
@@ -3002,7 +3002,7 @@ AI 调度按任务选择模型：通用文本、代码评审、深入推理、�
 ```powershell
 npm ci
 uv venv --python 3.12 .venv
-uv pip install --python .venv/Scripts/python.exe rapidocr==3.10.1 onnxruntime==1.32.0 pillow faster-whisper==1.2.1 piper-tts==1.9.2 pymupdf==2.3 python-docx==1.2.0 scikit-learn==1.10.0
+uv pip install --python .venv/Scripts/python.exe rapidocr==3.10.1 onnxruntime==1.32.0 pillow faster-whisper==1.2.1 piper-tts==1.9.3 pymupdf==2.3 python-docx==1.2.0 scikit-learn==1.10.0
 python install-p1.py assets turbo 9b
 python install-p2.py
 python install-engine.py

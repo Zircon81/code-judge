@@ -13,6 +13,9 @@ updates:
       root-minor-patch:
         patterns: ["*"]
         update-types: ["minor", "patch"]
+    ignore:
+      # 浏览器离线 Clang 包需与 public/vendor/yowasp-clang 一起手动重建并验证
+      - dependency-name: "@yowasp/clang"
     commit-message:
       prefix: "deps(root)"
 
@@ -28,6 +31,10 @@ updates:
       local-ai-minor-patch:
         patterns: ["*"]
         update-types: ["minor", "patch"]
+    ignore:
+      # 浏览器 OCR 资源固定在 public/js/ocr（Tesseract.js 6），跨大版本需手动重建并回归
+      - dependency-name: "tesseract.js"
+        update-types: ["version-update:semver-major"]
     commit-message:
       prefix: "deps(local-ai)"
 
@@ -36,6 +43,10 @@ updates:
     schedule:
       interval: monthly
     open-pull-requests-limit: 3
+    ignore:
+      # rag.py 使用 encode_batch / enable_truncation，tokenizers 1.x 移除了该 API
+      - dependency-name: "tokenizers"
+        update-types: ["version-update:semver-major"]
     commit-message:
       prefix: "deps(local-ai-py)"
 
