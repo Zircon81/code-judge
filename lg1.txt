@@ -1,3 +1,0 @@
-2026-01-01 INFO start
-2026-01-01 WARN low disk
-2026-01-01 ERROR failed

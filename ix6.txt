@@ -1,3 +1,0 @@
-cat dog
-dog no dog
-cat

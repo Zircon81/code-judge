@@ -118,19 +118,27 @@ async function measure() {
       const index = next++;
       if (index >= jobs.length) break;
       const job = jobs[index];
-      const result = await new Promise((resolve, reject) => {
-        const child = spawn('python', [worker], { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
-        let out = '';
-        let err = '';
-        child.stdout.on('data', chunk => { out += chunk; });
-        child.stderr.on('data', chunk => { err += chunk; });
-        child.on('error', reject);
-        child.on('close', code => {
-          if (code !== 0) return reject(new Error(`${job.id} 测量进程失败（${code}）：${err.slice(0, 200)}`));
-          try { resolve(JSON.parse(out)); } catch (error) { reject(new Error(`${job.id} 测量输出无效：${error.message}；stderr=${err.slice(0, 500)}；stdout=${out.slice(0, 200)}`)); }
+      /* 每题独立临时目录：文件操作题会在当前目录创建/删除文件，不能污染仓库根目录，
+         也避免并发测量共用目录导致文件互相覆盖。 */
+      const workDir = fs.mkdtempSync(path.join(tmp, 'job-'));
+      let result;
+      try {
+        result = await new Promise((resolve, reject) => {
+          const child = spawn('python', [worker], { windowsHide: true, cwd: workDir, stdio: ['pipe', 'pipe', 'pipe'] });
+          let out = '';
+          let err = '';
+          child.stdout.on('data', chunk => { out += chunk; });
+          child.stderr.on('data', chunk => { err += chunk; });
+          child.on('error', reject);
+          child.on('close', code => {
+            if (code !== 0) return reject(new Error(`${job.id} 测量进程失败（${code}）：${err.slice(0, 200)}`));
+            try { resolve(JSON.parse(out)); } catch (error) { reject(new Error(`${job.id} 测量输出无效：${error.message}；stderr=${err.slice(0, 500)}；stdout=${out.slice(0, 200)}`)); }
+          });
+          child.stdin.end(JSON.stringify(job));
         });
-        child.stdin.end(JSON.stringify(job));
-      });
+      } finally {
+        fs.rmSync(workDir, { recursive: true, force: true });
+      }
       const bad = result.cases.find(testCase => !testCase[1] || !testCase[2]);
       if (bad) throw new Error(`${job.id} 参考解与预期输出不一致：${bad[3] || '输出不同'}`);
       if (result.cases.length !== job.tests.length) throw new Error(`${job.id} 测试点数量不一致`);
