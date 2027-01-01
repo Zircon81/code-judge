@@ -923,6 +923,13 @@ pepper 丢失将导致全部口令无法验证。迁移环境时 `data/pepper.ke
 - **历史考试列表缺少 `questionIds` 空值保护（`server/exam.js`）**：旧数据缺 `questionIds` 时 `historyForUser` 直接读 `.length` 会抛错，导致「我的考试」列表 500。改为空值兜底。
 - **回归**：`check-draft-sync` 增加 stdin 跨地址恢复断言；`check-realtime` 验证送达才落标记与 `marksForUser`/`markReminded`；`check-assignment` 增加 PATCH classIds 收窄名单与拒绝失效名单；`check-assignment-remind` 增加前端回写服务端标记断言；`check-session-fixes` 增加上述接线断言；`check-csv-encoding`、`check-class-rate`、`check-admin-records`、`check-exam-admin`、`check-docs`、`check-harness` 通过；测试规模保持 259 个（core 87 / ui 142 / env 16 / diag 14），默认 245。
 
+**安全告警清零、依赖升级与构建规范化（2027-01-01）**
+
+- **CodeQL 生产告警修复（16 项）**：`server/cert.js` 改用 `fs.rm` 清理临时脚本；`server/auth.js` / `server/security.js` 使用 `crypto.randomInt` 生成随机密码与算术挑战，Bearer 头改为线性切分避免回溯；`public/js/exam-presence.js` 降级随机源改用 `crypto.getRandomValues`；`server/ai-search.js` 调整实体解码顺序避免 `&amp;lt;` 二次反转义；`server/file-input.js` 收紧 script/style 标签过滤并完善 Markdown 表格反斜杠转义；`server/ai-web.js` 按域名后缀判断搜索引擎自身链接；`tools/launcher.mjs` 健康检查改用 `data/certs` 本机 CA 校验 HTTPS（不再关闭证书验证）；`tools/smoke.js` 与 `tools/verify-changed-questions.mjs` 使用加密随机数。`server/auth.js` 的 scrypt 告警复核为误报（HMAC 预处理后接 scrypt(N=32768,r=8,p=1)），已附说明关闭；85 条 `tools/check-*.js` 测试脚本告警按「used in tests」关闭，Code Scanning 开放告警归零。
+- **构建依赖补齐与根项目升级**：`package.json` 补充 `monaco-editor` 开发依赖（干净安装后 `npm run build:vendor` 可直接重建）；应用根项目 minor/patch 依赖更新并重新生成 `public/vendor`（CodeMirror、Monaco、ai-markdown），移除旧版 codicon 字体文件。
+- **桌面 / 本地 AI / 容器依赖更新**：Cargo 应用 `tokio 1.55.1`、`if-addrs 0.16.0`、`windows-sys 0.101.0`（补充 `Win32_Graphics_Gdi` 特性），`cargo check --locked` 与 `cargo build` 通过；`piper-tts` 更新到 1.9.3（requirements 与 README 同步）；`Dockerfile` 基础镜像升级到 `node:26-bookworm-slim`。`tokenizers` 保持 0.23.3（1.x 移除了 `rag.py` 使用的 `encode_batch` / `enable_truncation`），`tesseract.js` 与 `@yowasp/clang` 按离线资源验证策略固定，`.github/dependabot.yml` 增加对应忽略规则；Dependabot 的 9 个开放 PR 均已说明原因并关闭。
+- **回归**：`check-import-file`、`check-attachment-summary`、`check-auth`、`check-password`、`check-ai-search-thinking`、`check-katex`、`check-editor-chain`、`check-client-bundles`（126 项）、`check-offline-workspace`、`check-docs`、`check-harness`、`cargo check --locked` / `cargo build` 通过；`Code Judge CI` 与容器发布工作流通过，Code Scanning 开放告警 0。
+
 **Cargo unmaintained 告警清零：内置 Windows 单实例（2027-01-01）**
 
 - **问题**：`desktop/Cargo.lock` 里曾有 3 条信息类 `RUSTSEC`（`zbus_names` / `zvariant` / `zvariant_derive` 已停止独立维护并合并进 `zbus 6`）。它们来自 `tauri-plugin-single-instance 2.5.5` 仅 Linux 目标使用的 `zbus ^5.9` 依赖链；Windows 构建实际不编译这些 crate，但锁文件扫描仍会报出，且 5.x 没有修复版本可升级。
