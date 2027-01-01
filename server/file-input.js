@@ -73,8 +73,8 @@ const decodeEntities = text => String(text || '')
 
 function stripMarkup(html) {
   return decodeEntities(String(html || '')
-    .replace(/<script[\s\S]*?<\/script\s*>/gi, ' ')
-    .replace(/<style[\s\S]*?<\/style\s*>/gi, ' ')
+    .replace(/<script\b[^>]*>[\s\S]*?<\/script[^>]*>/gi, ' ')
+    .replace(/<style\b[^>]*>[\s\S]*?<\/style[^>]*>/gi, ' ')
     .replace(/<!--[\s\S]*?-->/g, ' ')
     .replace(/<\/(p|div|li|tr|h[1-6]|section|article|pre|blockquote|table|ul|ol)[^>]*>/gi, '\n')
     .replace(/<br\s*\/?>/gi, '\n')
