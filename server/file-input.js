@@ -10,8 +10,9 @@
  */
 import { inflateRawSync } from 'node:zlib';
 import { infer } from './ai-engine.js';
+import { FILE_LIMITS } from './config.js';
 
-export const FILE_LIMITS = { count: 3, base64: 8 * 1024 * 1024, bytes: 6 * 1024 * 1024, stored: 6000, material: 2600 };
+export { FILE_LIMITS };
 
 const CODE_LANG = {
   py: 'python', pyw: 'python', c: 'c', h: 'c', cpp: 'cpp', cc: 'cpp', cxx: 'cpp', hpp: 'cpp', hh: 'cpp',
@@ -113,7 +114,7 @@ function readZip(buffer) {
     if (buffer.readUInt32LE(i) === 0x06054b50) { eocd = i; break; }
   }
   if (eocd < 0) throw Error('文件不是有效的压缩文档');
-  const count = Math.min(buffer.readUInt16LE(eocd + 10), 4000);
+  const count = Math.min(buffer.readUInt16LE(eocd + 10), FILE_LIMITS.zipMaxEntries);
   let offset = buffer.readUInt32LE(eocd + 16);
   const entries = new Map();
   for (let i = 0; i < count && offset + 46 <= buffer.length; i++) {
@@ -143,7 +144,7 @@ function readZip(buffer) {
     try {
       if (entry.method === 0) return data.toString('utf8');
       if (entry.method === 8) {
-        const out = inflateRawSync(data, { maxOutputLength: 8 * 1024 * 1024 });
+        const out = inflateRawSync(data, { maxOutputLength: FILE_LIMITS.zipMaxOutputBytes });
         return out.toString('utf8');
       }
     } catch { /* 忽略损坏条目 */ }

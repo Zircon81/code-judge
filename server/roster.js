@@ -20,9 +20,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const DATA_DIR = process.env.PYEXAM_DATA_DIR
-  ? path.resolve(process.env.PYEXAM_DATA_DIR)
-  : path.join(ROOT, 'data');
+import { DATA_DIR } from './config.js';
 
 const CLASSES_FILE = path.join(DATA_DIR, 'classes.json');
 

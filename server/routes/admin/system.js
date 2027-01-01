@@ -2,6 +2,8 @@
  * 由 server/index.js 的 handleApi 按领域拆分而来。
  * 路由匹配顺序、错误文案、状态码与响应封装保持与拆分前一致；共享依赖经 $ctx 注入。
  */
+import { DATA_DIR } from '../../config.js';
+
 export function createAdminSystemRoutes($ctx) {
   const { https, path, stat, statfs, judge, resourceHistory, readJudgeStatus, exportSubmissions, exportSubmissionsSealed, buildSnapshot, verifySnapshot, restoreSnapshotOnline, beginDrain, beginSwap, finishReload, abort, recoveryPhase, lastRecovery, inFlight, listUsers, ROOT, SERVER_STARTED_AT, HOST, sendJson, sendDownload, readBody, audit, submissionsFormat, notesFormat } = $ctx;
   return async function adminSystemRoutes(req, res, url, parts, route, method, action) {
@@ -21,9 +23,7 @@ export function createAdminSystemRoutes($ctx) {
     if (action === 'system' && method === 'GET') {
       const { readdir, stat: st } = await import('node:fs/promises');
 
-      const dataDir = process.env.PYEXAM_DATA_DIR
-        ? path.resolve(process.env.PYEXAM_DATA_DIR)
-        : path.join(ROOT, 'data');
+      const dataDir = DATA_DIR;
 
       /*
        * 各文件的体积。

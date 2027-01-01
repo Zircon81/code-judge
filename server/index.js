@@ -34,6 +34,9 @@ import { listPapers, savePaper, deletePaper } from './papers.js';
 import { getNote, listNotes, saveNote, initializeNotesStorage } from './notes.js';
 import { listFavorites, toggleFavorite } from './favorites.js';
 import { buildLeaderboard } from './leaderboard.js';
+import {
+  BODY_LIMITS, DATA_DIR, HOST_IP, HTTPS, IS_LAN, JUDGE, PORT, RUNTIME, clientConfig,
+} from './config.js';
 
 /**
  * 判题并发闸门。
@@ -42,12 +45,16 @@ import { buildLeaderboard } from './leaderboard.js';
  * 10 个人同时提交就能顶到几十个解释器，机器卡死、所有人一起变慢。
  * 这里限制同时进行的判题任务数，超出的排队等待。
  */
-const queueLimits = { maxPending: 32, perKey: 2, waitMs: 15000 };
+const queueLimits = {
+  maxPending: JUDGE.queueMaxPending,
+  perKey: JUDGE.queuePerKey,
+  waitMs: JUDGE.queueWaitMs,
+};
 const judgeSlots = judgeConcurrency();
 const judgeGate = createGate(judgeSlots, queueLimits);
 const judgeProgress = new Map();
 const resourceHistory = [];
-if(process.env.PYEXAM_TEST_MODE!=='1')setInterval(()=>import('./ai-workspace.js').then(m=>m.tickWorkspace()).catch(e=>console.warn('[AI workspace]',e.message)),60000).unref();
+if(process.env.PYEXAM_TEST_MODE!=='1')setInterval(()=>import('./ai-workspace.js').then(m=>m.tickWorkspace()).catch(e=>console.warn('[AI workspace]',e.message)),RUNTIME.workspaceTickMs).unref();
 let lastCpu = null;
 function sampleResources() {
   const totals = os.cpus().reduce((sum, cpu) => {
@@ -68,10 +75,10 @@ function sampleResources() {
     sample.aiQueue=Object.values(ai.queue||{}).reduce((a,b)=>a+b,0);
     sample.aiLatencyMs=ai.metrics?.meanMs??null;
   }).catch(()=>{});
-  if(resourceHistory.length>120)resourceHistory.shift();
+  if(resourceHistory.length>RUNTIME.resourceHistoryLimit)resourceHistory.shift();
 }
 sampleResources();
-setInterval(sampleResources,15000).unref();
+setInterval(sampleResources,RUNTIME.resourceSampleMs).unref();
 
 async function queueJudge(req, res, task, onQueue, priority = 1) {
   const controller = new AbortController();
@@ -195,9 +202,7 @@ import {
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PUBLIC_DIR = path.join(ROOT, 'public');
-const defaultLanHttps=['lan','all','0.0.0.0'].includes(String(process.env.HOST||'lan').trim())&&!'0 false no off'.split(' ').includes(String(process.env.HTTPS??'1').toLowerCase());
-const PORT = Number(process.env.PORT || (defaultLanHttps?443:4567));
-process.env.PYEXAM_LOCAL_DNS??=defaultLanHttps&&PORT===443?'1':'0';
+process.env.PYEXAM_LOCAL_DNS??=HTTPS&&PORT===443?'1':'0';
 
 const runMaintenanceJudge = task => judgeGate.run(task, { key: 'maintenance', priority: 0 });
 
@@ -223,11 +228,7 @@ const SERVER_STARTED_AT = Date.now();
  *
  * 默认允许局域网设备访问，提交代码需要登录。
  */
-const HOST_RAW = String(process.env.HOST || 'lan').trim();
-const HOST = (HOST_RAW === 'lan' || HOST_RAW === 'all' || HOST_RAW === '0.0.0.0') ? '0.0.0.0'
-  : (HOST_RAW === 'local' || HOST_RAW === 'localhost') ? '127.0.0.1'
-    : HOST_RAW;
-const IS_LAN = HOST === '0.0.0.0';
+const HOST = HOST_IP;
 
 /** 本机所有非回环 IPv4 地址，用于打印局域网访问入口。 */
 /**
@@ -293,7 +294,7 @@ const MIME = {
  * 只放内存：重启清零可以接受（没人会掐着重启那一刻刷题），
  * 换来的是零 IO。
  */
-const JUDGE_COOLDOWN_MS = 5000;
+const JUDGE_COOLDOWN_MS = JUDGE.cooldownMs;
 const judgeCooldown = new Map();
 
 let cooldownTicks = 0;
@@ -306,16 +307,16 @@ let cooldownTicks = 0;
  */
 function pruneCooldown(now) {
   cooldownTicks += 1;
-  if (cooldownTicks % 200 !== 0) return;
+  if (cooldownTicks % JUDGE.cooldownPruneEvery !== 0) return;
 
-  const cutoff = now - 10 * 60 * 1000;
+  const cutoff = now - JUDGE.cooldownCutoffMs;
   for (const [k, ts] of judgeCooldown) {
     if (ts < cutoff) judgeCooldown.delete(k);
   }
 }
 
-const BODY_LIMIT = 2 * 1024 * 1024; // 2 MiB，足够容纳很长的代码
-const CODE_LIMIT = 256 * 1024;
+const BODY_LIMIT = BODY_LIMITS.defaultBytes;
+const CODE_LIMIT = BODY_LIMITS.codeBytes;
 
 function sendJson(res, status, payload, extraHeaders = null) {
   /*
@@ -334,8 +335,8 @@ function sendJson(res, status, payload, extraHeaders = null) {
   const sendJsonText = (text, baseHeaders) => {
     const headers = { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', ...baseHeaders, ...(extraHeaders || {}) };
     let body = Buffer.from(text, 'utf8');
-    if (wantsGzip && body.length >= 1024) {
-      body = gzipSync(body, { level: 5 });
+    if (wantsGzip && body.length >= RUNTIME.responseGzipMinBytes) {
+      body = gzipSync(body, { level: RUNTIME.staticGzipLevel });
       headers['Content-Encoding'] = 'gzip';
       headers['Vary'] = 'Accept-Encoding';
     }
@@ -396,7 +397,7 @@ async function readBody(req) {
 }
 
 function parseBody(req) {
-  const bodyLimit=['/api/p1','/api/knowledge','/api/ai-workspace','/api/chat','/api/chat-stream','/api/offline-sync','/api/admin/restore/verify','/api/admin/restore/apply'].includes(req.url?.split('?')[0])?16*1024*1024:BODY_LIMIT;
+  const bodyLimit=['/api/p1','/api/knowledge','/api/ai-workspace','/api/chat','/api/chat-stream','/api/offline-sync','/api/admin/restore/verify','/api/admin/restore/apply'].includes(req.url?.split('?')[0])?BODY_LIMITS.largeBytes:BODY_LIMIT;
   return new Promise((resolve, reject) => {
     let size = 0;
     const chunks = [];
@@ -558,7 +559,7 @@ function audit(req, action, target = '', detail = '', ok = true) {
 function pickCode(body) {
   const code = typeof body?.code === 'string' ? body.code : '';
   if (!code.trim()) throw Object.assign(new Error('代码为空'), { status: 400 });
-  if (code.length > CODE_LIMIT) throw Object.assign(new Error('代码超过 256 KiB'), { status: 413 });
+  if (code.length > CODE_LIMIT) throw Object.assign(new Error('代码超过 ' + Math.round(CODE_LIMIT / 1024) + ' KiB'), { status: 413 });
   return code;
 }
 
@@ -827,6 +828,10 @@ async function serveStatic(req, res, url) {
           html = html.split(`"${rel}"`).join(`"${rel}?v=${v}"`);
         } catch { /* 引用不存在就保持原样 */ }
       }
+      // 把非敏感的运行时参数注入页面，前端 public/js/config.js 优先读取它。
+      // 替换 `<` 防止配置内容里出现 `</script>` 提前结束脚本块。
+      const runtimeConfig = JSON.stringify(clientConfig()).replace(/</g, '\\u003c');
+      html = html.replace('</head>', `<script>globalThis.__CODEJUDGE_CONFIG__=${runtimeConfig};</script>\n</head>`);
       data = Buffer.from(html, 'utf8');
     }
     // 静态资源缓存策略：
@@ -849,12 +854,12 @@ async function serveStatic(req, res, url) {
     const gzKey = `${target}|${info.size}|${Math.floor(info.mtimeMs)}|${ext === '.html' ? etag : ''}`;
     const compressible = ['.html', '.js', '.css', '.json', '.webmanifest', '.svg', '.txt', '.map', '.wasm'].includes(ext);
     let compressed = null;
-    if (compressible && data.length >= 512 && /\bgzip\b/i.test(String(req.headers['accept-encoding'] || ''))) {
+    if (compressible && data.length >= RUNTIME.staticGzipMinBytes && /\bgzip\b/i.test(String(req.headers['accept-encoding'] || ''))) {
       if (compressedAssets.has(gzKey)) compressed = compressedAssets.get(gzKey);
       else {
-        const gz = gzipSync(data, { level: 5 });
+        const gz = gzipSync(data, { level: RUNTIME.staticGzipLevel });
         compressed = gz.length * 10 < data.length * 9 ? gz : null;
-        if (compressedAssets.size >= 256) compressedAssets.clear();
+        if (compressedAssets.size >= RUNTIME.staticCacheEntries) compressedAssets.clear();
         compressedAssets.set(gzKey, compressed);
       }
     }
@@ -1027,12 +1032,10 @@ async function onRequest(req, res) {
 /* ---------------- HTTP / HTTPS ---------------- */
 
 // 默认开启 HTTPS。要退回明文：HTTPS=0。
-const USE_HTTPS = !['0', 'false', 'no', 'off'].includes(String(process.env.HTTPS ?? '1').toLowerCase());
+const USE_HTTPS = HTTPS;
 
 /** net.json 的落盘目录。与 store.js 一致：测试时用独立目录，不污染真实数据。 */
-const DATA_DIR_FOR_NET = process.env.PYEXAM_DATA_DIR
-  ? path.resolve(process.env.PYEXAM_DATA_DIR)
-  : path.join(ROOT, 'data');
+const DATA_DIR_FOR_NET = DATA_DIR;
 const CERT_DIR=path.join(DATA_DIR_FOR_NET,'certs');
 const pwaIdentity=await networkIdentity(DATA_DIR_FOR_NET);
 let discovery=null,localDns=null,networkUpdateTimer=null,networkMonitor=null,certUpdate=false,networkRefreshPending=false,localDnsVerified=false;
@@ -1202,7 +1205,7 @@ function networkCors(origin){
 }
 async function verifyFixedName(){
   if(!IS_LAN||process.env.PYEXAM_TEST_MODE==='1')return false;
-  try{const rows=await Promise.race([lookup(pwaIdentity.hostname,{all:true}),new Promise(resolve=>{const timer=setTimeout(()=>resolve([]),2000);timer.unref();})]);
+  try{const rows=await Promise.race([lookup(pwaIdentity.hostname,{all:true}),new Promise(resolve=>{const timer=setTimeout(()=>resolve([]),RUNTIME.dnsProbeTimeoutMs);timer.unref();})]);
     const addresses=new Set(lanAddresses().map(row=>row.address));return rows.some(row=>addresses.has(row.address));
   }catch{return false;}
 }
@@ -1283,10 +1286,10 @@ server.listen(PORT, HOST, async () => {
 
   if(IS_LAN){
     if(process.env.PYEXAM_LOCAL_DNS==='1'&&process.env.PYEXAM_TEST_MODE!=='1'){localDns=startLocalDns(pwaIdentity.hostname,lanAddresses);await localDns.ready;}
-    discovery=startDiscovery(pwaIdentity.alias,lanAddresses,{enabled:process.env.PYEXAM_TEST_MODE!=='1',onChange:()=>{clearTimeout(networkUpdateTimer);networkUpdateTimer=setTimeout(refreshNetwork,1000);networkUpdateTimer.unref();}});
+    discovery=startDiscovery(pwaIdentity.alias,lanAddresses,{enabled:process.env.PYEXAM_TEST_MODE!=='1',onChange:()=>{clearTimeout(networkUpdateTimer);networkUpdateTimer=setTimeout(refreshNetwork,RUNTIME.networkRefreshDebounceMs);networkUpdateTimer.unref();}});
     await discovery.ready;localDnsVerified=await verifyFixedName();
     let lastAddresses=lanAddresses().map(row=>row.address).sort().join(','),lastRetry=Date.now();
-    networkMonitor=setInterval(()=>{const current=lanAddresses().map(row=>row.address).sort().join(',');if(current!==lastAddresses||!localDnsVerified&&Date.now()-lastRetry>=30000){lastAddresses=current;lastRetry=Date.now();void refreshNetwork();}},5000);networkMonitor.unref();
+    networkMonitor=setInterval(()=>{const current=lanAddresses().map(row=>row.address).sort().join(',');if(current!==lastAddresses||!localDnsVerified&&Date.now()-lastRetry>=RUNTIME.networkRetryMs){lastAddresses=current;lastRetry=Date.now();void refreshNetwork();}},RUNTIME.networkMonitorMs);networkMonitor.unref();
   }
   if (process.env.PYEXAM_TEST_MODE !== '1') {
     try {
@@ -1436,8 +1439,8 @@ function shutdown() {
   clientDownload?.close();
   closeAll();
   setTimeout(() => {
-    console.warn('  已达到 10 秒关闭时限，断开剩余连接。');
+    console.warn('  已达到 ' + Math.round(RUNTIME.shutdownGraceMs / 1000) + ' 秒关闭时限，断开剩余连接。');
     process.exit(0);
-  }, 10000).unref();
+  }, RUNTIME.shutdownGraceMs).unref();
 }
 for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, shutdown);

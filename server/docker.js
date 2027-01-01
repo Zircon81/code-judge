@@ -16,6 +16,7 @@
  */
 
 import { spawn } from 'node:child_process';
+import { DOCKER } from './config.js';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { PYTHON_TARGET } from './python-target.js';
@@ -33,12 +34,12 @@ import { PYTHON_TARGET } from './python-target.js';
  *   PYEXAM_DOCKER_PY_IMAGE=python:<目标版本>-alpine
  *   PYEXAM_DOCKER_C_IMAGE=gcc:13
  */
-const HUB = process.env.PYEXAM_DOCKER_HUB || 'docker.m.daocloud.io/library';
+const HUB = DOCKER.hub;
 
 export const IMAGES = {
-  python: process.env.PYEXAM_DOCKER_PY_IMAGE || `${HUB}/python:${PYTHON_TARGET}-alpine`,
-  c: process.env.PYEXAM_DOCKER_C_IMAGE || `${HUB}/gcc:13`,
-  cpp: process.env.PYEXAM_DOCKER_C_IMAGE || `${HUB}/gcc:13`,
+  python: DOCKER.pythonImage || `${HUB}/python:${PYTHON_TARGET}-alpine`,
+  c: DOCKER.cImage || `${HUB}/gcc:13`,
+  cpp: DOCKER.cImage || `${HUB}/gcc:13`,
 };
 
 /* ---------------- 探测 ---------------- */
@@ -56,8 +57,8 @@ let probeCache = null;
  * 跑一次 docker info（约 100ms，会让判题启动变慢）。
  * 真挂掉时 dockerRun 会返回 125 并主动清掉缓存，不靠 TTL 兜。
  */
-const TTL_UNAVAILABLE_MS = 30 * 1000;
-const TTL_AVAILABLE_MS = 60 * 1000;
+const TTL_UNAVAILABLE_MS = DOCKER.unavailableTtlMs;
+const TTL_AVAILABLE_MS = DOCKER.availableTtlMs;
 
 /** 跑一条命令，收输出，永不抛错。 */
 function tryRun(cmd, args, { timeoutMs = 8000 } = {}) {
@@ -110,7 +111,7 @@ export async function detectDocker({ force = false } = {}) {
    * 即使设了环境变量也会继续走容器（环境变量是运行期读的，
    * 而 probeCache 是模块级，两者不同步）。
    */
-  if (String(process.env.PYEXAM_DISABLE_DOCKER || '') === '1') {
+  if (DOCKER.disabled) {
     probeCache = {
       available: false,
       reason: '已通过 PYEXAM_DISABLE_DOCKER=1 关闭',

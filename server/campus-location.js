@@ -12,12 +12,10 @@ import { createGate } from './gate.js';
 import { geocode, mapStatus, staticMapDataUrl, weather as fetchWeather } from './tencent-map.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const DATA_DIR = process.env.PYEXAM_DATA_DIR
-  ? path.resolve(process.env.PYEXAM_DATA_DIR)
-  : path.join(ROOT, 'data');
+import { CAMPUS, DATA_DIR } from './config.js';
 const CAMPUS_FILE = path.join(DATA_DIR, 'campus-location.json');
 
-const WEATHER_TTL_MS = 10 * 60 * 1000;
+const WEATHER_TTL_MS = CAMPUS.weatherTtlMs;
 const writes = createGate(1);
 let weatherCache = { adcode: '', at: 0, data: null };
 

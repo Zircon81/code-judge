@@ -42,9 +42,7 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const MAX_ATTEMPTS_PER_QUESTION = 20;
 
 /** 与 store.js 一致：测试用 PYEXAM_DATA_DIR 指向临时目录。 */
-const DATA_DIR = process.env.PYEXAM_DATA_DIR
-  ? path.resolve(process.env.PYEXAM_DATA_DIR)
-  : path.join(ROOT, 'data');
+import { DATA_DIR } from './config.js';
 const EXAMS_FILE = path.join(DATA_DIR, 'exams.json');
 
 const DEFAULT_DURATION_MS = 60 * 60 * 1000;

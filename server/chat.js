@@ -33,7 +33,7 @@ import { sanitizePage, collectContext, contextPreview } from './ai-context-pack.
 import { parseAttachment, attachmentMaterial, preprocessUserText, FILE_LIMITS } from './file-input.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const DIRECTORY = process.env.PYEXAM_DATA_DIR ? path.resolve(process.env.PYEXAM_DATA_DIR) : path.join(ROOT, 'data');
+import { DATA_DIR as DIRECTORY } from './config.js';
 const FILE = path.join(DIRECTORY, 'ai-chats.json');
 const writes = createGate(1, { maxPending: 8, waitMs: 120000 });
 const LIMITS = { chatsPerUser: 60, messagesPerChat: 100, textLength: 4000, titleLength: 28, archiveDays: 30 };

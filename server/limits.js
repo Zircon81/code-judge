@@ -6,23 +6,12 @@
  * Python 需要单独计算解释器启动与运行开销，不能和编译型语言共用一个时限。
  * 旧题或旧考试快照没有新字段时回退到严格默认值，保持兼容。
  */
-export const LIMITS = {
-  /** 单个测试点的默认执行时长上限（旧题无字段时的 C/C++ 回退值）。 */
-  timeoutMs: 800,
+import { LIMITS } from './config.js';
 
-  /** stdout / stderr 各自的截断长度（字节级近似，按字符算）。 */
-  outputChars: 1024 * 1024,
-
-  /** 运行时引擎默认内存上限（Docker 构建等仍使用该值，题目判题按题目字段）。 */
-  memKb: 64 * 1024,
-
-  /** Python 无题目字段时的默认时限与内存。 */
-  pythonTimeoutMs: 1200,
-  pythonMemKb: 48 * 1024,
-};
+export { LIMITS };
 
 /** 旧数据没有任何限制字段时的 C/C++ 默认内存（MB）。 */
-const DEFAULT_MEM_MB = 32;
+const DEFAULT_MEM_MB = LIMITS.defaultMemMb;
 
 function isPython(language) {
   const id = String(language || 'cpp').trim().toLowerCase();

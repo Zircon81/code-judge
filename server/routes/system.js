@@ -2,6 +2,8 @@
  * 由 server/index.js 的 handleApi 按领域拆分而来。
  * 路由匹配顺序、错误文案、状态码与响应封装保持与拆分前一致；共享依赖经 $ctx 注入。
  */
+import { clientConfig } from '../config.js';
+
 export function createSystemRoutes($ctx) {
   const { detectPython, limitSummary, availableLanguages, isolationInfo, loadQuestions, publicKeyPem, establishSession, dropSession, classesOfUser, register, login, revokeSession, countUsers, updateNickname, changePassword, listSessions, kickSession, sendJson, clearSessionCookie, sendText, readBody, clientIp, audit, pwaNetworkInfo, networkCors } = $ctx;
   return async function systemRoutes(req, res, url, parts, route, method, action) {
@@ -12,6 +14,11 @@ export function createSystemRoutes($ctx) {
     if(method==='OPTIONS'){if(!headers)return sendText(res,403,'Forbidden');res.writeHead(204,headers);res.end();return;}
     res.__noSeal=true;
     return sendJson(res,200,pwaNetworkInfo(),headers||{});
+  }
+
+  // 下发给前端的运行时参数（与页面注入同一份，均为非敏感项）
+  if (route === 'config' && method === 'GET') {
+    return sendJson(res, 200, clientConfig());
   }
 
   // 可用语言：前端据此决定下拉里放哪些、哪些置灰

@@ -11,13 +11,13 @@
 import { createServer } from 'node:http';
 import { createReadStream, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
+import { RUNTIME } from './config.js';
 
 const PAIR_CODE = /^CJ1:([0-9a-f]{24})@((?:\d{1,3}\.){3}\d{1,3})$/i;
 
-/** 下载服务端口：PYEXAM_DOWNLOAD_PORT 可取 1–65535，否则默认 8080。 */
+/** 下载服务端口（PYEXAM_DOWNLOAD_PORT，默认 8080，范围校验见 config.js RUNTIME）。 */
 export function resolveDownloadPort() {
-  const raw = Number(process.env.PYEXAM_DOWNLOAD_PORT);
-  return Number.isInteger(raw) && raw > 0 && raw < 65536 ? raw : 8080;
+  return RUNTIME.downloadPort;
 }
 
 function isPrivateIpv4(ip) {

@@ -38,6 +38,8 @@ async function launch() {
       HOST: '127.0.0.1',
       ADMIN_PASSWORD: 'test-admin-pass',
       PYEXAM_DATA_DIR: DATA_TEST,
+      // 避免本地模型预热占用 CPU/内存拖慢组卷请求（与其余浏览器回归保持一致）。
+      PYEXAM_AI_WARMUP: '0',
     },
     stdio: ['ignore', 'pipe', 'pipe'],
     windowsHide: true,

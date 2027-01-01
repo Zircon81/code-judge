@@ -16,7 +16,7 @@ import { accessRules } from './ai-engine.js';
 import {pushToUser} from './ws.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const DIRECTORY = process.env.PYEXAM_DATA_DIR ? path.resolve(process.env.PYEXAM_DATA_DIR) : path.join(ROOT, 'data');
+import { DATA_DIR as DIRECTORY } from './config.js';
 const FILE = path.join(DIRECTORY, 'ai-usage.json');
 const gate = createGate(1, { maxPending: 8, waitMs: 60000 });
 const KEEP_DAYS = 31;

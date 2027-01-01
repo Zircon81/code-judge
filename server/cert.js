@@ -15,16 +15,17 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { mkdir, readFile, writeFile, stat, rm } from 'node:fs/promises';
 import path from 'node:path';
+import { CERT } from './config.js';
 
 const exec = promisify(execFile);
 
 /** PFX 口令。仅用于本机握手与 CA 私钥保护，不是机密凭据。 */
 const PFX_PASSPHRASE = 'pyexam-local';
-const CA_YEARS = 10;
-const SERVER_DAYS = 730;
+const CA_YEARS = CERT.caYears;
+const SERVER_DAYS = CERT.serverDays;
 
-/** SAN 里最多保留多少个地址。太长会让证书体积膨胀，个别客户端还有硬上限。 */
-const MAX_SAN_HOSTS = 40;
+/** SAN 里最多保留多少个地址（见 config.js CERT）。 */
+const MAX_SAN_HOSTS = CERT.maxSanHosts;
 
 const IS_WINDOWS = process.platform === 'win32';
 
@@ -57,7 +58,7 @@ export async function ensureCertificate(dir, hosts) {
     // 少一个网卡不该触发重签。
     const covers = wanted.every(h => prevHosts.includes(h));
     const age = Date.now() - (meta.serverCreatedAt || 0);
-    serverFresh = covers && age < (SERVER_DAYS - 7) * 24 * 3600 * 1000;
+    serverFresh = covers && age < (SERVER_DAYS - CERT.renewBeforeDays) * 24 * 3600 * 1000;
   }
 
   if (caExists && serverFresh) {
@@ -235,7 +236,7 @@ async function makeWithOpenSSL(dir, { wanted, caExists }) {
         '-addext', 'basicConstraints=critical,CA:TRUE',
         '-addext', 'keyUsage=critical,keyCertSign,cRLSign',
       ], { timeout: 40000 });
-      await exec('openssl', ['x509', '-in', caCrt, '-outform', 'der', '-out', caCer], { timeout: 15000 });
+      await exec('openssl', ['x509', '-in', caCrt, '-outform', 'der', '-out', caCer], { timeout: CERT.commandTimeoutMs });
       await exec('openssl', [
         'pkcs12', '-export', '-out', caPfx, '-inkey', caKey, '-in', caCrt,
         '-passout', 'pass:' + PFX_PASSPHRASE,
@@ -245,7 +246,7 @@ async function makeWithOpenSSL(dir, { wanted, caExists }) {
     await exec('openssl', [
       'req', '-newkey', 'rsa:2048', '-nodes', '-keyout', srvKey, '-out', path.join(dir, 'server.csr'),
       '-subj', '/CN=Python Exam IDE (local)',
-    ], { timeout: 30000 });
+    ], { timeout: CERT.commandTimeoutMs });
 
     const extFile = path.join(dir, 'server.ext');
     await writeFile(extFile, [

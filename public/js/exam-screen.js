@@ -9,10 +9,11 @@
  * 按钮点击时调用；用户拒绝或环境不支持时不影响考试，只提示可重新开启。
  */
 import { uploadExamScreen } from './api.js';
+import { CONFIG } from './config.js';
 
-const FRAME_INTERVAL_MS = 2200;
-const MAX_FRAME_WIDTH = 480;
-const JPEG_QUALITY = 0.6;
+const FRAME_INTERVAL_MS = CONFIG.screenIntervalMs;
+const MAX_FRAME_WIDTH = CONFIG.screenMaxWidth;
+const JPEG_QUALITY = CONFIG.screenJpegQuality;
 
 export function createExamScreen({ examId, sessionId, onState }) {
   let state = 'idle';

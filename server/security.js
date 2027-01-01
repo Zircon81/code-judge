@@ -27,55 +27,10 @@ import {
 } from './ip-intel.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const DATA_DIR = process.env.PYEXAM_DATA_DIR
-  ? path.resolve(process.env.PYEXAM_DATA_DIR)
-  : path.join(ROOT, 'data');
+import { DATA_DIR, HOUR, MINUTE, SECURITY_LIMITS } from './config.js';
+
+export { SECURITY_LIMITS };
 const STATE_FILE = path.join(DATA_DIR, 'security.json');
-
-const MINUTE = 60 * 1000;
-const HOUR = 60 * MINUTE;
-
-/** 阈值集中在这里，测试与文档都引用同一份。 */
-export const SECURITY_LIMITS = {
-  /* IP 维度：10 分钟内失败 12 次，或 8 次且涉及 ≥3 个账号 → 封禁 */
-  ipFailWindowMs: 10 * MINUTE,
-  ipFailThreshold: 12,
-  ipMultiAccountFails: 8,
-  ipMultiAccountMin: 3,
-  /* 阶梯封禁时长：首次 15 分钟，再犯 2 小时，累犯 24 小时 */
-  ipBlockSteps: [15 * MINUTE, 2 * HOUR, 24 * HOUR],
-  /* 账号维度：15 分钟内跨 IP 失败 12 次 → 锁定 */
-  accountFailWindowMs: 15 * MINUTE,
-  accountFailThreshold: 12,
-  accountLockSteps: [30 * MINUTE, 2 * HOUR, 24 * HOUR],
-  /* 同一 IP 24 小时最多注册 4 个账号 */
-  registerLimit: 4,
-  registerWindowMs: 24 * HOUR,
-  /* 风险评分权重与阈值 */
-  risk: {
-    automation: 25,
-    newDevice: 20,
-    newScope: 28,
-    scopeBurst: 30,
-    multiAccount: 20,
-    ipFailBurst: 20,
-    accountFails: 15,
-    proxyHeader: 30,
-    tor: 50,
-    proxy: 38,
-    datacenter: 28,
-    geoCountry: 35,
-    geoCity: 18,
-    geoIsp: 8,
-    timezoneMismatch: 10,
-  },
-  challengeScore: 45,
-  lockScore: 75,
-  scopeBurstMin: 3,
-  multiAccountMin: 5,
-  challengeTtlMs: 3 * MINUTE,
-  challengeMaxTries: 5,
-};
 
 /* ---------------- 安全策略严格程度 ----------------
  * loose / standard / strict 三档预设 + custom 自定义（以 standard 为基准覆盖若干字段）。

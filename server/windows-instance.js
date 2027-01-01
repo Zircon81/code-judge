@@ -7,7 +7,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
-const scope = [path.resolve(root), path.resolve(process.env.PYEXAM_DATA_DIR || path.join(root,'data'))];
+import { DATA_DIR } from './config.js';
+const scope = [path.resolve(root), path.resolve(DATA_DIR)];
 const key = createHash('sha256').update(scope.join('|').toLowerCase()).digest('hex').slice(0,24);
 const dir = path.join(process.env.LOCALAPPDATA || homedir(), 'CodeJudge', 'run', key);
 

@@ -6,10 +6,11 @@
  * 服务重启后由考生端下一次上传重新填充。
  */
 
-/** 单帧最大 600 KiB（客户端压到 480px 宽 / JPEG 0.6，正常 20–80 KiB）。 */
-export const MAX_SCREEN_BYTES = 600 * 1024;
-/** 超过 10 分钟的帧作为过期数据清理，避免长期占用内存。 */
-const KEEP_MS = 10 * 60 * 1000;
+import { SCREEN } from './config.js';
+
+/** 单帧大小上限、过期时间与尺寸上限见 config.js SCREEN。 */
+export const MAX_SCREEN_BYTES = SCREEN.maxBytes;
+const KEEP_MS = SCREEN.keepMs;
 
 const store = new Map(); // examId -> Map<uid, {buffer, mime, at, width, height}>
 
@@ -24,7 +25,7 @@ export function putScreen({
   examId, uid, buffer, mime = 'image/jpeg', width = 0, height = 0,
 }, now = Date.now()) {
   if (!examId || !uid || !buffer || !buffer.length) return null;
-  if (store.size > 64) {
+  if (store.size > SCREEN.maxExamEntries) {
     for (const [id, map] of store) {
       sweep(map, now);
       if (!map.size) store.delete(id);
@@ -37,8 +38,8 @@ export function putScreen({
     buffer,
     mime,
     at: now,
-    width: Math.max(0, Math.min(4096, Math.floor(Number(width) || 0))),
-    height: Math.max(0, Math.min(4096, Math.floor(Number(height) || 0))),
+    width: Math.max(0, Math.min(SCREEN.maxDimension, Math.floor(Number(width) || 0))),
+    height: Math.max(0, Math.min(SCREEN.maxDimension, Math.floor(Number(height) || 0))),
   };
   examMap.set(uid, frame);
   return { at: frame.at, width: frame.width, height: frame.height, size: buffer.length };

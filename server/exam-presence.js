@@ -9,16 +9,14 @@
  * 考试的会话，且来源地址或设备不同，才判为多端并发；同一浏览器多个标签页
  * 由前端 BroadcastChannel 的 multi-tab 事件负责，不在这里重复计。
  */
+import { PRESENCE } from './config.js';
 
-/** 普通页面心跳在 30 秒内算在线；后台标签页定时器可能被节流，给 90 秒宽限。 */
-const ONLINE_WINDOW_MS = 30000;
-const HIDDEN_WINDOW_MS = 90000;
-/** 判定多会话并发的时间窗。 */
-const ACTIVE_WINDOW_MS = 25000;
-/** 会话记录最多保留 2 小时，用于监考端回看最近在线情况。 */
-const KEEP_MS = 2 * 60 * 60 * 1000;
-/** 同一考生两次多端违规记录之间至少间隔 20 秒。 */
-const CONFLICT_COOLDOWN_MS = 20000;
+/* 在线、并发、保留与多端提醒节流窗口见 config.js PRESENCE。 */
+const ONLINE_WINDOW_MS = PRESENCE.onlineWindowMs;
+const HIDDEN_WINDOW_MS = PRESENCE.hiddenWindowMs;
+const ACTIVE_WINDOW_MS = PRESENCE.activeWindowMs;
+const KEEP_MS = PRESENCE.keepMs;
+const CONFLICT_COOLDOWN_MS = PRESENCE.conflictCooldownMs;
 
 const store = new Map(); // examId -> Map<uid, Map<sessionId, session>>
 const conflicts = new Map(); // `${examId}:${uid}` -> lastConflictAt

@@ -284,7 +284,7 @@ function zipStored(entries) {
   assert.ok(main.includes('let finishingExam = false;') && main.includes('if (state.mode !== \'exam\' || finishingExam) return;'), '交卷应防并发重复提交');
   assert.ok(main.includes('await finishExam(false);') && main.includes('if (btn) btn.disabled = false;'), '确认交卷按钮在失败后必须恢复可点');
   assert.ok(main.includes("const submitBtn = $('submitNow');") && main.includes('if (submitBtn) submitBtn.disabled = false;'), '重新打开交卷确认框时应重置按钮禁用态');
-  assert.ok(main.includes('Date.now() - lastAutoSubmitAt < 5000'), '自动交卷失败重试应节流，不能在时钟归零时每秒重复请求');
+  assert.ok(main.includes('Date.now() - lastAutoSubmitAt < CONFIG.finishRetryMs'), '自动交卷失败重试应节流（CONFIG.finishRetryMs），不能在时钟归零时每秒重复请求');
   assert.ok(main.includes('err?.status === 409') && main.includes('await syncServerMode(await api.getMode()); return;'), '服务端已无考试时交卷失败应按最新模式恢复，而不是重新拉回考试态');
   assert.ok(main.includes('交卷前已经停掉了监考拦截') && main.includes('guard.start(state.exam.id +'), '交卷失败后应恢复监考拦截');
   assert.ok(main.includes('if (res.conflict && !prev.conflict)'), '多端冲突只在刚出现时提醒一次，避免每 10 秒心跳都弹通知');

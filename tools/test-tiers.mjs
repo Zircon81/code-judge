@@ -22,6 +22,7 @@
 export const TIERS = {
   core: [
     'check-harness.js',
+    'check-config.js',
     'check-sqlite-store.js',
     'check-submissions-archive.js',
     'check-incremental-backup.js',

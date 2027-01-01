@@ -16,7 +16,7 @@ import { fileURLToPath } from 'node:url';
 import { sealText, openText, isSealed } from './vault.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const DATA_DIR = process.env.PYEXAM_DATA_DIR ? path.resolve(process.env.PYEXAM_DATA_DIR) : path.join(ROOT, 'data');
+import { AI, DATA_DIR } from './config.js';
 const USER_FILE = path.join(DATA_DIR, 'ai-user-keys.json');
 
 /** 常见服务商预设：仅用于预填 Base URL 与建议模型，不包含任何密钥。 */
@@ -381,7 +381,7 @@ export async function fetchProviderModels({ baseUrl, apiKey, admin = false }) {
 }
 
 /** 非流式 Chat Completions 调用；返回 {answer, model, usage}。 */
-export async function externalChat({ baseUrl, apiKey, model, messages, temperature, maxTokens, json, admin = false, signal, timeoutMs = 90000 }) {
+export async function externalChat({ baseUrl, apiKey, model, messages, temperature, maxTokens, json, admin = false, signal, timeoutMs = AI.externalChatTimeoutMs }) {
   const base = normalizeBaseUrl(baseUrl, { admin });
   const key = cleanSecret(apiKey);
   const controller = new AbortController();
@@ -439,7 +439,7 @@ export async function externalChat({ baseUrl, apiKey, model, messages, temperatu
 }
 
 /** 流式 Chat Completions 调用；逐段回调 onDelta / onReasoning；返回 {answer, model, reasoning?}。 */
-export async function externalChatStream({ baseUrl, apiKey, model, messages, temperature, maxTokens, json, admin = false, signal, timeoutMs = 145000, onDelta, onReasoning }) {
+export async function externalChatStream({ baseUrl, apiKey, model, messages, temperature, maxTokens, json, admin = false, signal, timeoutMs = AI.externalStreamTimeoutMs, onDelta, onReasoning }) {
   const base = normalizeBaseUrl(baseUrl, { admin });
   const key = cleanSecret(apiKey);
   const controller = new AbortController();
@@ -537,7 +537,7 @@ export async function testProvider({ baseUrl, apiKey, model, admin = true }) {
   const result = await externalChat({
     baseUrl, apiKey, model: name,
     messages: [{ role: 'user', content: '请只回复：OK' }],
-    temperature: 0, maxTokens: 16, admin, timeoutMs: 30000,
+    temperature: 0, maxTokens: 16, admin, timeoutMs: AI.probeTimeoutMs,
   });
   return { ok: true, model: result.model || name, answer: String(result.answer || '').slice(0, 80), ms: Date.now() - began };
 }

@@ -21,9 +21,7 @@ import { mine, verifyPow, POW_BITS } from './pow.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.join(__dirname, '..');
-const DATA_DIR = process.env.PYEXAM_DATA_DIR
-  ? path.resolve(process.env.PYEXAM_DATA_DIR)
-  : path.join(ROOT, 'data');
+import { DATA_DIR } from './config.js';
 
 const AUDIT_FILE = path.join(DATA_DIR, 'audit.json');
 

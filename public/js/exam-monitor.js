@@ -1,4 +1,5 @@
 import * as api from './api.js';
+import { CONFIG } from './config.js';
 import { VIOLATION_LABEL } from './conduct-labels.js';
 import { questionCode } from './question-codes.js';
 
@@ -36,7 +37,7 @@ const ago = t => {
   if (s < 3600) return Math.floor(s / 60) + ' 分钟前';
   return '超过 1 小时';
 };
-const SCREEN_FRESH_MS = 12000;
+const SCREEN_FRESH_MS = CONFIG.monitorScreenFreshMs;
 const isSharing = m => !m.submitted && !m.forced && !!m.screen && Date.now() - (m.screen.at || 0) <= SCREEN_FRESH_MS;
 const durationText = ms => {
   const sec = Math.max(0, Math.round(ms / 1000));
@@ -189,7 +190,7 @@ export function monitorPanel(initialData, options = {}) {
     const total = (data.monitoring || []).length;
     const tails = [];
     if (data.exam.status === 'active' && autoToggle.checked) {
-      tails.push(autoTimer ? '每 5 秒自动刷新' : '展开后自动刷新');
+      tails.push(autoTimer ? '每 ' + Math.round(CONFIG.monitorRefreshMs / 1000) + ' 秒自动刷新' : '展开后自动刷新');
     }
     tails.push('最后刷新 ' + clock(lastRefresh));
     updated.textContent = shown + ' / ' + total + ' 人 · ' + tails.join(' · ');
@@ -203,7 +204,7 @@ export function monitorPanel(initialData, options = {}) {
       if (document.hidden) return;
       if (data.exam.status !== 'active') { stopAuto(); paintUpdated(); return; }
       refresh(false).catch(() => null);
-    }, 5000);
+    }, CONFIG.monitorRefreshMs);
   }
 
   async function refresh(manual = true) {

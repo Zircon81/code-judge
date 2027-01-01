@@ -16,12 +16,12 @@ import { sealText, openText } from './vault.js';
 import { onReload } from './recovery.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const DIRECTORY = process.env.PYEXAM_DATA_DIR ? path.resolve(process.env.PYEXAM_DATA_DIR) : path.join(ROOT, 'data');
+import { DATA_DIR as DIRECTORY } from './config.js';
 const FILE = path.join(DIRECTORY, 'offline-sync.json');
 const writes = createGate(1, { maxPending: 8, waitMs: 120000 });
 export const SNAPSHOT_KIND = 'code-judge-offline-workspace';
 export const SNAPSHOT_VERSION = 2;
-export const MAX_SNAPSHOT_CHARS = 3_000_000;
+export const MAX_SNAPSHOT_CHARS = OFFLINE.maxSnapshotChars;
 
 let cache = null;
 onReload(() => { cache = null; }, 'offline-sync');
@@ -48,7 +48,7 @@ function validateSnapshot(raw) {
   if (raw.kind !== SNAPSHOT_KIND || Number(raw.version) !== SNAPSHOT_VERSION) fail('同步快照类型或版本不受支持');
   if (!raw.drafts || typeof raw.drafts !== 'object' || Array.isArray(raw.drafts)) fail('同步快照缺少草稿数据');
   const payload = JSON.stringify(raw);
-  if (payload.length > MAX_SNAPSHOT_CHARS) fail('同步数据过大（超过 3 MB），请精简草稿后再试');
+  if (payload.length > MAX_SNAPSHOT_CHARS) fail('同步数据过大（超过 ' + Number((MAX_SNAPSHOT_CHARS / 1_000_000).toFixed(1)) + ' MB），请精简草稿后再试');
   return payload;
 }
 function openEntry(entry) {

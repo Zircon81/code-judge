@@ -6,8 +6,9 @@
  * 页面隐藏或全屏状态变化时立即补一次心跳；其余每 10 秒一次。
  */
 import * as api from './api.js';
+import { CONFIG } from './config.js';
 
-const INTERVAL_MS = 10000;
+const INTERVAL_MS = CONFIG.examHeartbeatMs;
 const SESSION_KEY = 'pyexam:exam-session';
 
 /** 每个标签页独立的会话标识（刷新保持，新标签页/新设备不同）。 */

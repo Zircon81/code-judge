@@ -19,14 +19,9 @@ import { createGate } from './gate.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
-const DATA_DIR = process.env.PYEXAM_DATA_DIR
-  ? path.resolve(process.env.PYEXAM_DATA_DIR)
-  : path.join(ROOT, 'data');
+import { DATA_DIR, DAY, HOUR, REMINDER } from './config.js';
 
 const FILE = path.join(DATA_DIR, 'reminders.json');
-
-const HOUR = 3600e3;
-const DAY = 24 * HOUR;
 
 /**
  * 扫描间隔。
@@ -34,10 +29,10 @@ const DAY = 24 * HOUR;
  * 一分钟够了：两档的窗口分别是「1 天」和「1 小时」，
  * 误差 60 秒对学生没有任何影响，而对服务器只是每分钟一次内存遍历。
  */
-const TICK_MS = 60_000;
+const TICK_MS = REMINDER.tickMs;
 
 /** 标记保留多久。早于这个时间的记录可以丢，文件不会无限长。 */
-const KEEP_MS = 30 * DAY;
+const KEEP_MS = REMINDER.keepMs;
 
 let timer = null;
 

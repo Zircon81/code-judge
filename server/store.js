@@ -28,9 +28,7 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
  * 注意 solutions.json 不在其中（见下面的 SOLUTIONS_FILE）：题库答案是只读的基准数据，
  * 测试目录里没有它就等于所有答案都失效，没必要跟着隔离。
  */
-const DATA_DIR = process.env.PYEXAM_DATA_DIR
-  ? path.resolve(process.env.PYEXAM_DATA_DIR)
-  : path.join(ROOT, 'data');
+import { DATA_DIR, STORE } from './config.js';
 // 题库只经服务端读取，学生端通过 API 接收公开样例。
 const QUESTIONS_BASE = path.join(ROOT, 'data', 'questions.json');
 
@@ -232,7 +230,7 @@ const writeGate = createGate(1);
 
 /** 性能基线：每道题保留最近 200 次判题的耗时与内存。 */
 const PERF_FILE = path.join(DATA_DIR, 'perf.json');
-const PERF_KEEP = 200;
+const PERF_KEEP = STORE.perfKeep;
 
 /** 追加一条性能样本，返回该题当前的样本数组。 */
 export async function recordPerf(questionId, ms, memKb) {
@@ -259,7 +257,7 @@ export function percentileOf(samples, ms) {
   return Math.round((faster / samples.length) * 100);
 }
 /** 单条源码最多存 64 KiB 字符；超出部分丢弃并打标记，避免一份巨型文件撑爆 JSON。 */
-const MAX_CODE_CHARS = 64 * 1024;
+const MAX_CODE_CHARS = STORE.maxCodeChars;
 
 /**
  * 打包源码：超长截断并标记。
@@ -475,7 +473,7 @@ async function writeSubmissions(list) {
 }
 
 /** 判定「同一次提交」的时间窗：窗口内同题同码同结论视为同一次。 */
-const DEDUPE_WINDOW_MS = 60 * 1000;
+const DEDUPE_WINDOW_MS = STORE.dedupeWindowMs;
 
 function sameJudgement(a, b) {
   // 必须比对 userId：不同的人交同一份代码（比如都是标准写法）是两条独立记录，
@@ -1320,7 +1318,7 @@ export async function hasSolved(questionId) {
 const DRAFTS_FILE = path.join(DATA_DIR, 'drafts.json');
 
 /** 每人最多留 300 条，超出丢最旧的 —— 防止长期使用把文件撑大。 */
-const DRAFTS_PER_USER = 300;
+const DRAFTS_PER_USER = STORE.draftsPerUser;
 
 async function readDrafts() {
   try {

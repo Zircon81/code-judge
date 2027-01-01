@@ -19,16 +19,14 @@ const scryptAsync = promisify(scrypt);
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 /** 与 store.js 一致：测试用 PYEXAM_DATA_DIR 指向临时目录，避免误删真实账号。 */
-const DATA_DIR = process.env.PYEXAM_DATA_DIR
-  ? path.resolve(process.env.PYEXAM_DATA_DIR)
-  : path.join(ROOT, 'data');
+import { AUTH, DATA_DIR, envString } from './config.js';
 const USERS_FILE = path.join(DATA_DIR, 'users.json');
 const SECRET_FILE = path.join(DATA_DIR, 'session.key');
 const PEPPER_FILE = path.join(DATA_DIR, 'pepper.key');
 
-/** 普通会话有效期：7 天；勾选「记住我」的持久会话：30 天。 */
-const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
-const REMEMBER_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+/** 普通会话有效期与「记住我」持久会话有效期（见 config.js AUTH）。 */
+const SESSION_TTL_MS = AUTH.sessionTtlMs;
+const REMEMBER_TTL_MS = AUTH.rememberTtlMs;
 
 /* ---------------- 密码学参数 ----------------
  * 不用 scrypt 的默认值（N=16384），显式调到 2^15 = 32768：
@@ -44,11 +42,11 @@ const SCRYPT_OPTIONS = { N: 32768, r: 8, p: 1, maxmem: 64 * 1024 * 1024 };
 const SALT_BYTES = 32;
 
 /* ---------------- 登录失败限制 ---------------- */
-const MAX_FAILS = 5;
-const LOCK_MS = 15 * 60 * 1000;
+const MAX_FAILS = AUTH.loginMaxFails;
+const LOCK_MS = AUTH.loginLockMs;
 
 const USERNAME_RE = /^[A-Za-z0-9_-]{3,20}$/;
-const MIN_PASSWORD = 8;
+const MIN_PASSWORD = AUTH.minPassword;
 
 /**
  * 昵称：展示名，2–16 个字符。
@@ -61,10 +59,10 @@ const MIN_PASSWORD = 8;
  */
 const NICKNAME_RE = /^[^\u0000-\u001f\u007f]{2,16}$/;
 
-/** 昵称修改间隔：一个月按 30 天算。 */
-const NICKNAME_COOLDOWN_MS = 30 * 24 * 60 * 60 * 1000;
+/** 昵称修改间隔与密码重置令牌有效期（见 config.js AUTH）。 */
+const NICKNAME_COOLDOWN_MS = AUTH.nicknameCooldownMs;
 
-const RESET_TTL_MS = 15 * 60 * 1000;
+const RESET_TTL_MS = AUTH.resetTtlMs;
 /**
  * 同一账号最多几个会话同时在线。
  *
@@ -75,7 +73,7 @@ const RESET_TTL_MS = 15 * 60 * 1000;
  * 不设成 1：同一个人的两台设备互相踢来踢去，体验很差，
  * 而且浏览器多开标签页（每个标签页一份 sessionStorage）会被误伤。
  */
-const MAX_SESSIONS = 3;
+const MAX_SESSIONS = AUTH.maxSessions;
 const userWrites = createGate(1);
 
 /**
@@ -129,7 +127,7 @@ function defaultNickname(list, username) {
  * 密码优先取 ADMIN_PASSWORD，**没设就生成一次性随机强密码**并在首次启动时打印一次。
  * 不再有写死的弱口令 —— 那种做法等于把后台口令印在登录页上。
  */
-const ADMIN_USER = String(process.env.ADMIN_USER || 'administrator').trim() || 'administrator';
+const ADMIN_USER = envString('ADMIN_USER', 'administrator');
 const ADMIN_PASSWORD = String(process.env.ADMIN_PASSWORD || '');
 
 let secretCache = null;

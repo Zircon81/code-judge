@@ -2,7 +2,7 @@
  * 由 server/index.js 的 handleApi 按领域拆分而来。
  * 路由匹配顺序、错误文案、状态码与响应封装保持与拆分前一致；共享依赖经 $ctx 注入。
  */
-const SCREEN_BODY_LIMIT = 600 * 1024;
+import { SCREEN_BODY_LIMIT } from '../config.js';
 
 /** 读取投屏上传的二进制请求体（限大小），不走 JSON 解析。 */
 function readRawBody(req, limit) {

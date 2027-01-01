@@ -22,7 +22,7 @@ import { infer } from './ai-engine.js';
 import { recordUsage } from './ai-usage.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const DIRECTORY = process.env.PYEXAM_DATA_DIR ? path.resolve(process.env.PYEXAM_DATA_DIR) : path.join(ROOT, 'data');
+import { DATA_DIR as DIRECTORY } from './config.js';
 const FILE = path.join(DIRECTORY, 'ai-memory.json');
 const writes = createGate(1, { maxPending: 8, waitMs: 120000 });
 const LIMITS = { items: 50, text: 300, custom: 500, candidates: 5, extractInput: 6000 };

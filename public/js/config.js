@@ -14,19 +14,52 @@ export const PROXY_PREFIX = (() => {
   catch { return ''; }
 })();
 
+/*
+ * 服务端运行时配置（由页面注入 globalThis.__CODEJUDGE_CONFIG__）。
+ * 离线或静态托管没有注入时退回默认值，默认值与服务端一致。
+ * 判定范围与 server/config.js CLIENT 保持一致，非法值回退默认值。
+ */
+const injectedConfig = (() => {
+  try {
+    const raw = globalThis.__CODEJUDGE_CONFIG__;
+    return raw && typeof raw === 'object' ? raw : {};
+  } catch { return {}; }
+})();
+
+function runtimeNumber(value, fallback, { min = -Infinity, max = Infinity } = {}) {
+  const n = Number(value);
+  return Number.isFinite(n) && n >= min && n <= max ? n : fallback;
+}
+
 export const CONFIG = {
   /** 题库地址：静态 JSON，离线也能读，因此不依赖后端在线。 */
   apiBase: PROXY_PREFIX + '/api',
   storageKey: 'pyexam:v1',
-  /** 与服务端 judge.js 的超时保持一致，避免两边判罚标准不同。 */
-  timeoutMs: 4000,
+  /** 浏览器内离线运行的单次执行时限（毫秒）。 */
+  timeoutMs: runtimeNumber(injectedConfig.timeoutMs, 4000, { min: 100, max: 120000 }),
   pyodide: {
     version: '0.28.3',
     /** 本地内置的 Pyodide 运行时（public/vendor/pyodide/），兼容反向代理前缀，不依赖外网 CDN。 */
     path: new URL('../vendor/pyodide/0.28.3/', import.meta.url).href,
   },
   /** 草稿自动保存的最小间隔（毫秒）。 */
-  autosaveMs: 600,
+  autosaveMs: runtimeNumber(injectedConfig.autosaveMs, 600, { min: 50, max: 60000 }),
+  /** 考试心跳间隔（毫秒）。 */
+  examHeartbeatMs: runtimeNumber(injectedConfig.examHeartbeatMs, 10000, { min: 1000, max: 300000 }),
+  /** 投屏上传间隔、压缩宽度与 JPEG 质量。 */
+  screenIntervalMs: runtimeNumber(injectedConfig.screenIntervalMs, 2200, { min: 500, max: 60000 }),
+  screenMaxWidth: runtimeNumber(injectedConfig.screenMaxWidth, 480, { min: 160, max: 1920 }),
+  screenJpegQuality: runtimeNumber(injectedConfig.screenJpegQuality, 0.6, { min: 0.1, max: 1 }),
+  /** 监考面板自动刷新间隔与投屏画面新鲜度阈值（毫秒）。 */
+  monitorRefreshMs: runtimeNumber(injectedConfig.monitorRefreshMs, 5000, { min: 1000, max: 300000 }),
+  monitorScreenFreshMs: runtimeNumber(injectedConfig.monitorScreenFreshMs, 12000, { min: 1000, max: 600000 }),
+  /** 交卷自动重试间隔、模式轮询间隔（毫秒）。 */
+  finishRetryMs: runtimeNumber(injectedConfig.finishRetryMs, 5000, { min: 1000, max: 300000 }),
+  modePollMs: runtimeNumber(injectedConfig.modePollMs, 15000, { min: 1000, max: 600000 }),
+  /** 全屏重试冷却、草稿推送防抖、提示停留（毫秒）。 */
+  fullscreenRetryArmMs: runtimeNumber(injectedConfig.fullscreenRetryArmMs, 3000, { min: 0, max: 60000 }),
+  draftPushDebounceMs: runtimeNumber(injectedConfig.draftPushDebounceMs, 3000, { min: 0, max: 360000 }),
+  hintToastMs: runtimeNumber(injectedConfig.hintToastMs, 2000, { min: 0, max: 360000 }),
 };
 
 export const PY_KEYWORDS = new Set(

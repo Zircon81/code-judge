@@ -20,9 +20,7 @@ import { fileURLToPath } from 'node:url';
 import { ipLocation as tencentIpLocation, mapStatus as tencentMapStatus } from './tencent-map.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const DATA_DIR = process.env.PYEXAM_DATA_DIR
-  ? path.resolve(process.env.PYEXAM_DATA_DIR)
-  : path.join(ROOT, 'data');
+import { DATA_DIR, IP_INTEL } from './config.js';
 const INTEL_FILE = path.join(DATA_DIR, 'security-intel.json');
 const GEO_CACHE_FILE = path.join(DATA_DIR, 'security-geo-cache.json');
 
@@ -369,7 +367,7 @@ const compiledGeo = compileRanges(BUILTIN_GEO.map(item => ({ ...item, source: 'b
 /* ---------------- 自定义情报库 ---------------- */
 
 let customCache = { loadedAt: 0, mtimeMs: -1, networks: [], geo: [], error: '' };
-const CUSTOM_RECHECK_MS = 5000;
+const CUSTOM_RECHECK_MS = IP_INTEL.customRecheckMs;
 
 function loadCustomIntel() {
   const now = Date.now();
@@ -520,11 +518,11 @@ let geoCache = null;
 let geoCacheDirty = false;
 let geoCacheTimer = null;
 let geoInflight = null;
-const GEO_TTL_MS = 24 * 60 * 60 * 1000;
-const GEO_FAIL_TTL_MS = 10 * 60 * 1000;
-const GEO_TIMEOUT_MS = 1300;
-const IPAPI_TIMEOUT_MS = 900;
-const GEO_MAX_ENTRIES = 800;
+const GEO_TTL_MS = IP_INTEL.geoCacheTtlMs;
+const GEO_FAIL_TTL_MS = IP_INTEL.geoFailTtlMs;
+const GEO_TIMEOUT_MS = IP_INTEL.geoTimeoutMs;
+const IPAPI_TIMEOUT_MS = IP_INTEL.ipApiTimeoutMs;
+const GEO_MAX_ENTRIES = IP_INTEL.geoMaxEntries;
 
 function onlineEnabled() {
   const flag = String(process.env.SECURITY_GEO_LOOKUP || '');
@@ -962,7 +960,7 @@ export function evaluateClientSignals(raw, { ua = '' } = {}) {
 const REMOTE_TOOL_RE = /(anydesk|teamviewer|todesk|sunlogin|oray|rustdesk|vnc|mstsc|rdpclip|parsec|splashtop|ammyy|screenconnect|logmein|nomachine|xrdp)/i;
 const REMOTE_PORTS = new Set([3389, 5900, 5901, 5938, 5985, 5986, 21115, 21116, 21117, 21118, 40080]);
 let hostScanCache = { at: 0, data: null };
-const HOST_SCAN_TTL_MS = 60 * 1000;
+const HOST_SCAN_TTL_MS = IP_INTEL.hostScanTtlMs;
 
 function execFileText(cmd, args, timeout = 2200) {
   return new Promise(resolve => {

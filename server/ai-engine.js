@@ -11,13 +11,15 @@ import pathModule from 'node:path';
 import os from 'node:os';
 import {createGate} from './gate.js';
 import {recordActivity,recentActivity} from './ai-activity.js';
+import { AI } from './config.js';
 import {PRESETS,presetLabel,presetBaseUrl,normalizeProvider,publicProvider,providerApiKey,getUserProvider,externalChat,externalChatStream} from './ai-providers.js';
 
 const path=name=>fileURLToPath(new URL('../tools/local-ai/'+name,import.meta.url));
 const options={windowsHide:true,cwd:path('')};
 const gpu={},cpu={},p1={},rag={};
 const slots=[gpu,cpu,p1,rag];
-const configFile=pathModule.join(process.env.PYEXAM_DATA_DIR||fileURLToPath(new URL('../data',import.meta.url)),'ai-config.json');
+import { DATA_DIR } from './config.js';
+const configFile=pathModule.join(DATA_DIR,'ai-config.json');
 const builtinTextModels=[
   {id:'deepseek-coder-v2',label:'DeepSeek-Coder-V2-Lite-Instruct',file:'DeepSeek-Coder-V2-Lite-Instruct-Q4_K_M.gguf'},
 ];
@@ -261,7 +263,7 @@ export function externalProviderReady(provider){
 }
 const failureKey=(kind,user)=>isPersonalModelId(kind)?'u:'+(user?.id||'')+':'+kind:kind;
 const isFailed=(kind,user)=>(failedUntil.get(failureKey(kind,user))||0)>=Date.now();
-const markFailed=(kind,user)=>failedUntil.set(failureKey(kind,user),Date.now()+300000);
+const markFailed=(kind,user)=>failedUntil.set(failureKey(kind,user),Date.now()+AI.failureCooldownMs);
 const externalModelAvailable=id=>{const info=externalModelInfo(id);return !!info&&externalProviderReady(info.provider)&&!isFailed(id);};
 const userKeysAllowed=user=>!!user&&(user.role==='admin'||config.access?.allowUserKeys!==false);
 export function allowUserKeys(user=null){return !user||userKeysAllowed(user);}
@@ -402,7 +404,7 @@ export function adminProviderCredentials(body={}){
 const stats={requests:0,success:0,ms:0,switches:0,cacheHits:0};
 // Only cache deterministic retrieval results in memory. Document access is checked by the caller.
 const retrievalCache=new Map();
-const CACHE_TTL=120000,CACHE_ENTRIES=24;
+const CACHE_TTL=AI.retrievalCacheTtlMs,CACHE_ENTRIES=AI.retrievalCacheEntries;
 function retrievalKey(kind,data){
   if(kind!=='rag'||data.warm||data.action!=='rank')return '';
   return createHash('sha256').update(JSON.stringify(data)).digest('hex');
@@ -946,7 +948,7 @@ export async function inferStream(kind,data,onDelta,signal,hooks={}){
         }
         console.warn('[AI] stream',kind,error.message);
         health[kind]='加载或推理失败';
-        if(activeModel)failedUntil.set(activeModel,Date.now()+300000);
+        if(activeModel)failedUntil.set(activeModel,Date.now()+AI.failureCooldownMs);
         kill(gpu);
         return [503,{error:'本地模型暂不可用，请检查模型文件或缩短输入'}];
       }finally{
@@ -1040,7 +1042,7 @@ async function inferWithinSlot(slot,kind,data){
     }catch(error){
       if(!selectableModel(actual))throw error;
       health[actual]='推理失败';
-      failedUntil.set(actual,Date.now()+300000);
+      failedUntil.set(actual,Date.now()+AI.failureCooldownMs);
       const fallback=localPreferredText();
       if(actual===kind||fallback===actual)throw error;
       console.warn('[AI] 模型调用失败，尝试可用的替代模型',actual,error.message);

@@ -3,7 +3,7 @@ import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {onReload} from './recovery.js';
 
-const directory=process.env.PYEXAM_DATA_DIR||fileURLToPath(new URL('../data',import.meta.url));
+import { DATA_DIR as directory } from './config.js';
 const file=path.join(directory,'ai-activity.json');
 export const ACTIVITY_LIMIT=100;
 const text=value=>typeof value==='string'?value.slice(0,120):'';

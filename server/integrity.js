@@ -27,9 +27,7 @@ import { fileURLToPath } from 'node:url';
 import { deriveMacKey } from './vault.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const DATA_DIR = process.env.PYEXAM_DATA_DIR
-  ? path.resolve(process.env.PYEXAM_DATA_DIR)
-  : path.join(ROOT, 'data');
+import { DATA_DIR } from './config.js';
 
 const MANIFEST_FILE = path.join(DATA_DIR, 'manifest.json');
 

@@ -4,8 +4,7 @@ import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { createGate } from './gate.js';
 import { loadQuestions, readSubmissions } from './store.js';
 
-const dataDir = process.env.PYEXAM_DATA_DIR ? path.resolve(process.env.PYEXAM_DATA_DIR)
-  : fileURLToPath(new URL('../data/', import.meta.url));
+import { DATA_DIR as dataDir } from './config.js';
 const file = path.join(dataDir, 'reviews.json');
 const gate = createGate(1);
 const delay = 3 * 86400000;

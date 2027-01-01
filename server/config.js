@@ -1,0 +1,368 @@
+/**
+ * 服务端统一配置。
+ *
+ * 所有可调参数集中在此：环境变量优先，未设置或留空时使用默认值。
+ * 各模块不再自行读取 process.env，也不在业务代码里散落魔法数字；
+ * 默认值即既有行为，升级不会改变运行结果。
+ *
+ * 约定：
+ *   - 端口等通用变量沿用既有名称（PORT / HOST / HTTPS / TRUST_PROXY）；
+ *   - 其余平台参数统一使用 PYEXAM_ 前缀，腾讯位置服务沿用 TENCENT_MAP_ 前缀；
+ *   - 非法值在启动（模块加载）时直接报错并指出变量名与合法范围，避免静默回退。
+ */
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+export const SECOND = 1000;
+export const MINUTE = 60 * SECOND;
+export const HOUR = 60 * MINUTE;
+export const DAY = 24 * HOUR;
+export const KiB = 1024;
+export const MiB = 1024 * KiB;
+
+function describeRange(min, max) {
+  if (min !== -Infinity && max !== Infinity) return `${min}–${max} 之间的整数`;
+  if (min !== -Infinity) return `不小于 ${min} 的整数`;
+  if (max !== Infinity) return `不大于 ${max} 的整数`;
+  return '整数';
+}
+
+/** 读取正整数/非负整数环境变量；未设置或留空取默认值，非法值抛错。 */
+export function envInt(name, fallback, { min = -Infinity, max = Infinity } = {}) {
+  const raw = process.env[name];
+  if (raw === undefined || String(raw).trim() === '') return fallback;
+  const value = Number(String(raw).trim());
+  if (!Number.isFinite(value) || !Number.isInteger(value) || value < min || value > max) {
+    throw new Error(`环境变量 ${name} 配置无效（当前值 ${JSON.stringify(raw)}），应为${describeRange(min, max)}`);
+  }
+  return value;
+}
+
+function describeNumberRange(min, max) {
+  if (min !== -Infinity && max !== Infinity) return `${min}–${max} 之间的数字`;
+  if (min !== -Infinity) return `不小于 ${min} 的数字`;
+  if (max !== Infinity) return `不大于 ${max} 的数字`;
+  return '数字';
+}
+
+/** 读取数值环境变量（允许小数）；未设置或留空取默认值，非法值抛错。 */
+export function envNumber(name, fallback, { min = -Infinity, max = Infinity } = {}) {
+  const raw = process.env[name];
+  if (raw === undefined || String(raw).trim() === '') return fallback;
+  const value = Number(String(raw).trim());
+  if (!Number.isFinite(value) || value < min || value > max) {
+    throw new Error(`环境变量 ${name} 配置无效（当前值 ${JSON.stringify(raw)}），应为${describeNumberRange(min, max)}`);
+  }
+  return value;
+}
+
+/** 读取布尔环境变量：1/0、true/false、yes/no、on/off；其余值抛错。 */
+export function envBool(name, fallback) {
+  const raw = process.env[name];
+  if (raw === undefined || String(raw).trim() === '') return fallback;
+  const value = String(raw).trim().toLowerCase();
+  if (['1', 'true', 'yes', 'on'].includes(value)) return true;
+  if (['0', 'false', 'no', 'off'].includes(value)) return false;
+  throw new Error(`环境变量 ${name} 配置无效（当前值 ${JSON.stringify(raw)}），应为 1/0、true/false、yes/no 或 on/off`);
+}
+
+/** 读取字符串环境变量；未设置或留空取默认值，首尾空白会被去掉。 */
+export function envString(name, fallback = '') {
+  const raw = process.env[name];
+  if (raw === undefined || String(raw).trim() === '') return fallback;
+  return String(raw).trim();
+}
+
+export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+export const PUBLIC_DIR = path.join(ROOT, 'public');
+/** 数据目录：测试用 PYEXAM_DATA_DIR 指向临时目录，避免读写真实数据。 */
+export const DATA_DIR = process.env.PYEXAM_DATA_DIR
+  ? path.resolve(process.env.PYEXAM_DATA_DIR)
+  : path.join(ROOT, 'data');
+
+/* ---------------- 监听与网络 ---------------- */
+
+const HOST_RAW = String(process.env.HOST || 'lan').trim();
+const HOST = (HOST_RAW === 'lan' || HOST_RAW === 'all' || HOST_RAW === '0.0.0.0') ? '0.0.0.0'
+  : (HOST_RAW === 'local' || HOST_RAW === 'localhost') ? '127.0.0.1'
+    : HOST_RAW;
+const HTTPS_ENABLED = !'0 false no off'.split(' ').includes(String(process.env.HTTPS ?? '1').toLowerCase());
+const DEFAULT_LAN_HTTPS = ['lan', 'all', '0.0.0.0'].includes(HOST_RAW) && HTTPS_ENABLED;
+
+/** 默认监听 443（HTTPS）或 4567（HTTP）；PORT / HOST / HTTPS 均可用环境变量覆盖。 */
+export const PORT = envInt('PORT', DEFAULT_LAN_HTTPS ? 443 : 4567, { min: 0, max: 65535 });
+export const HOST_RAW_VALUE = HOST_RAW;
+export const HOST_IP = HOST;
+export const IS_LAN = HOST === '0.0.0.0';
+export const HTTPS = HTTPS_ENABLED;
+export const TRUST_PROXY = process.env.TRUST_PROXY === '1';
+
+/* ---------------- 判题 ---------------- */
+
+/** 运行时判题资源上限（题目无显式字段时的回退值）。 */
+export const LIMITS = Object.freeze({
+  timeoutMs: envInt('PYEXAM_JUDGE_TIMEOUT_MS', 800, { min: 100, max: 60000 }),
+  outputChars: envInt('PYEXAM_JUDGE_OUTPUT_CHARS', 1 * MiB, { min: 1024, max: 50 * MiB }),
+  memKb: envInt('PYEXAM_JUDGE_MEM_KB', 64 * KiB, { min: 16 * KiB, max: 4 * MiB }),
+  pythonTimeoutMs: envInt('PYEXAM_JUDGE_PY_TIMEOUT_MS', 1200, { min: 100, max: 60000 }),
+  pythonMemKb: envInt('PYEXAM_JUDGE_PY_MEM_KB', 48 * KiB, { min: 16 * KiB, max: 4 * MiB }),
+  /** 旧题无 memoryLimitMb 字段时的 C/C++ 默认内存（MB）。 */
+  defaultMemMb: envInt('PYEXAM_JUDGE_DEFAULT_MEM_MB', 32, { min: 16, max: 4096 }),
+});
+
+export const JUDGE = Object.freeze({
+  /** 同一用户同一题的判题冷却。 */
+  cooldownMs: envInt('PYEXAM_JUDGE_COOLDOWN_MS', 5 * SECOND, { min: 0, max: 10 * MINUTE }),
+  /** 冷却表每多少次判题清理一次，以及清理时保留多久内的记录。 */
+  cooldownPruneEvery: envInt('PYEXAM_JUDGE_COOLDOWN_PRUNE_EVERY', 200, { min: 1, max: 100000 }),
+  cooldownCutoffMs: envInt('PYEXAM_JUDGE_COOLDOWN_CUTOFF_MS', 10 * MINUTE, { min: SECOND }),
+  /** 同时执行的判题数；0 表示按 CPU 核数自动取 2–8。 */
+  slots: envInt('PYEXAM_JUDGE_SLOTS', 0, { min: 0, max: 64 }),
+  queueMaxPending: envInt('PYEXAM_JUDGE_QUEUE_MAX_PENDING', 32, { min: 1, max: 10000 }),
+  queuePerKey: envInt('PYEXAM_JUDGE_QUEUE_PER_KEY', 2, { min: 1, max: 100 }),
+  queueWaitMs: envInt('PYEXAM_JUDGE_QUEUE_WAIT_MS', 15 * SECOND, { min: 0, max: 10 * MINUTE }),
+  /** 自定义校验器（Python 代码）的时限与内存。 */
+  checkerTimeoutMs: envInt('PYEXAM_CHECKER_TIMEOUT_MS', 2 * SECOND, { min: 100, max: 60000 }),
+  checkerMemKb: envInt('PYEXAM_CHECKER_MEM_KB', 64 * KiB, { min: 16 * KiB, max: 4 * MiB }),
+  /** 启动时预热 Python 探测的时限。 */
+  warmTimeoutMs: envInt('PYEXAM_JUDGE_WARM_TIMEOUT_MS', 15 * SECOND, { min: 100, max: 120 * SECOND }),
+  /** 编译错误信息最多保留的字符数。 */
+  compileErrorChars: envInt('PYEXAM_JUDGE_COMPILE_ERROR_CHARS', 2000, { min: 100, max: 100000 }),
+});
+
+export const BODY_LIMITS = Object.freeze({
+  /** 普通 JSON 请求体上限。 */
+  defaultBytes: envInt('PYEXAM_BODY_LIMIT_BYTES', 2 * MiB, { min: KiB }),
+  /** 大请求体接口（AI 对话、知识库、整站恢复等）上限。 */
+  largeBytes: envInt('PYEXAM_LARGE_BODY_LIMIT_BYTES', 16 * MiB, { min: KiB }),
+  /** 提交代码大小上限。 */
+  codeBytes: envInt('PYEXAM_CODE_LIMIT_BYTES', 256 * KiB, { min: KiB }),
+  /** 标准输入大小上限。 */
+  stdinBytes: envInt('PYEXAM_STDIN_LIMIT_BYTES', 1 * MiB, { min: 1 }),
+});
+
+/* ---------------- 信封会话、在线恢复与 Docker ---------------- */
+
+export const SEAL = Object.freeze({
+  sessionTtlMs: envInt('PYEXAM_SEAL_SESSION_TTL_MS', 4 * HOUR, { min: MINUTE }),
+  maxSessions: envInt('PYEXAM_SEAL_MAX_SESSIONS', 2000, { min: 1, max: 1000000 }),
+  replayWindowMs: envInt('PYEXAM_SEAL_REPLAY_WINDOW_MS', 5 * MINUTE, { min: SECOND }),
+});
+
+export const RECOVERY = Object.freeze({
+  drainTimeoutMs: envInt('PYEXAM_DRAIN_TIMEOUT_MS', 15 * SECOND, { min: SECOND }),
+  reloadTimeoutMs: envInt('PYEXAM_RELOAD_TIMEOUT_MS', 20 * SECOND, { min: SECOND }),
+});
+
+export const DOCKER = Object.freeze({
+  hub: envString('PYEXAM_DOCKER_HUB', 'docker.m.daocloud.io/library'),
+  pythonImage: envString('PYEXAM_DOCKER_PY_IMAGE', ''),
+  cImage: envString('PYEXAM_DOCKER_C_IMAGE', ''),
+  disabled: String(process.env.PYEXAM_DISABLE_DOCKER || '').trim() === '1',
+  unavailableTtlMs: envInt('PYEXAM_DOCKER_UNAVAILABLE_TTL_MS', 30 * SECOND, { min: SECOND }),
+  availableTtlMs: envInt('PYEXAM_DOCKER_AVAILABLE_TTL_MS', MINUTE, { min: SECOND }),
+});
+
+export const IP_INTEL = Object.freeze({
+  customRecheckMs: envInt('PYEXAM_INTEL_RECHECK_MS', 5 * SECOND, { min: SECOND }),
+  geoCacheTtlMs: envInt('PYEXAM_INTEL_GEO_TTL_MS', 24 * HOUR, { min: SECOND }),
+  geoFailTtlMs: envInt('PYEXAM_INTEL_GEO_FAIL_TTL_MS', 10 * MINUTE, { min: SECOND }),
+  geoTimeoutMs: envInt('PYEXAM_INTEL_GEO_TIMEOUT_MS', 1300, { min: 100, max: 60000 }),
+  ipApiTimeoutMs: envInt('PYEXAM_INTEL_IPAPI_TIMEOUT_MS', 900, { min: 100, max: 60000 }),
+  geoMaxEntries: envInt('PYEXAM_INTEL_GEO_MAX_ENTRIES', 800, { min: 1, max: 100000 }),
+  hostScanTtlMs: envInt('PYEXAM_INTEL_HOST_SCAN_TTL_MS', MINUTE, { min: SECOND }),
+});
+
+export const STORE = Object.freeze({
+  perfKeep: envInt('PYEXAM_PERF_KEEP', 200, { min: 1, max: 100000 }),
+  maxCodeChars: envInt('PYEXAM_MAX_CODE_CHARS', 64 * KiB, { min: 100, max: 50 * MiB }),
+  dedupeWindowMs: envInt('PYEXAM_SUBMISSION_DEDUPE_MS', MINUTE, { min: 0 }),
+  draftsPerUser: envInt('PYEXAM_DRAFTS_PER_USER', 300, { min: 1, max: 100000 }),
+});
+
+/* ---------------- 账号与会话 ---------------- */
+
+export const AUTH = Object.freeze({
+  sessionTtlMs: envInt('PYEXAM_SESSION_TTL_MS', 7 * DAY, { min: MINUTE }),
+  rememberTtlMs: envInt('PYEXAM_REMEMBER_TTL_MS', 30 * DAY, { min: MINUTE }),
+  resetTtlMs: envInt('PYEXAM_RESET_TTL_MS', 15 * MINUTE, { min: MINUTE }),
+  maxSessions: envInt('PYEXAM_MAX_SESSIONS', 3, { min: 1, max: 1000 }),
+  loginMaxFails: envInt('PYEXAM_LOGIN_MAX_FAILS', 5, { min: 1, max: 1000 }),
+  loginLockMs: envInt('PYEXAM_LOGIN_LOCK_MS', 15 * MINUTE, { min: SECOND }),
+  minPassword: envInt('PYEXAM_MIN_PASSWORD', 8, { min: 1, max: 256 }),
+  nicknameCooldownMs: envInt('PYEXAM_NICKNAME_COOLDOWN_MS', 30 * DAY, { min: 0 }),
+});
+
+/* ---------------- 安全策略基础阈值 ---------------- */
+
+/**
+ * 安全中心的基础阈值（策略预设 loose / standard / strict 在此之上覆盖）。
+ * 测试与文档都引用同一份；数值可由环境变量调整。
+ */
+export const SECURITY_LIMITS = Object.freeze({
+  ipFailWindowMs: envInt('PYEXAM_IP_FAIL_WINDOW_MS', 10 * MINUTE, { min: SECOND }),
+  ipFailThreshold: envInt('PYEXAM_IP_FAIL_THRESHOLD', 12, { min: 1, max: 10000 }),
+  ipMultiAccountFails: envInt('PYEXAM_IP_MULTI_ACCOUNT_FAILS', 8, { min: 1, max: 10000 }),
+  ipMultiAccountMin: envInt('PYEXAM_IP_MULTI_ACCOUNT_MIN', 3, { min: 1, max: 1000 }),
+  ipBlockSteps: Object.freeze([15 * MINUTE, 2 * HOUR, 24 * HOUR]),
+  accountFailWindowMs: envInt('PYEXAM_ACCOUNT_FAIL_WINDOW_MS', 15 * MINUTE, { min: SECOND }),
+  accountFailThreshold: envInt('PYEXAM_ACCOUNT_FAIL_THRESHOLD', 12, { min: 1, max: 10000 }),
+  accountLockSteps: Object.freeze([30 * MINUTE, 2 * HOUR, 24 * HOUR]),
+  registerLimit: envInt('PYEXAM_REGISTER_LIMIT', 4, { min: 1, max: 1000 }),
+  registerWindowMs: envInt('PYEXAM_REGISTER_WINDOW_MS', 24 * HOUR, { min: SECOND }),
+  risk: Object.freeze({
+    automation: 25,
+    newDevice: 20,
+    newScope: 28,
+    scopeBurst: 30,
+    multiAccount: 20,
+    ipFailBurst: 20,
+    accountFails: 15,
+    proxyHeader: 30,
+    tor: 50,
+    proxy: 38,
+    datacenter: 28,
+    geoCountry: 35,
+    geoCity: 18,
+    geoIsp: 8,
+    timezoneMismatch: 10,
+  }),
+  challengeScore: envInt('PYEXAM_CHALLENGE_SCORE', 45, { min: 0, max: 100 }),
+  lockScore: envInt('PYEXAM_LOCK_SCORE', 75, { min: 0, max: 100 }),
+  scopeBurstMin: envInt('PYEXAM_SCOPE_BURST_MIN', 3, { min: 1, max: 1000 }),
+  multiAccountMin: envInt('PYEXAM_MULTI_ACCOUNT_MIN', 5, { min: 1, max: 1000 }),
+  challengeTtlMs: envInt('PYEXAM_CHALLENGE_TTL_MS', 3 * MINUTE, { min: SECOND }),
+  challengeMaxTries: envInt('PYEXAM_CHALLENGE_MAX_TRIES', 5, { min: 1, max: 1000 }),
+});
+
+/* ---------------- 考试监考 ---------------- */
+
+export const PRESENCE = Object.freeze({
+  onlineWindowMs: envInt('PYEXAM_PRESENCE_ONLINE_MS', 30 * SECOND, { min: SECOND }),
+  hiddenWindowMs: envInt('PYEXAM_PRESENCE_HIDDEN_MS', 90 * SECOND, { min: SECOND }),
+  activeWindowMs: envInt('PYEXAM_PRESENCE_ACTIVE_MS', 25 * SECOND, { min: SECOND }),
+  keepMs: envInt('PYEXAM_PRESENCE_KEEP_MS', 2 * HOUR, { min: MINUTE }),
+  conflictCooldownMs: envInt('PYEXAM_PRESENCE_CONFLICT_COOLDOWN_MS', 20 * SECOND, { min: 0 }),
+});
+
+export const SCREEN = Object.freeze({
+  maxBytes: envInt('PYEXAM_SCREEN_MAX_BYTES', 600 * KiB, { min: KiB }),
+  keepMs: envInt('PYEXAM_SCREEN_KEEP_MS', 10 * MINUTE, { min: SECOND }),
+  maxDimension: envInt('PYEXAM_SCREEN_MAX_DIMENSION', 4096, { min: 1, max: 100000 }),
+  maxExamEntries: envInt('PYEXAM_SCREEN_MAX_EXAMS', 64, { min: 1, max: 10000 }),
+});
+
+/** 投屏上传请求体上限（与单帧上限同源，避免两处数字漂移）。 */
+export const SCREEN_BODY_LIMIT = SCREEN.maxBytes;
+
+/* ---------------- 腾讯位置服务与校区 ---------------- */
+
+export const MAP = Object.freeze({
+  apiBase: envString('TENCENT_MAP_API_BASE', 'https://apis.map.qq.com').replace(/\/+$/, ''),
+  timeoutMs: envInt('TENCENT_MAP_TIMEOUT_MS', 3 * SECOND, { min: 500, max: 15 * SECOND }),
+  keyFile: 'tencent-map.key',
+  staticTtlMs: envInt('TENCENT_MAP_STATIC_TTL_MS', 30 * MINUTE, { min: SECOND }),
+  staticMaxEntries: envInt('TENCENT_MAP_STATIC_MAX_ENTRIES', 40, { min: 1, max: 10000 }),
+  staticMaxBytes: envInt('TENCENT_MAP_STATIC_MAX_BYTES', 400 * KiB, { min: 4 * KiB, max: 8 * MiB }),
+  staticSize: envString('TENCENT_MAP_STATIC_SIZE', '320*180'),
+  staticZoom: envInt('TENCENT_MAP_STATIC_ZOOM', 15, { min: 1, max: 18 }),
+  addressMaxLength: envInt('TENCENT_MAP_ADDRESS_MAX_LENGTH', 120, { min: 1, max: 1000 }),
+  nameMaxLength: envInt('TENCENT_MAP_NAME_MAX_LENGTH', 60, { min: 1, max: 1000 }),
+});
+
+export const CAMPUS = Object.freeze({
+  weatherTtlMs: envInt('PYEXAM_CAMPUS_WEATHER_TTL_MS', 10 * MINUTE, { min: SECOND }),
+});
+
+/* ---------------- 文件输入与离线同步 ---------------- */
+
+export const FILE_LIMITS = Object.freeze({
+  count: envInt('PYEXAM_FILE_COUNT', 3, { min: 1, max: 50 }),
+  base64: envInt('PYEXAM_FILE_BASE64_BYTES', 8 * MiB, { min: KiB }),
+  bytes: envInt('PYEXAM_FILE_BYTES', 6 * MiB, { min: KiB }),
+  stored: envInt('PYEXAM_FILE_STORED_CHARS', 6000, { min: 100 }),
+  material: envInt('PYEXAM_FILE_MATERIAL_CHARS', 2600, { min: 100 }),
+  zipMaxEntries: envInt('PYEXAM_ZIP_MAX_ENTRIES', 4000, { min: 1, max: 1000000 }),
+  zipMaxOutputBytes: envInt('PYEXAM_ZIP_MAX_OUTPUT_BYTES', 8 * MiB, { min: KiB }),
+});
+
+export const OFFLINE = Object.freeze({
+  maxSnapshotChars: envInt('PYEXAM_OFFLINE_MAX_CHARS', 3_000_000, { min: 1000 }),
+});
+
+/* ---------------- 后台任务与静态托管 ---------------- */
+
+export const RUNTIME = Object.freeze({
+  resourceSampleMs: envInt('PYEXAM_RESOURCE_SAMPLE_MS', 15 * SECOND, { min: 500 }),
+  resourceHistoryLimit: envInt('PYEXAM_RESOURCE_HISTORY', 120, { min: 1, max: 10000 }),
+  workspaceTickMs: envInt('PYEXAM_WORKSPACE_TICK_MS', MINUTE, { min: 1000 }),
+  networkMonitorMs: envInt('PYEXAM_NETWORK_MONITOR_MS', 5 * SECOND, { min: 500 }),
+  networkRetryMs: envInt('PYEXAM_NETWORK_RETRY_MS', 30 * SECOND, { min: 1000 }),
+  networkRefreshDebounceMs: envInt('PYEXAM_NETWORK_REFRESH_DEBOUNCE_MS', SECOND, { min: 0 }),
+  dnsProbeTimeoutMs: envInt('PYEXAM_DNS_PROBE_TIMEOUT_MS', 2 * SECOND, { min: 100 }),
+  staticGzipMinBytes: envInt('PYEXAM_STATIC_GZIP_MIN_BYTES', 512, { min: 0 }),
+  staticGzipLevel: envInt('PYEXAM_STATIC_GZIP_LEVEL', 5, { min: 0, max: 9 }),
+  staticCacheEntries: envInt('PYEXAM_STATIC_CACHE_ENTRIES', 256, { min: 1, max: 10000 }),
+  downloadPort: envInt('PYEXAM_DOWNLOAD_PORT', 8080, { min: 1, max: 65535 }),
+  shutdownGraceMs: envInt('PYEXAM_SHUTDOWN_GRACE_MS', 10 * SECOND, { min: 500, max: 5 * MINUTE }),
+  responseGzipMinBytes: envInt('PYEXAM_RESPONSE_GZIP_MIN_BYTES', KiB, { min: 0 }),
+  wsPingMs: envInt('PYEXAM_WS_PING_MS', 30 * SECOND, { min: 1000 }),
+});
+
+export const REMINDER = Object.freeze({
+  tickMs: envInt('PYEXAM_REMINDER_TICK_MS', MINUTE, { min: 1000 }),
+  keepMs: envInt('PYEXAM_REMINDER_KEEP_MS', 30 * DAY, { min: HOUR }),
+});
+
+/* ---------------- AI 运行时 ---------------- */
+
+export const AI = Object.freeze({
+  /** 模型/子任务失败后的冷却时间，避免连续重试拖垮本机推理。 */
+  failureCooldownMs: envInt('PYEXAM_AI_FAILURE_COOLDOWN_MS', 5 * MINUTE, { min: SECOND }),
+  retrievalCacheTtlMs: envInt('PYEXAM_AI_CACHE_TTL_MS', 2 * MINUTE, { min: SECOND }),
+  retrievalCacheEntries: envInt('PYEXAM_AI_CACHE_ENTRIES', 24, { min: 1, max: 10000 }),
+  externalChatTimeoutMs: envInt('PYEXAM_AI_CHAT_TIMEOUT_MS', 90 * SECOND, { min: SECOND, max: 30 * MINUTE }),
+  externalStreamTimeoutMs: envInt('PYEXAM_AI_STREAM_TIMEOUT_MS', 145 * SECOND, { min: SECOND, max: 30 * MINUTE }),
+  probeTimeoutMs: envInt('PYEXAM_AI_PROBE_TIMEOUT_MS', 30 * SECOND, { min: SECOND, max: 10 * MINUTE }),
+});
+
+/* ---------------- 本地 HTTPS 证书 ---------------- */
+
+export const CERT = Object.freeze({
+  caYears: envInt('PYEXAM_CA_YEARS', 10, { min: 1, max: 50 }),
+  serverDays: envInt('PYEXAM_SERVER_CERT_DAYS', 730, { min: 7, max: 3650 }),
+  renewBeforeDays: envInt('PYEXAM_SERVER_CERT_RENEW_BEFORE_DAYS', 7, { min: 0, max: 365 }),
+  maxSanHosts: envInt('PYEXAM_MAX_SAN_HOSTS', 40, { min: 1, max: 200 }),
+  commandTimeoutMs: envInt('PYEXAM_CERT_COMMAND_TIMEOUT_MS', 30 * SECOND, { min: SECOND }),
+});
+
+/* ---------------- 前端运行时参数 ---------------- */
+
+/**
+ * 下发到前端的非敏感运行时参数（通过页面注入与 GET /api/config）。
+ * 前端 public/js/config.js 读取 globalThis.__CODEJUDGE_CONFIG__，未注入时用同默认值。
+ */
+export const CLIENT = Object.freeze({
+  timeoutMs: envInt('PYEXAM_CLIENT_RUN_TIMEOUT_MS', 4 * SECOND, { min: 100, max: 120 * SECOND }),
+  autosaveMs: envInt('PYEXAM_CLIENT_AUTOSAVE_MS', 600, { min: 50, max: 60000 }),
+  examHeartbeatMs: envInt('PYEXAM_CLIENT_EXAM_HEARTBEAT_MS', 10 * SECOND, { min: 1000, max: 5 * MINUTE }),
+  screenIntervalMs: envInt('PYEXAM_CLIENT_SCREEN_INTERVAL_MS', 2200, { min: 500, max: MINUTE }),
+  screenMaxWidth: envInt('PYEXAM_CLIENT_SCREEN_MAX_WIDTH', 480, { min: 160, max: 1920 }),
+  screenJpegQuality: envNumber('PYEXAM_CLIENT_SCREEN_JPEG_QUALITY', 0.6, { min: 0.1, max: 1 }),
+  monitorRefreshMs: envInt('PYEXAM_CLIENT_MONITOR_REFRESH_MS', 5 * SECOND, { min: 1000, max: 5 * MINUTE }),
+  monitorScreenFreshMs: envInt('PYEXAM_CLIENT_MONITOR_SCREEN_FRESH_MS', 12 * SECOND, { min: 1000, max: 10 * MINUTE }),
+  finishRetryMs: envInt('PYEXAM_CLIENT_FINISH_RETRY_MS', 5 * SECOND, { min: 1000, max: 5 * MINUTE }),
+  modePollMs: envInt('PYEXAM_CLIENT_MODE_POLL_MS', 15 * SECOND, { min: 1000, max: 10 * MINUTE }),
+  fullscreenRetryArmMs: envInt('PYEXAM_CLIENT_FULLSCREEN_RETRY_ARM_MS', 3 * SECOND, { min: 0, max: MINUTE }),
+  draftPushDebounceMs: envInt('PYEXAM_CLIENT_DRAFT_PUSH_DEBOUNCE_MS', 3 * SECOND, { min: 0, max: 6 * MINUTE }),
+  hintToastMs: envInt('PYEXAM_CLIENT_HINT_TOAST_MS', 2 * SECOND, { min: 0, max: 6 * MINUTE }),
+});
+
+/** 返回下发给前端的配置快照（仅非敏感项）。 */
+export function clientConfig() {
+  return {
+    ...CLIENT,
+    limits: { ...LIMITS },
+    server: { judgeConcurrency: JUDGE.slots || null },
+  };
+}

@@ -3,6 +3,7 @@
  * 路由匹配顺序、错误文案、状态码与响应封装保持与拆分前一致；共享依赖经 $ctx 注入。
  */
 import { analyzeOop, checkModeling, compactModeling, modelingApplies } from '../../public/js/oop-analyze.js';
+import { BODY_LIMITS } from '../config.js';
 
 /** 面向对象 / 类设计题：对提交代码做确定性建模自检，仅作参考，不影响判分。 */
 function modelingFor(question, code, language) {
@@ -43,7 +44,10 @@ export function createJudgeRoutes($ctx) {
     const body = await readBody(req);
     const code = pickCode(body);
     const stdin = typeof body.stdin === 'string' ? body.stdin : '';
-    if (stdin.length > 1024 * 1024) throw Object.assign(new Error('stdin 超过 1 MiB'), { status: 413 });
+    if (stdin.length > BODY_LIMITS.stdinBytes) {
+      const mib = BODY_LIMITS.stdinBytes / (1024 * 1024);
+      throw Object.assign(new Error('stdin 超过 ' + Number(mib.toFixed(1)) + ' MiB'), { status: 413 });
+    }
     const langId = normalizeLanguage(body.language);
     const { exam } = await getMode(req.user.id);
     if (exam?.conduct?.[req.user.id]?.frozenUntil>Date.now()) return sendJson(res,423,{error:'作答暂时冻结，请等待解冻'});

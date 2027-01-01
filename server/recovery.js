@@ -26,9 +26,11 @@
  * 整个窗口通常在一秒以内，前端提示「正在恢复」即可，不需要停服。
  */
 
+import { RECOVERY } from './config.js';
+
 /** 各阶段的超时上限。写请求等了太久说明有任务卡住，宁可中止也不硬切。 */
-const DRAIN_TIMEOUT_MS = 15000;
-const RELOAD_TIMEOUT_MS = 20000;
+const DRAIN_TIMEOUT_MS = RECOVERY.drainTimeoutMs;
+const RELOAD_TIMEOUT_MS = RECOVERY.reloadTimeoutMs;
 
 let phase = 'idle';
 let startedAt = 0;

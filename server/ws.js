@@ -15,6 +15,7 @@
  * 安全：握手时校验 token，校验不过直接 401 ——
  * 不带鉴权的 WebSocket 等于给所有人开了一条绕过登录的通道。
  */
+import { RUNTIME } from './config.js';
 import crypto from 'node:crypto';
 
 const GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
@@ -23,7 +24,7 @@ const GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
 const clients = new Map();
 
 /** 心跳间隔。半分钟一次，比大多数代理的 60 秒空闲超时短。 */
-const PING_MS = 30_000;
+const PING_MS = RUNTIME.wsPingMs;
 
 let pingTimer = null;
 

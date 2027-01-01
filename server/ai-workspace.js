@@ -9,7 +9,7 @@ import {checkQuota,recordUsage,withQuotaTurn} from './ai-usage.js';
 import {isExamActiveFor} from './exam.js';
 import {benchmark,verifyCode} from './judge-lab.js';
 import {onReload} from './recovery.js';
-const dir=process.env.PYEXAM_DATA_DIR||fileURLToPath(new URL('../data',import.meta.url));
+import { DATA_DIR as dir } from './config.js';
 const file=path.join(dir,'ai-workspace.json'), writes=createGate(1), queue=createGate(1,{maxPending:12});
 let cache,initializing;const active=new Map();
 function fail(message,status=400){throw Object.assign(Error(message),{status});}

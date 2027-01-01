@@ -30,17 +30,15 @@ import { fileURLToPath } from 'node:url';
 import { deriveMacKey } from './vault.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const DATA_DIR = process.env.PYEXAM_DATA_DIR
-  ? path.resolve(process.env.PYEXAM_DATA_DIR)
-  : path.join(ROOT, 'data');
+import { DATA_DIR, SEAL } from './config.js';
 
 const KEY_FILE = path.join(DATA_DIR, 'seal-key.json');
 
 /** 会话密钥在内存里的存活时间。超过就要求重新握手。 */
-const SESSION_TTL_MS = 4 * 3600e3;
+const SESSION_TTL_MS = SEAL.sessionTtlMs;
 
 /** 最多允许的活跃会话数，防止握手接口被刷爆内存。 */
-const MAX_SESSIONS = 2000;
+const MAX_SESSIONS = SEAL.maxSessions;
 
 /* ---------------- 密钥对 ---------------- */
 
@@ -217,7 +215,7 @@ export function openEnvelope(key, envelope) {
  *
  * 窗口给 5 分钟，同时容纳「两端的时钟偏差」和「一次正常的网络往返」。
  */
-const REPLAY_WINDOW_MS = 5 * 60 * 1000;
+const REPLAY_WINDOW_MS = SEAL.replayWindowMs;
 
 /**
  * 从请求里解出会话密钥并解开信封。

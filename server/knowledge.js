@@ -14,7 +14,7 @@ import {classesOfUser,listClasses} from './class.js';
 import {SEEDS,SEED_VERSION} from './knowledge-seed.js';
 import {skillPrompt} from './ai-skills.js';
 
-const directory=process.env.PYEXAM_DATA_DIR?path.resolve(process.env.PYEXAM_DATA_DIR):fileURLToPath(new URL('../data',import.meta.url));
+import { DATA_DIR as directory } from './config.js';
 const file=path.join(directory,'knowledge.json');
 const writes=createGate(1,{maxPending:8,waitMs:120000});
 const EMBEDDING='qwen3-embedding-0.6b-int8-v2';

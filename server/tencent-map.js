@@ -11,33 +11,24 @@
  */
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { DATA_DIR, MAP } from './config.js';
 
-const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const DATA_DIR = process.env.PYEXAM_DATA_DIR
-  ? path.resolve(process.env.PYEXAM_DATA_DIR)
-  : path.join(ROOT, 'data');
-const KEY_FILE = path.join(DATA_DIR, 'tencent-map.key');
+const KEY_FILE = path.join(DATA_DIR, MAP.keyFile);
 
-const DEFAULT_API_BASE = 'https://apis.map.qq.com';
-const DEFAULT_TIMEOUT_MS = 3000;
-const MIN_TIMEOUT_MS = 500;
-const MAX_TIMEOUT_MS = 15000;
-const STATIC_MAP_TTL_MS = 30 * 60 * 1000;
-const STATIC_MAP_MAX_ENTRIES = 40;
-const STATIC_MAP_MAX_BYTES = 400 * 1024;
-const DEFAULT_STATIC_SIZE = '320*180';
-const DEFAULT_STATIC_ZOOM = 15;
-const ADDRESS_MAX_LENGTH = 120;
-const NAME_MAX_LENGTH = 60;
+const STATIC_MAP_TTL_MS = MAP.staticTtlMs;
+const STATIC_MAP_MAX_ENTRIES = MAP.staticMaxEntries;
+const STATIC_MAP_MAX_BYTES = MAP.staticMaxBytes;
+const DEFAULT_STATIC_SIZE = MAP.staticSize;
+const DEFAULT_STATIC_ZOOM = MAP.staticZoom;
+const ADDRESS_MAX_LENGTH = MAP.addressMaxLength;
+const NAME_MAX_LENGTH = MAP.nameMaxLength;
 
 function apiBase() {
-  return String(process.env.TENCENT_MAP_API_BASE || DEFAULT_API_BASE).replace(/\/+$/, '');
+  return MAP.apiBase;
 }
 
 function timeoutMs() {
-  const n = Number(process.env.TENCENT_MAP_TIMEOUT_MS);
-  return Number.isFinite(n) && n >= MIN_TIMEOUT_MS && n <= MAX_TIMEOUT_MS ? n : DEFAULT_TIMEOUT_MS;
+  return MAP.timeoutMs;
 }
 
 /** 读取 Key；只返回来源与值，调用方不得把值写入响应或日志。 */

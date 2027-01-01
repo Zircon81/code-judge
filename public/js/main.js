@@ -1612,7 +1612,7 @@ function pushDraftSoon(qid, lang, code, stdin) {
     pushTimers.delete(key);
     pendingDrafts.delete(key);
     api.putDraft(qid, lang, code, stdin || '').catch(() => null);
-  }, 3000);
+  }, CONFIG.draftPushDebounceMs);
   pushTimers.set(key, timer);
 }
 
@@ -3053,7 +3053,7 @@ function saveNoteSnapshot(job, { keepalive = false } = {}) {
       const hint = $('notesHint');
       if (hint) {
         hint.textContent = '已保存 ' + new Date().toLocaleTimeString();
-        setTimeout(() => { hint.textContent = '切换题目会自动保存'; }, 2000);
+        setTimeout(() => { hint.textContent = '切换题目会自动保存'; }, CONFIG.hintToastMs);
       }
     })
     .catch(() => {
@@ -4533,7 +4533,7 @@ function applyMode(mode, exam) {
 
       if (left <= 0) {
         /* 交卷请求失败后时钟会重启：5 秒内不再触发，避免每次 tick 都重复提交 */
-        if (Date.now() - lastAutoSubmitAt < 5000) return;
+        if (Date.now() - lastAutoSubmitAt < CONFIG.finishRetryMs) return;
         lastAutoSubmitAt = Date.now();
         clearInterval(clockTimer);
         clockTimer = null;
@@ -4963,7 +4963,7 @@ function armFullscreenRetry() {
      * 浏览器拒绝全屏时（用户拒绝、策略限制），不加冷却会变成
      * 「每点一下弹一次提示」，把界面刷满。
      */
-    if (Date.now() - fsRetryArmAt < 3000) return;
+    if (Date.now() - fsRetryArmAt < CONFIG.fullscreenRetryArmMs) return;
     fsRetryArmAt = Date.now();
 
     await guard.enterFullscreen();
@@ -5848,7 +5848,7 @@ async function syncServerMode({ mode, exam }) {
 }
 
 function startExamPolling() {
-  const TICK_MS = 15000;
+  const TICK_MS = CONFIG.modePollMs;
   let timer = null;
 
   const check = async () => {

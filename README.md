@@ -418,7 +418,7 @@ code-judge/
 │   ├── eval-mm-import.js   多模态导入评测（OCR + 字段拆分准确率）
 │   ├── eval-ai-tutor.js    助教提示词质量基准（规则评分）
 │   ├── eval-rag.js         本地知识库检索评测（Recall@5）
-│   └── check-*.js          260 个专项检查
+│   └── check-*.js          261 个专项检查
 └── data/
     ├── questions.json      服务端题库及完整判题用例
     ├── bank/               题库源码
@@ -924,6 +924,13 @@ pepper 丢失将导致全部口令无法验证。迁移环境时 `data/pepper.ke
 - **PATCH 作业不支持改 `classIds`，失效名单会被存成空数组（`server/assignment.js`、`server/routes/admin/assignments.js`）**：修改名单时 `classIds` 被静默忽略；若传入的账号或班级全部失效，旧实现会把空数组落盘，而空 `assignees` + 空 `classIds` 在展开时等于「布置给全体学生」。现在支持改 `classIds`，并按与发布一致的规则过滤失效项、全部失效时返回 400。
 - **历史考试列表缺少 `questionIds` 空值保护（`server/exam.js`）**：旧数据缺 `questionIds` 时 `historyForUser` 直接读 `.length` 会抛错，导致「我的考试」列表 500。改为空值兜底。
 - **回归**：`check-draft-sync` 增加 stdin 跨地址恢复断言；`check-realtime` 验证送达才落标记与 `marksForUser`/`markReminded`；`check-assignment` 增加 PATCH classIds 收窄名单与拒绝失效名单；`check-assignment-remind` 增加前端回写服务端标记断言；`check-session-fixes` 增加上述接线断言；`check-csv-encoding`、`check-class-rate`、`check-admin-records`、`check-exam-admin`、`check-docs`、`check-harness` 通过；测试规模保持 259 个（core 87 / ui 142 / env 16 / diag 14），默认 245。
+
+**统一配置：环境变量与集中参数（2027-01-01）**
+
+- **服务端单一配置源（`server/config.js`）**：新增统一配置模块，集中定义并导出路径（`ROOT` / `PUBLIC_DIR` / `DATA_DIR`）、监听（`PORT` / `HOST` / `HTTPS` / `TRUST_PROXY`）、判题限额与排队（`LIMITS` / `JUDGE` / `BODY_LIMITS`）、账号会话（`AUTH`）、安全阈值（`SECURITY_LIMITS`）、考试监考窗口（`PRESENCE` / `SCREEN`）、腾讯位置服务（`MAP`）、校区天气（`CAMPUS`）、文件与离线（`FILE_LIMITS` / `OFFLINE`）、后台任务与静态托管（`RUNTIME`）、提醒（`REMINDER`）、AI 运行时（`AI`）、证书（`CERT`）、信封会话（`SEAL`）、在线恢复（`RECOVERY`）、Docker 沙箱（`DOCKER`）、IP 情报（`IP_INTEL`）与存储容量（`STORE`）及前端参数（`CLIENT`）。提供 `envInt` / `envNumber` / `envBool` / `envString` 解析函数，未设置或留空取默认值，非法值在启动（模块加载）时明确报错并指出变量名与合法范围。
+- **模块接入与去重复**：`limits.js`、`judge.js`、`gate.js`、`auth.js`、`security.js`、`exam-presence.js`、`exam-screen.js`、`ws.js`、`tencent-map.js`、`campus-location.js`、`file-input.js`、`offline-sync.js`、`reminder.js`、`ai-engine.js`、`ai-providers.js`、`cert.js`、`client-download.js`、`seal.js`、`recovery.js`、`docker.js`、`ip-intel.js`、`store.js`、`routes/exam.js`、`routes/judge.js`、`server/index.js` 等全部改为读取集中配置；判题限额、排队上限、冷却、会话有效期、投屏大小、腾讯接口超时与静态地图缓存、AI 外部请求超时、证书有效期等均可用环境变量覆盖且默认值不变。36 个服务端模块重复解析 `PYEXAM_DATA_DIR` 的写法统一改为从 `server/config.js` 导入 `DATA_DIR`。
+- **前端运行时配置（`server/routes/system.js`、`server/index.js`、`public/js/config.js`）**：新增公开只读接口 `GET /api/config`，同时在返回 HTML 的 `</head>` 前注入 `globalThis.__CODEJUDGE_CONFIG__`（替换 `<` 防止提前闭合脚本块，均不含口令或密钥）；前端 `config.js` 优先读取注入值并校验范围，离线/静态托管回退同默认值。考试心跳、投屏间隔/宽度/质量、监考面板刷新与画面新鲜度、交卷重试、模式轮询、全屏重试冷却、草稿推送防抖与提示停留时间全部接入 `CONFIG`。
+- **回归**：新增 `tools/check-config.js`（core：默认值、环境变量覆盖与 `limitSummary` 同源、辅助解析函数、非法环境变量报错、模块接线与 `DATA_DIR` 去重、`/api/config` 与页面注入一致性、敏感字段不下发）；`check-limits`、`check-tencent-map`、`check-docs`、`check-harness`、`check-routes` 等通过；测试 261 个（core 89 / ui 142 / env 16 / diag 14），默认 247。
 
 **腾讯位置服务接入：安全中心 IP 定位地图与校区位置天气（2027-01-01）**
 
@@ -2677,18 +2684,18 @@ PYEXAM_DISABLE_DOCKER=1 npm start
 
 ### 16.1 用例分级
 
-`tools/` 下共 260 个 `check-*.js`，每个自带服务实例与无头浏览器，互不干扰。按改动影响面分为四级，登记表位于 `tools/test-tiers.mjs`：
+`tools/` 下共 261 个 `check-*.js`，每个自带服务实例与无头浏览器，互不干扰。按改动影响面分为四级，登记表位于 `tools/test-tiers.mjs`：
 
 | 级别 | 数量 | 适用场景 |
 |:--|--:|:--|
-| core | 88 | 判题、认证、沙箱、题库、组卷、考试状态、作业、班级、加密、编辑器接入、降级链、护栏自检、SQLite 后端、题版、班级学情、提交归档、增量备份、AI 工作台、外部 API 与个人 Key、智能检索与深度思考、路由契约、账号安全中心（IP 封禁/异常登录/会话漂移）、腾讯位置服务接入（IP 定位/地理编码/天气/静态地图/校区位置）、教学资料组织、评测批次归档、附件摘要、离线工作台静态数据、记住我会话与三端权限清单、客户端资源本地化与内置、面向对象建模检测（封装/继承/多态识别与建模要求核对）、文件操作专题（读写/定位/二进制/三语言答案）、考试在线监控（心跳/多端检测/接口鉴权）、会话与监考面板修复（名单 CSV/文件解析/接线断言）。后端改动必执行 |
+| core | 89 | 判题、认证、沙箱、题库、组卷、考试状态、作业、班级、加密、编辑器接入、降级链、护栏自检、SQLite 后端、题版、班级学情、提交归档、增量备份、AI 工作台、外部 API 与个人 Key、智能检索与深度思考、路由契约、账号安全中心（IP 封禁/异常登录/会话漂移）、腾讯位置服务接入（IP 定位/地理编码/天气/静态地图/校区位置）、教学资料组织、评测批次归档、附件摘要、离线工作台静态数据、记住我会话与三端权限清单、客户端资源本地化与内置、面向对象建模检测（封装/继承/多态识别与建模要求核对）、文件操作专题（读写/定位/二进制/三语言答案）、考试在线监控（心跳/多端检测/接口鉴权）、会话与监考面板修复（名单 CSV/文件解析/接线断言）、统一配置（环境变量覆盖/非法值报错/前端注入/数据目录去重）。后端改动必执行 |
 | ui | 142 | 布局、配色、文案、页头页脚、历史面板、分栏拖动、编辑器高度、后台知识库视图、AI 看板 2.0、附件摘要界面、离线工作台、离线云同步、题库扩容端到端、专题分层导航与题库领域分组、监考实时面板（在线状态/多端提示/自动刷新）。前端改动必执行 |
 | env | 16 | 证书、启动脚本、Docker、语言探测、文档数字核对。更换机器或调整部署时执行 |
 | diag | 14 | 特定缺陷的一次性复现。默认跳过 |
 
-四个级别的条目合计 260（另有 verify-scenario-py / check-new-questions / audit-bank / check-bank-expansion 四个 .mjs 沿用同一分级，不计入 check-*.js 口径），与磁盘文件数一致，无跨级重复、无未登记脚本。`check-harness.js` 会静态检查两件事：core 脚本必须带机读结论（退出码、`node:assert` 或 FAIL 标记），以及每个脚本都登记在分级表里。
+四个级别的条目合计 261（另有 verify-scenario-py / check-new-questions / audit-bank / check-bank-expansion 四个 .mjs 沿用同一分级，不计入 check-*.js 口径），与磁盘文件数一致，无跨级重复、无未登记脚本。`check-harness.js` 会静态检查两件事：core 脚本必须带机读结论（退出码、`node:assert` 或 FAIL 标记），以及每个脚本都登记在分级表里。
 
-默认执行 core、ui、env 三级，共 246 个用例。全量执行约 50 至 60 分钟，默认三级约 25 分钟。
+默认执行 core、ui、env 三级，共 247 个用例。全量执行约 50 至 60 分钟，默认三级约 25 分钟。
 
 ### 16.2 运行方式
 
@@ -2835,7 +2842,29 @@ spanOffset 与 cbOffset 相差 1000px        位置错误
 | `TENCENT_MAP_KEY` | 读取 `data/tencent-map.key` | 腾讯位置服务 Key（仅服务端使用，不下发浏览器） |
 | `TENCENT_MAP_API_BASE` | `https://apis.map.qq.com` | 腾讯位置服务接口地址（代理或测试环境可覆盖） |
 | `TENCENT_MAP_TIMEOUT_MS` | `3000` | 腾讯位置服务请求超时（毫秒，500–15000） |
+| `TENCENT_MAP_STATIC_TTL_MS` | `1800000` | 静态地图缓存有效期（毫秒） |
+| `PYEXAM_JUDGE_TIMEOUT_MS` | `800` | 单个测试点默认时限（毫秒，100–60000）；同组还有 `PYEXAM_JUDGE_PY_TIMEOUT_MS`、`PYEXAM_JUDGE_MEM_KB`、`PYEXAM_JUDGE_PY_MEM_KB`、`PYEXAM_JUDGE_OUTPUT_CHARS`、`PYEXAM_JUDGE_DEFAULT_MEM_MB` |
+| `PYEXAM_JUDGE_SLOTS` | `0` | 判题并发数；`0` 表示按 CPU 核数自动取 2–8 |
+| `PYEXAM_JUDGE_QUEUE_MAX_PENDING` / `_PER_KEY` / `_WAIT_MS` | `32` / `2` / `15000` | 判题排队上限、单用户并发与排队超时（毫秒） |
+| `PYEXAM_JUDGE_COOLDOWN_MS` | `5000` | 同一用户同一道题的判题冷却（毫秒） |
+| `PYEXAM_BODY_LIMIT_BYTES` / `PYEXAM_LARGE_BODY_LIMIT_BYTES` | `2097152` / `16777216` | 普通请求体与大请求体上限（字节） |
+| `PYEXAM_SESSION_TTL_MS` / `PYEXAM_REMEMBER_TTL_MS` | 7 天 / 30 天 | 普通会话与「记住我」会话有效期（毫秒） |
+| `PYEXAM_MAX_SESSIONS` | `3` | 单账号同时在线会话上限 |
+| `PYEXAM_PRESENCE_ONLINE_MS` / `PYEXAM_PRESENCE_HIDDEN_MS` | `30000` / `90000` | 考试在线心跳窗口（毫秒） |
+| `PYEXAM_SCREEN_MAX_BYTES` / `PYEXAM_SCREEN_KEEP_MS` | `614400` / `600000` | 投屏单帧上限（字节）与保留时间（毫秒） |
+| `PYEXAM_CLIENT_EXAM_HEARTBEAT_MS` | `10000` | 前端考试心跳间隔（毫秒） |
+| `PYEXAM_CLIENT_SCREEN_INTERVAL_MS` / `PYEXAM_CLIENT_MONITOR_REFRESH_MS` | `2200` / `5000` | 前端投屏上传间隔、监考面板自动刷新间隔（毫秒） |
+| `PYEXAM_CLIENT_RUN_TIMEOUT_MS` / `PYEXAM_CLIENT_AUTOSAVE_MS` | `4000` / `600` | 浏览器内执行时限、草稿自动保存间隔（毫秒） |
+| `PYEXAM_CAMPUS_WEATHER_TTL_MS` | `600000` | 校区天气缓存时间（毫秒） |
+| `PYEXAM_FILE_COUNT` / `PYEXAM_FILE_BYTES` / `PYEXAM_FILE_BASE64_BYTES` | `3` / `6291456` / `8388608` | 对话附件数量与大小限制 |
+| `PYEXAM_OFFLINE_MAX_CHARS` | `3000000` | 离线工作台同步快照最大字符数 |
+| `PYEXAM_DOWNLOAD_PORT` | `8080` | 手机客户端下载服务端口 |
+| `PYEXAM_WS_PING_MS` | `30000` | WebSocket 心跳间隔（毫秒） |
+| `PYEXAM_AI_CHAT_TIMEOUT_MS` / `PYEXAM_AI_STREAM_TIMEOUT_MS` | `90000` / `145000` | 外部模型对话与流式请求超时（毫秒） |
+| `PYEXAM_CA_YEARS` / `PYEXAM_SERVER_CERT_DAYS` | `10` / `730` | 本地 CA 有效年数与服务器证书有效天数 |
 | `SECURITY_GEO_LOOKUP` | 未设置 | 设为 `0` 关闭在线 IP 地理查询；测试模式下设为 `1` 才启用 |
+
+以上仅为常用项；全部可调参数、默认值与合法范围集中在 `server/config.js`（按 `LIMITS` / `JUDGE` / `BODY_LIMITS` / `AUTH` / `SECURITY_LIMITS` / `PRESENCE` / `SCREEN` / `MAP` / `CAMPUS` / `FILE_LIMITS` / `OFFLINE` / `RUNTIME` / `REMINDER` / `AI` / `CERT` / `CLIENT` 分组），未设置或留空使用默认值，非法值在启动时直接报错并指出变量名。前端运行时参数通过 `GET /api/config` 与页面注入的 `globalThis.__CODEJUDGE_CONFIG__` 下发（不含口令与密钥）。
 
 ## 附录 B 与单文件版本的关系
 

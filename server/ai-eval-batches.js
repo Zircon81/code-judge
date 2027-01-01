@@ -14,7 +14,7 @@ import { createGate } from './gate.js';
 import { onReload } from './recovery.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const DIRECTORY = process.env.PYEXAM_DATA_DIR ? path.resolve(process.env.PYEXAM_DATA_DIR) : path.join(ROOT, 'data');
+import { DATA_DIR as DIRECTORY } from './config.js';
 const FILE = path.join(DIRECTORY, 'ai-eval-batches.json');
 const REPORT_ROOT = path.join(ROOT, 'tools', 'eval');
 const gate = createGate(1, { maxPending: 4, waitMs: 30000 });

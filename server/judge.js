@@ -17,6 +17,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { LIMITS } from './limits.js';
+import { JUDGE } from './config.js';
 import { expandTest } from './tests-gen.js';
 
 const OUTPUT_LIMIT = LIMITS.outputChars; // 超出即截断并判为超限
@@ -304,7 +305,7 @@ export async function runPython(code, stdin, { timeoutMs = LIMITS.timeoutMs } = 
  */
 export async function warmPython() {
   if (!(await detectPython())) return false;
-  const r = await runPython('pass\n', '', { timeoutMs: 15000 });
+  const r = await runPython('pass\n', '', { timeoutMs: JUDGE.warmTimeoutMs });
   return r.exit === 0;
 }
 
@@ -342,9 +343,9 @@ export async function judge(code, tests, {
   async function evaluateOutput(test,input,actual){
     if(test.checker?.mode!=='custom')return checkOutput(actual,test,normalize);
     const code=test.checker.code;
-    if(!customCheckers.has(code))customCheckers.set(code,await prepare('python',code,{timeoutMs:2000,dockerOnly:true}));
+    if(!customCheckers.has(code))customCheckers.set(code,await prepare('python',code,{timeoutMs:JUDGE.checkerTimeoutMs,dockerOnly:true}));
     const checker=customCheckers.get(code);
-    const verdict=await checker.run(JSON.stringify({input,expected:test.expected,actual}),{timeoutMs:2000,memKb:65536});
+    const verdict=await checker.run(JSON.stringify({input,expected:test.expected,actual}),{timeoutMs:JUDGE.checkerTimeoutMs,memKb:JUDGE.checkerMemKb});
     const answer=normalize(verdict.out).trim();
     if(checker.compileError||verdict.exit!==0||verdict.overMem||!['AC','WA'].includes(answer))throw Object.assign(Error('自定义判题器执行异常，请联系管理员'),{status:503});
     return answer==='AC';
@@ -364,7 +365,7 @@ export async function judge(code, tests, {
         memKb: null,
         status: 'CE',
         visible: true,
-        stderr: String(r.err || '编译失败').slice(0, 2000),
+        stderr: String(r.err || '编译失败').slice(0, JUDGE.compileErrorChars),
       };
       if (onCase) onCase(item);
 

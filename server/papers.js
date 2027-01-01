@@ -24,9 +24,7 @@ const writeGate = createGate(1);
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 /** 运行时可写目录，和 store.js 用同一套规则（测试可指向临时目录）。 */
-const DATA_DIR = process.env.PYEXAM_DATA_DIR
-  ? path.resolve(process.env.PYEXAM_DATA_DIR)
-  : path.join(ROOT, 'data');
+import { DATA_DIR } from './config.js';
 
 const FILE = path.join(DATA_DIR, 'papers.json');
 

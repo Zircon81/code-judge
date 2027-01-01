@@ -1,4 +1,8 @@
 import os from 'node:os';
+import { JUDGE } from './config.js';
+
+/** 排队任务每等待这么久获得 1 点老化优先级，避免被持续到来的交互任务饿死。 */
+const AGE_BONUS_MS = 3000;
 
 /**
  * 并发闸门。
@@ -97,7 +101,7 @@ export function createGate(max, { maxPending = Infinity, waitMs = 0, perKey = In
         } finally {
           // Age waiting jobs to avoid starvation when interactive work arrives continuously.
           const now = Date.now();
-          const rank = item => item.priority + Math.floor((now - item.entered) / 3000);
+          const rank = item => item.priority + Math.floor((now - item.entered) / AGE_BONUS_MS);
           let best = 0;
           for (let i = 1; i < waiting.length; i++) {
             if (rank(waiting[i]) > rank(waiting[best])) best = i;
@@ -117,6 +121,7 @@ export function createGate(max, { maxPending = Infinity, waitMs = 0, perKey = In
 
 /** 判题用：同时跑多少个测试点集合。取 CPU 核数，限制在 2–8 之间。 */
 export function judgeConcurrency() {
+  if (JUDGE.slots > 0) return JUDGE.slots;
   let n = 2;
   try {
     n = os.cpus().length;
