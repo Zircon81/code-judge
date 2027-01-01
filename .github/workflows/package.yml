@@ -28,12 +28,13 @@ jobs:
         run: |
           set -eu
           EXPECTED_PY=$(cut -d. -f1,2 .python-version)
+          EXPECTED_Q=$(python -c 'import json; d=json.load(open("data/questions.json", encoding="utf-8")); print(len(d if isinstance(d, list) else d["questions"]))')
           docker build --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
             --label "org.opencontainers.image.revision=$GITHUB_SHA" -t "$IMAGE:latest" .
           docker run -d --name judge-test -p 127.0.0.1:4567:4567 "$IMAGE:latest"
           trap 'docker rm -f -v judge-test >/dev/null' EXIT
           curl -fsS --retry 20 --retry-all-errors --retry-delay 2 http://127.0.0.1:4567/api/health \
-            | EXPECTED_PY="$EXPECTED_PY" python -c 'import json,os,sys; h=json.load(sys.stdin); assert h["questions"] == 810 and h["python"].startswith("Python " + os.environ["EXPECTED_PY"] + "."), h'
+            | EXPECTED_PY="$EXPECTED_PY" EXPECTED_Q="$EXPECTED_Q" python -c 'import json,os,sys; h=json.load(sys.stdin); assert h["questions"] == int(os.environ["EXPECTED_Q"]) and h["python"].startswith("Python " + os.environ["EXPECTED_PY"] + "."), h'
           curl -fsS http://127.0.0.1:4567/vendor/pyodide/0.28.3/python_stdlib.zip -o /dev/null
       - name: Publish to GitHub Packages
         env:
