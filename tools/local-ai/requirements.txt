@@ -5,7 +5,7 @@ onnxruntime==1.32.0
 # 因此这里不再锁定到受影响的固定版本，安装时取可用版本（与 README 手动安装命令一致）。
 pillow
 faster-whisper==1.2.1
-piper-tts==1.9.2
+piper-tts==1.9.3
 pymupdf==2.3
 python-docx==1.2.0
 scikit-learn==1.10.0
