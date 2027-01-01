@@ -399,7 +399,7 @@ code-judge/
 │   │   ├── ui.js           渲染层
 │   │   └── main.js         装配与事件绑定
 │   ├── vendor/             编辑器与排版库打包产物
-│   │   ├── katex.js        KaTeX 数学排版（264 KB）
+│   │   ├── katex.js        KaTeX 数学排版（262 KB）
 │   │   └── katex/          KaTeX 样式与字体（60 个字体文件）
 │   ├── data/
 │   │   └── topics.json     专题元信息

@@ -41,9 +41,9 @@
     "@lezer/python": "^1.1.19",
     "@yowasp/clang": "^22.0.0-git20542-10",
     "@yowasp/runtime": "^11.0.72",
-    "htmlparser2": "^10.0.0",
+    "htmlparser2": "^12.0.0",
     "ipaddr.js": "^2.2.0",
-    "katex": "^0.16.11",
+    "katex": "^0.19.8",
     "markdown-it": "^15.1.1",
     "markdown-it-texmath": "^1.0.0"
   },
