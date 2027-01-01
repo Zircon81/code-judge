@@ -95,6 +95,8 @@ mobile/harmony/build-profile.json5
 # 测试产物
 data-test/
 data-test-certs/
+data-test-src/
+data-test-dst/
 *.png
 !public/screenshots/*.png
 !public/icons/icon-192.png

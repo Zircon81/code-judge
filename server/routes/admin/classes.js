@@ -4,6 +4,11 @@
  */
 export function createAdminClassesRoutes($ctx) {
   const { loadQuestions, readSubmissions, listClasses, getClass, createClass, updateClass, removeClass, changeMembers, decorate, parseRoster, rosterTemplate, rosterCsv, ensureClassesWithMembers, buildClassAnalytics, register, listUsers, sendJson, sendCsv, readBody, audit } = $ctx;
+  /* 文件名日期按服务器本地时区取：toISOString 是 UTC，凌晨导出会差一天 */
+  const localStamp = (d = new Date()) => {
+    const p = n => String(n).padStart(2, '0');
+    return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+  };
   return async function adminClassesRoutes(req, res, url, parts, route, method, action) {
     {
 
@@ -53,13 +58,13 @@ export function createAdminClassesRoutes($ctx) {
 
       /* 名单模板：让老师知道要填哪几列 */
       if (method === 'GET' && parts[2] === 'import-template') {
-        const stamp = new Date().toISOString().slice(0, 10);
+        const stamp = localStamp();
         return sendCsv(res, `学生名单模板_${stamp}.csv`, rosterTemplate());
       }
 
       /* 导出班级名单：按班级分组，方便对账「谁在哪个班」 */
       if (method === 'GET' && parts[2] === 'export') {
-        const stamp = new Date().toISOString().slice(0, 10);
+        const stamp = localStamp();
         const cls = await listClasses();
         return sendCsv(res, `班级名单_${stamp}.csv`, rosterCsv(all, cls));
       }

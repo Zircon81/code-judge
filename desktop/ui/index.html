@@ -28,7 +28,7 @@
       <button type="button" class="btn small primary" id="switchPlatform" title="切换到判题平台窗口（也可直接按 Alt+Tab 切换）" hidden>切换到判题平台</button>
       <button type="button" class="btn small ghost" id="closePlatform" title="关闭判题平台窗口（连接器保持打开）" hidden>关闭平台</button>
       <button type="button" class="pill pill-btn" id="autostartToggle" title="登录 Windows 后自动在托盘运行" aria-pressed="false">开机自启 · 关</button>
-      <button type="button" class="btn small ghost" id="fullscreenToggle" title="切换全屏（F11）" aria-pressed="true">退出全屏</button>
+      <button type="button" class="btn small ghost icon-only-btn" id="fullscreenToggle" title="退出全屏（F11）" aria-label="退出全屏（F11）" aria-pressed="true"></button>
     </div>
   </header>
 
@@ -217,7 +217,7 @@
         <li>「打开客户端后自动连接上次的服务器」关闭后，启动只填入上次的服务器信息（包括开机自启恢复窗口时），不会自动打开平台窗口；可在连接表单下方随时切换。</li>
         <li>「发布者签名与信任中心」可检查当前程序 Authenticode 签名、导出发布者证书或在本机信任发布者；安装包也会把同一公钥证书附带在安装目录。若打开平台页面异常或需要重置各服务器登录状态，可在运行诊断中「清理网页缓存」（需先关闭平台窗口）。</li>
         <li>连接成功后连接器窗口保持打开，与判题平台窗口同时存在；可按 Alt+Tab 在两个窗口间切换，也可点击连接器右上角「切换到判题平台」或「关闭平台」。关闭平台不会关闭连接器。</li>
-        <li>应用默认以全屏启动，便于投屏和考场统一展示；按 F11 或点击右上角按钮可切换全屏，Esc 可退出全屏。</li>
+        <li>应用默认以全屏启动，便于投屏和考场统一展示；连接器右上角的图标按钮、判题平台与离线工作台窗口右下角的悬浮图标按钮以及 F11 均可切换全屏（鼠标悬停可查看当前是退出还是进入全屏），连接器窗口中 Esc 也可退出全屏。</li>
         <li>启动器支持命令行参数：<code>--minimized</code> 托盘静默、<code>--offline</code> 直接打开离线工作台、<code>--diagnostics</code> 打开诊断面板、<code>--connect &lt;配对码或服务器标识&gt;</code> 启动后自动连接、<code>--no-fullscreen</code> 以窗口模式启动；再次运行客户端并传入这些参数会转发给已打开实例。</li>
         <li>安装包可选创建开始菜单快捷方式与「Code Judge 离线工作台」桌面快捷方式（使用 <code>--offline</code>）；静默安装可用 <code>/S /D=目录</code> 配合 <code>/CJ_AUTOSTART</code>、<code>/CJ_NODESKTOP</code>、<code>/CJ_NOSTARTMENU</code>、<code>/CJ_OFFLINE</code> 等开关。</li>
       </ol>

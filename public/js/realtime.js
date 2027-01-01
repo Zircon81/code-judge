@@ -57,11 +57,11 @@ function onMessage(ev) {
       body: msg.body || '',
       /*
        * 用服务端给的 assignmentId + stage 做键 ——
-       * 和前端那套补发逻辑用的是同一个身份，
-       * 两边都收到时不会弹两条。
+       * 和前端那套补发逻辑（main.js 的 checkAssignmentReminders）同样的键，
+       * 两边恰好同时到达时由 notify 的去重窗口挡掉第二条。
        */
-      key: 'ws-asg-' + msg.assignmentId + '-' + msg.stage,
-      dedupeMs: 0,
+      key: 'asg-' + msg.assignmentId + ':' + msg.stage,
+      dedupeMs: 60000,
       tone: 'alarm',
     });
   }
@@ -70,26 +70,35 @@ function onMessage(ev) {
 function connect() {
   if (stopped || !token) return;
 
+  let ws;
   try {
-    socket = new WebSocket(wsUrl(token));
+    ws = new WebSocket(wsUrl(token));
   } catch {
     scheduleRetry();
     return;
   }
+  socket = ws;
 
-  socket.addEventListener('open', () => {
+  ws.addEventListener('open', () => {
+    if (ws !== socket) return;
     retry = 0;
   });
 
-  socket.addEventListener('message', onMessage);
+  ws.addEventListener('message', onMessage);
 
-  socket.addEventListener('close', () => {
+  ws.addEventListener('close', () => {
+    /*
+     * 旧连接（退出登录或被新令牌替换）的 close 可能晚于新连接建立才到达。
+     * 这时不能把全局 socket 置空，更不能排一次重连 —— 否则会把正在用的连接
+     * 丢掉，还会在 1 秒后多连出一条幽灵连接。
+     */
+    if (ws !== socket) return;
     socket = null;
     scheduleRetry();
   });
 
   /* 出错后浏览器也会触发 close，这里不重复排重连 */
-  socket.addEventListener('error', () => { /* 交给 close */ });
+  ws.addEventListener('error', () => { /* 交给 close */ });
 }
 
 function scheduleRetry() {
@@ -111,11 +120,20 @@ function scheduleRetry() {
  * @param {string} userToken 登录令牌；空字符串表示未登录，直接跳过
  */
 export function startRealtime(userToken) {
-  token = String(userToken || '');
-  if (!token) return;
-  if (socket) return;   // 已经在连了
+  const next = String(userToken || '');
+  if (!next) return;
+  if (next === token && socket) return;   // 同一令牌已经在连了
 
+  /* 换了账号/令牌（或旧的连接已断）：清掉退避定时器与旧连接后重新建连 */
+  if (timer) { clearTimeout(timer); timer = null; }
+  if (socket) {
+    const old = socket;
+    socket = null;
+    try { old.close(); } catch { /* 忽略 */ }
+  }
   stopped = false;
+  token = next;
+  retry = 0;
   connect();
 }
 
@@ -128,9 +146,12 @@ export function stopRealtime() {
     timer = null;
   }
   if (socket) {
-    try { socket.close(); } catch { /* 忽略 */ }
+    const old = socket;
+    /* 先摘掉全局引用：旧连接的 close 回调会据此忽略自身，不影响之后的重新登录 */
     socket = null;
+    try { old.close(); } catch { /* 忽略 */ }
   }
+  retry = 0;
 }
 
 /** 当前是否连着（调试用）。 */

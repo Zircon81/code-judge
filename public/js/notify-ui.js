@@ -23,7 +23,14 @@ function ago(ts) {
   if (diff < 3600000) return Math.floor(diff / 60000) + ' 分钟前';
   const d = new Date(ts);
   const p = n => String(n).padStart(2, '0');
-  return `${p(d.getHours())}:${p(d.getMinutes())}`;
+  const clock = `${p(d.getHours())}:${p(d.getMinutes())}`;
+  const now = new Date();
+  if (d.toDateString() === now.toDateString()) return clock;
+  const yesterday = new Date(now);
+  yesterday.setDate(yesterday.getDate() - 1);
+  if (d.toDateString() === yesterday.toDateString()) return '昨天 ' + clock;
+  /* 更早的通知必须带日期：只显示 14:20 会让人以为是今天的 */
+  return (d.getFullYear() === now.getFullYear() ? '' : d.getFullYear() + '-') + p(d.getMonth() + 1) + '-' + p(d.getDate()) + ' ' + clock;
 }
 
 /**

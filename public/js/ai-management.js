@@ -4,7 +4,7 @@ import {renderTutorMarkdown} from './tutor-markdown.js';
 
 const STRATEGY_LABELS={balanced:'智能平衡',quality:'质量优先',fast:'响应优先'};
 const MODEL_LABELS={advanced:'Qwen3.5-9B',vision:'OCR + 文本模型','deepseek-coder-v2':'DeepSeek-Coder-V2-Lite-Instruct'};
-const PROMPT_STRENGTHS={light:{label:'简洁',maxTokens:700},standard:{label:'标准',maxTokens:1200},deep:{label:'深入',maxTokens:2000}};
+const PROMPT_STRENGTHS={light:{label:'简洁',maxTokens:700},standard:{label:'标准',maxTokens:1200},deep:{label:'深入',maxTokens:3000}};
 const TASK_LABELS={
   free:'自由对话',hint:'分级提示',debug:'报错诊断',cost:'复杂度分析',test:'边界用例',explain:'代码推演','code-review':'AI 代码评审',
   review:'错因复习',quiz:'知识自测',learn:'概念讲解',lesson:'课堂教案',proof:'题面校对',draft:'原创命题',
@@ -31,6 +31,7 @@ const STATUS_LABELS={200:'成功',400:'请求无效',401:'未登录',403:'无权
 
 const GROUP_LABELS={learning:'学习辅导',teaching:'教师备课',coding:'代码辅助',visual:'视觉识别',special:'特殊'};
 const FIELDS={context:'上下文长度（Token）',temperature:'生成温度',maxTokens:'最大生成 Token',threads:'推理线程数',reserve:'显存预留（MB）',cache:'提示缓存（MB）',gpuIdle:'GPU 空闲释放（秒）',cpuIdle:'CPU 空闲释放（秒）',ragIdle:'检索空闲释放（秒）'};
+const SEARCH_FIELDS={searchRounds:'普通检索轮数（1～5）',searchDeepRounds:'深入检索轮数（1～6）',searchSources:'普通最多来源（3～12）',searchDeepSources:'深入最多来源（3～16）',searchReadPages:'普通阅读网页数（1～8）',searchDeepReadPages:'深入阅读网页数（1～10）',thinkingLow:'思考预算占比 · 低（%）',thinkingMedium:'思考预算占比 · 中（%）',thinkingHigh:'思考预算占比 · 高（%）'};
 const ICONS={
   models:'<rect x="7" y="7" width="10" height="10" rx="2"/><path d="M9 3v4M15 3v4M9 17v4M15 17v4M3 9h4M3 15h4M17 9h4M17 15h4"/>',
   config:'<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/>',
@@ -106,6 +107,14 @@ export function mountAIManagement(){
         <textarea id="aiSystemPrompt" class="filter-input ai-textarea" rows="3" maxlength="2000" placeholder="可选：补充课程要求、术语偏好或禁止事项；留空则只用内置平台背景"></textarea>
       </section>
       <section class="ai-subcard">
+        <div class="ai-subhead"><h4>深度思考与联网搜索</h4><small>思考预算占比、检索轮数与多轮多角度验证</small></div>
+        <div class="ai-config-grid" id="aiSearchFields"></div>
+        <label class="ai-check-line"><input type="checkbox" id="aiSearchMedia"> 启用多模态检索（识别并优先返回视频、图片、音频等来源）</label>
+        <label class="ai-check-line"><input type="checkbox" id="aiSearchVerify"> 启用多角度验证（多角度查询、跨站点交叉核对，并提示来源分歧）</label>
+        <label class="ai-field"><span>自定义检索与鉴别要求（可选，最多 600 字）</span><textarea id="aiSearchHint" class="filter-input ai-textarea" rows="2" maxlength="600" placeholder="例如：优先近三年官方文档；视频来源需标注平台；对存在争议的结论列出不同观点"></textarea></label>
+        <p class="ai-hint">「深入检索」会在深度思考、深入强度或用户选择深入检索时启用；多模态来源只检索公开页面及其元信息，不下载受版权保护的音视频内容。</p>
+      </section>
+      <section class="ai-subcard">
         <div class="ai-subhead"><h4>本地模型目录</h4><small>将 GGUF 文件放入 tools/local-ai 后登记，可在 AI 对话中选择</small></div>
         <label class="ai-field"><span>自动调度高级文本模型</span><select id="aiPrimaryTextModel" class="filter-input"></select></label>
         <div class="ai-config-grid ai-config-grid--3">
@@ -124,6 +133,10 @@ export function mountAIManagement(){
       <section class="ai-subcard"><div class="ai-subhead"><h4>模型上下文长度</h4><small>单次请求可覆盖默认值，切换长度时重新加载模型</small></div><div class="ai-config-grid" id="aiModelContexts"></div></section>
       <section class="ai-subcard">
         <div class="ai-subhead"><h4>访问与配额</h4><small>设置双周期 Token 与调用次数上限，管理员不受限</small></div>
+        <label class="ai-check-line"><input type="checkbox" id="aiAllowDeep"> 允许学生与教师设置深度思考</label>
+        <label class="ai-check-line"><input type="checkbox" id="aiAllowSearch"> 允许学生与教师使用智能搜索（本地知识库）</label>
+        <label class="ai-check-line"><input type="checkbox" id="aiAllowWeb"> 允许联网搜索（自动提取当前问题的关键词，发送至公开搜索服务）</label>
+        <label class="ai-check-line"><input type="checkbox" id="aiAllowTrace"> 允许学生与教师选择展示过程摘要（额外生成说明，计入用量）</label>
         <label class="ai-check-line"><input type="checkbox" id="aiAllowUserKeys" checked> <span>允许学生与教师配置个人 API Key（使用个人 Key 不消耗平台额度，但仍记录用量统计）</span></label>
         <fieldset class="ai-field ai-student-models">
           <legend>学生可选模型<em id="aiStudentModelsSummary">正在读取模型清单…</em></legend>
@@ -150,7 +163,7 @@ export function mountAIManagement(){
             <label class="ai-field"><span>试跑模型</span><select id="aiPromptRunModel" class="filter-input"><option value="auto">自动调度</option></select></label>
             <label class="ai-field"><span>回答强度<em id="aiPromptStrengthHint">≤1200 Token</em></span><select id="aiPromptStrength" class="filter-input"><option value="light">简洁 · 只给要点</option><option value="standard" selected>标准 · 讲解与步骤</option><option value="deep">深入 · 推导与扩展</option></select></label>
             <label class="ai-field"><span>温度（0～1）</span><input id="aiPromptTemperature" class="filter-input" type="number" min="0" max="1" step="0.05" inputmode="decimal" placeholder="默认"></label>
-            <label class="ai-field"><span>最大 Token（64～3000）</span><input id="aiPromptMaxTokens" class="filter-input" type="number" min="64" max="3000" step="64" inputmode="numeric" placeholder="默认 1200"></label>
+            <label class="ai-field"><span>最大 Token（64～8192）</span><input id="aiPromptMaxTokens" class="filter-input" type="number" min="64" max="8192" step="64" inputmode="numeric" placeholder="默认 1200"></label>
           </div>
           <p class="ai-hint" id="aiPromptParamHint">强度同时影响「渲染预览」的提示词与「试跑」；模型、温度与最大 Token 只作用于试跑，留空使用默认值。</p>
           <details class="ai-default-box" id="aiPromptDefaultBox" hidden>
@@ -283,7 +296,7 @@ export function mountAIManagement(){
     const maxRaw=($('aiPromptMaxTokens')?.value||'').trim();
     if(maxRaw!==''){
       const maxTokens=Number(maxRaw);
-      if(!Number.isFinite(maxTokens)||!Number.isInteger(maxTokens)||maxTokens<64||maxTokens>3000)throw Error('最大 Token 需为 64～3000 之间的整数');
+      if(!Number.isFinite(maxTokens)||!Number.isInteger(maxTokens)||maxTokens<64||maxTokens>8192)throw Error('最大 Token 需为 64～8192 之间的整数');
       params.maxTokens=maxTokens;
     }
     return params;
@@ -689,9 +702,26 @@ export function mountAIManagement(){
       input.oninput=()=>markDirty(true);
       input.onchange=()=>markDirty(true);
     }
+    const searchTarget=$('aiSearchFields');searchTarget.replaceChildren();
+    for(const [key,label] of Object.entries(SEARCH_FIELDS)){
+      const input=el('input','filter-input');input.type='number';input.name=key;
+      const [min,max]=(data?.ranges?.[key])||[0,999];
+      input.min=String(min);input.max=String(max);input.step='1';
+      input.value=config[key]??min;
+      input.oninput=()=>markDirty(true);input.onchange=()=>markDirty(true);
+      searchTarget.append(field(label,input));
+    }
+    $('aiSearchMedia').checked=config.searchMedia!==false;
+    $('aiSearchVerify').checked=config.searchVerify!==false;
+    $('aiSearchHint').value=config.searchHint||'';
 
     $('aiSystemPrompt').value=config.systemPrompt||'';
     const access=config.access||{studentModels:['auto','advanced'],allowUserKeys:true,fiveHourRequests:40,fiveHourTokens:60000,weeklyRequests:300,weeklyTokens:450000};
+    $('aiAllowDeep').checked=access.allowDeep!==false;
+    $('aiAllowSearch').checked=access.allowSearch===true;
+    $('aiAllowWeb').checked=access.allowWeb===true;
+    $('aiAllowWeb').disabled=!$('aiAllowSearch').checked;
+    $('aiAllowTrace').checked=access.allowTrace===true;
     if($('aiAllowUserKeys'))$('aiAllowUserKeys').checked=access.allowUserKeys!==false;
     providers=(config.externalProviders||[]).map(provider=>({...provider,models:(provider.models||[]).map(model=>({...model})),apiKey:'',clearKey:false,testStatus:'',testTone:''}));
     if(Array.isArray(data?.presets)&&data.presets.length&&!providerPresets.length){providerPresets=data.presets;fillProviderPresetOptions();}
@@ -712,10 +742,11 @@ export function mountAIManagement(){
     for(const box of document.querySelectorAll('[data-ai-code-task]')){box.checked=(config.codingTasks||[]).includes(box.dataset.aiCodeTask);box.onchange=()=>markDirty(true);}
   }
 
-  for(const id of ['aiSystemPrompt','aiFiveHourRequests','aiFiveHourTokens','aiWeeklyRequests','aiWeeklyTokens']){
+  for(const id of ['aiSystemPrompt','aiSearchHint','aiFiveHourRequests','aiFiveHourTokens','aiWeeklyRequests','aiWeeklyTokens']){
     const input=$(id);
     input.oninput=()=>markDirty(true);
   }
+  for(const id of ['aiSearchMedia','aiSearchVerify'])$(id).onchange=()=>markDirty(true);
   $('aiStudentModels').addEventListener('change',event=>{
     const input=event.target.closest('input[data-student-model]');
     if(!input)return;
@@ -746,7 +777,7 @@ export function mountAIManagement(){
   function saveConfig(){
     if(!data||busy)return;
     const config={};
-    for(const input of $('aiConfigFields').querySelectorAll('[name]')){
+    for(const input of [...$('aiConfigFields').querySelectorAll('[name]'),...$('aiSearchFields').querySelectorAll('[name]')]){
       if(input.name==='strategy'||input.name==='textKV'||input.name==='thinking')config[input.name]=input.value;
       else if(input.name==='warm')config[input.name]=input.value==='true';
       else{
@@ -759,6 +790,9 @@ export function mountAIManagement(){
       if(!input.checkValidity()){input.reportValidity();return;}
     }
     config.systemPrompt=($('aiSystemPrompt').value||'').trim();
+    config.searchMedia=$('aiSearchMedia').checked;
+    config.searchVerify=$('aiSearchVerify').checked;
+    config.searchHint=($('aiSearchHint').value||'').trim();
     config.customModels=customModels.map(model=>({...model}));
     config.modelContexts=Object.fromEntries([...$('aiModelContexts').querySelectorAll('select')].filter(s=>s.value&&['advanced',...config.customModels.map(model=>model.id)].includes(s.dataset.contextModel)).map(s=>[s.dataset.contextModel,Number(s.value)]));
     config.primaryTextModel=$('aiPrimaryTextModel').value||'advanced';
@@ -768,6 +802,10 @@ export function mountAIManagement(){
     const pickedModels=selectedStudentModels();
     config.access={
       studentModels:pickedModels&&pickedModels.length?pickedModels:['auto'],
+      allowDeep:$('aiAllowDeep').checked,
+      allowSearch:$('aiAllowSearch').checked,
+      allowWeb:$('aiAllowSearch').checked&&$('aiAllowWeb').checked,
+      allowTrace:$('aiAllowTrace').checked,
       allowUserKeys:$('aiAllowUserKeys')?$('aiAllowUserKeys').checked:true,
       fiveHourRequests:Number($('aiFiveHourRequests').value||0),
       fiveHourTokens:Number($('aiFiveHourTokens').value||0),
@@ -781,6 +819,10 @@ export function mountAIManagement(){
   }
   $('aiSave').onclick=saveConfig;
   $('aiSaveProviders').onclick=saveConfig;
+  for(const id of ['aiAllowDeep','aiAllowSearch','aiAllowWeb','aiAllowTrace'])$(id).onchange=()=>{
+    $('aiAllowWeb').disabled=!$('aiAllowSearch').checked;
+    markDirty(true);
+  };
   if($('aiAllowUserKeys'))$('aiAllowUserKeys').onchange=()=>markDirty(true);
   $('aiProviderFetch').onclick=async()=>{
     const preset=$('aiProviderPreset').value;

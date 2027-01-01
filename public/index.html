@@ -149,6 +149,16 @@
       </div>
     </div>
 
+    <!-- 异常登录反制：中等风险时出现的一次性安全验证（算术挑战） -->
+    <div id="authChallengeField" class="auth-field" hidden>
+      <label for="authChallengeAnswer">安全验证</label>
+      <div class="auth-input-wrap">
+        <input id="authChallengeAnswer" type="text" inputmode="numeric" autocomplete="off"
+               placeholder="请输入计算结果">
+      </div>
+      <span class="auth-field-note" id="authChallengeQuestion"></span>
+    </div>
+
     <div id="authResetField" class="auth-field" hidden>
       <label for="authNewPassword">设置新密码</label>
       <div class="auth-input-wrap">
@@ -246,6 +256,7 @@
     </p>
     <ul class="exam-lock-rules">
       <li>禁止复制、粘贴、剪切与右键菜单</li>
+      <li>进入后请允许浏览器共享屏幕，界面投屏供监考查看</li>
       <li>连续 5 分钟无操作、大段输入等仅供复核</li>
       <li id="guardPolicy"></li>
     </ul>
@@ -287,6 +298,7 @@
   <span class="exam-rest">剩余 <b id="examClock">--:--</b></span>
   <span class="exam-hint">参考答案、提交历史、用例详情均已关闭</span>
   <span id="guardInfo" role="status" hidden></span>
+  <button id="examScreenBtn" class="btn small exam-screen-btn" type="button" data-state="idle">开启投屏</button>
   <button id="examEndBtn" class="btn small" type="button">交卷</button>
 </div>
 

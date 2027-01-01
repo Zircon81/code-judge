@@ -119,6 +119,19 @@ try {
     countDrops: favList2.data?.length === 1,
   };
 
+  /*
+   * 多个不同题号并发收藏：服务端读改写整份 favorites.json 必须串行，
+   * 否则后写的会覆盖先写的，最终只留下最后一题。
+   */
+  const burstIds = ['b06', 'b07', 'b08', 'b09', 'b10'];
+  const burst = await Promise.all(burstIds.map(questionId => api(alice, '/api/favorites', { questionId })));
+  const burstList = await api(alice, '/api/favorites');
+  out.favoriteBurst = {
+    ok: burst.every(r => r.status === 200 && r.data?.favorited === true),
+    count: Array.isArray(burstList.data) ? burstList.data.length : 0,
+    allPresent: burstIds.every(id => Array.isArray(burstList.data) && burstList.data.includes(id)),
+  };
+
   /* ---- 性能画像 ---- */
 
   const sol = JSON.parse(fs.readFileSync(path.join(ROOT, 'data', 'solutions.json'), 'utf8'));
@@ -142,6 +155,8 @@ try {
   out.verdict = {
     notesWork: Object.values(out.notes).every(Boolean),
     favoritesToggle: Object.values(out.favorites).every(Boolean),
+    favoritesConcurrent: out.favoriteBurst?.ok === true && out.favoriteBurst?.count === 6
+      && out.favoriteBurst?.allPresent === true,
     profileWorks: out.profile.status === 200
       && out.profile.count >= 2
       && out.profile.sorted

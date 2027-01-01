@@ -199,6 +199,16 @@ try {
   /* 老卡片应该已经不在页面上了 */
   out.noStandaloneCard = await page.evaluate(() => !document.getElementById('asgBar'));
 
+  /*
+   * 前端补发后应把标记回写到服务端 reminders.json：
+   * 否则每分钟的定时扫描会在同一档位再推一次 WebSocket。
+   */
+  await sleep(600);
+  const marksPath = path.join(DATA_TEST, 'reminders.json');
+  out.serverMarks = fs.existsSync(marksPath) ? JSON.parse(fs.readFileSync(marksPath, 'utf8')) : {};
+  out.stuId = stuId;
+  out.asgIds = [a.data?.id, b.data?.id];
+
   out.pageErrors = errs;
 
   /* 清理 B/C，避免影响别的测试 */
@@ -242,6 +252,15 @@ const verdict = {
   hasAssignmentTab: out.studyTab?.hasAsgTab === true,
   tabRendersItems: (out.studyTab?.items || 0) === 3,
   standaloneCardGone: out.noStandaloneCard === true,
+
+  /* 前端补发的两档提醒都应回写到服务端标记（键形如 作业id:用户id:档位） */
+  serverMarksFromFrontend: (() => {
+    const keys = Object.keys(out.serverMarks || {});
+    const [aId, bId] = (out.asgIds || []);
+    return !!aId && !!bId && keys.length === 2
+      && keys.includes(`${aId}:${out.stuId}:1d`)
+      && keys.includes(`${bId}:${out.stuId}:1h`);
+  })(),
 };
 
 const allOk = Object.values(verdict).every(Boolean);

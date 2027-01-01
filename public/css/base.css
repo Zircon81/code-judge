@@ -1463,30 +1463,100 @@ pre {
 
 /* ===== 5. 学生端 ===== */
 
-/* --- 题库选择条 --- */
+/* --- 专题导航（领域 → 专题两层） --- */
 .topic-bar {
   display: flex;
-  gap: var(--sp-2);
-  overflow-x: auto;
+  flex-direction: column;
+  gap: 9px;
+  min-width: 0;
   padding: 2px 2px var(--sp-2);
-  scrollbar-width: thin;
-  /* 右侧留一点内边距，最后一个卡片不至于贴边被切开 */
-  scroll-padding-inline: 2px;
-  scroll-snap-type: x proximity;
 }
 
-/* 专题栏能横向滚动时，右侧渐隐提示「还有内容」。
- * 窄屏上 6 个专题放不下，不提示的话用户只会以为只有 3 个。
- * 用 mask 而不是伪元素：不遮挡点击，也不需要额外 DOM。 */
+/* 第一层：学习领域标签 */
+.topic-groups {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+
+.topic-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 30px;
+  padding: 4px 9px 4px 10px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--bg);
+  color: var(--fg);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 650;
+  line-height: 1.4;
+  cursor: pointer;
+  transition: border-color var(--transition), background var(--transition), color var(--transition);
+}
+
+.topic-group:hover {
+  border-color: color-mix(in srgb, var(--brand) 55%, var(--line));
+  color: var(--brand);
+}
+
+.topic-group:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 2px;
+}
+
+.topic-group[aria-pressed="true"] {
+  border-color: var(--brand);
+  background: var(--brand-soft);
+  color: var(--brand);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--brand) 30%, transparent);
+}
+
+.topic-group .tg-icon { font-size: 13px; line-height: 1; }
+.topic-group .tg-name { white-space: nowrap; }
+.topic-group .tg-count { font-size: 11px; font-weight: 600; color: var(--fg-dim); font-variant-numeric: tabular-nums; }
+.topic-group[aria-pressed="true"] .tg-count { color: color-mix(in srgb, var(--brand) 78%, var(--fg)); }
+
+/* 第二层：当前领域的专题卡片 */
+.topic-panels { min-width: 0; }
+.topic-panel { display: flex; flex-wrap: wrap; gap: var(--sp-2); min-width: 0; }
+.topic-panel .topic-tab { flex: 1 1 148px; max-width: 240px; }
+.topic-panel[hidden] { display: none !important; }
+
+/* 窄屏：领域标签与专题卡片都改为横向滑动，避免把题目挤出首屏 */
 @media (max-width: 900px) {
-  .topic-bar {
+  .topic-groups {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    margin-inline: -2px;
+    padding: 2px;
+    scrollbar-width: none;
+    -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 24px), transparent 100%);
+    mask-image: linear-gradient(to right, #000 calc(100% - 24px), transparent 100%);
+  }
+
+  .topic-groups::-webkit-scrollbar { display: none; }
+  .topic-group { flex: 0 0 auto; }
+
+  .topic-panel {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    padding-bottom: 4px;
+    scrollbar-width: thin;
+    scroll-snap-type: x proximity;
+    scroll-padding-inline: 2px;
     -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent 100%);
     mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent 100%);
   }
 
-  .topic-tab {
+  .topic-panel .topic-tab {
+    flex: 0 0 auto;
+    min-width: 136px;
+    max-width: none;
     scroll-snap-align: start;
-    min-width: 132px;
   }
 }
 
@@ -1850,6 +1920,84 @@ body.paper-active .topic-tab[aria-selected="true"] {
   overflow: auto;
 }
 
+/* --- 面向对象建模自检（判题结果内，仅参考） --- */
+.modeling-report {
+  margin-top: var(--sp-4);
+  padding: var(--sp-3) var(--sp-4);
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--bg-soft);
+}
+
+.modeling-head {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+
+.modeling-head > strong { font-size: var(--fs-sm); }
+
+.modeling-status {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 8px;
+  border-radius: 999px;
+  font-size: var(--fs-xs);
+  font-weight: 700;
+  background: var(--bg-chip);
+  color: var(--fg-dim);
+}
+
+.modeling-report[data-status="pass"] .modeling-status { background: var(--ok-soft); color: var(--ok); }
+.modeling-report[data-status="partial"] .modeling-status { background: var(--warn-soft); color: var(--warn); }
+.modeling-report[data-status="fail"] .modeling-status { background: var(--bad-soft); color: var(--bad); }
+
+.modeling-note { margin-left: auto; font-size: var(--fs-xs); color: var(--fg-dim); }
+
+.modeling-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+
+.modeling-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 9px;
+  border: 1px solid var(--line-soft);
+  border-radius: 999px;
+  background: var(--bg);
+  font-size: var(--fs-xs);
+  line-height: 1.6;
+}
+
+.modeling-chip-k { color: var(--fg-dim); }
+.modeling-chip-v { font-weight: 650; }
+.modeling-chip[data-tone="on"] { border-color: color-mix(in srgb, var(--ok) 40%, var(--line)); background: color-mix(in srgb, var(--ok) 9%, var(--bg)); }
+.modeling-chip[data-tone="on"] .modeling-chip-v { color: var(--ok); }
+.modeling-chip[data-tone="sim"] { border-color: color-mix(in srgb, var(--brand) 38%, var(--line)); background: color-mix(in srgb, var(--brand) 8%, var(--bg)); }
+.modeling-chip[data-tone="sim"] .modeling-chip-v { color: var(--brand); }
+
+.modeling-checks { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.modeling-checks li { display: flex; align-items: flex-start; gap: 8px; font-size: var(--fs-sm); line-height: 1.55; }
+.modeling-mark { flex: 0 0 auto; width: 16px; text-align: center; font-weight: 800; color: var(--fg-dim); }
+.modeling-checks li[data-status="pass"] .modeling-mark { color: var(--ok); }
+.modeling-checks li[data-status="simulated"] .modeling-mark { color: var(--brand); }
+.modeling-checks li[data-status="partial"] .modeling-mark { color: var(--warn); }
+.modeling-checks li[data-status="fail"] .modeling-mark { color: var(--bad); }
+.modeling-check-text { min-width: 0; display: flex; flex-wrap: wrap; gap: 2px 8px; }
+.modeling-check-text strong { font-weight: 650; }
+.modeling-detail { color: var(--fg-dim); font-size: var(--fs-xs); line-height: 1.7; overflow-wrap: anywhere; }
+
+.modeling-more { margin-top: 10px; font-size: var(--fs-xs); color: var(--fg-dim); }
+.modeling-more summary { cursor: pointer; color: var(--fg-dim); }
+.modeling-more ul { margin: 8px 0 0; padding-left: 18px; line-height: 1.8; display: grid; gap: 2px; }
+.modeling-more li.is-note { color: var(--fg-dim); }
+
+@media (max-width: 720px) {
+  .modeling-note { margin-left: 0; flex-basis: 100%; }
+  .modeling-report { padding: var(--sp-3); }
+}
+
 /* --- 参考答案 --- */
 .solution {
   margin-top: var(--sp-4);
@@ -2139,7 +2287,11 @@ body.paper-active .topic-tab[aria-selected="true"] {
 .exam-bar .exam-rest b { font-size: var(--fs-md); color: var(--warn); }
 .exam-bar .exam-rest.is-low b { color: var(--bad); }
 .exam-bar .exam-hint { color: var(--fg-dim); font-size: var(--fs-xs); }
-.exam-bar button { margin-left: auto; }
+.exam-bar #examEndBtn { margin-left: auto; }
+.exam-bar .exam-screen-btn[data-state=idle] { color: var(--warn); border-color: currentColor; font-weight: 700; }
+.exam-bar .exam-screen-btn[data-state=live] { color: var(--ok); border-color: currentColor; }
+.exam-bar .exam-screen-btn[data-state=blocked],
+.exam-bar .exam-screen-btn[data-state=ended] { color: var(--bad); border-color: currentColor; }
 
 /* --- 开考面板 --- */
 .exam-setup { padding: var(--sp-4); max-width: 1440px; margin: 0 auto; }

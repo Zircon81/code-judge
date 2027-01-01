@@ -2,10 +2,42 @@
  * 由 server/index.js 的 handleApi 按领域拆分而来。
  * 路由匹配顺序、错误文案、状态码与响应封装保持与拆分前一致；共享依赖经 $ctx 注入。
  */
+import { analyzeOop, checkModeling, compactModeling, modelingApplies } from '../../public/js/oop-analyze.js';
+
+/** 面向对象 / 类设计题：对提交代码做确定性建模自检，仅作参考，不影响判分。 */
+function modelingFor(question, code, language) {
+  if (!question || !modelingApplies(question)) return null;
+  const result = checkModeling(code, language, {
+    description: question.description || '',
+    topic: question.topic || question.chapter || '',
+    questionId: question.id || null,
+  });
+  return result && result.applicable ? compactModeling(result) : null;
+}
+
 export function createJudgeRoutes($ctx) {
   const { runPython, judge, LIMITS, judgeLimits, normalizeLanguage, prepare, summarizeVerdict, judgeProgress, queueJudge, findQuestion, addSubmission, listSubmissions, getSubmission, deleteSubmission, packCode, stats, getSolution, recordPerf, percentileOf, signSubmission, getAssignment, recordAssignmentAnswer, progressOfUser, isOverdue, getMode, recordAnswer, isExamActiveFor, questionsForExam, JUDGE_COOLDOWN_MS, judgeCooldown, pruneCooldown, sendJson, readBody, submissionFilters, pickCode } = $ctx;
   return async function judgeRoutes(req, res, url, parts, route, method, action) {
     {
+
+  if (route === 'oop-analysis' && method === 'POST') {
+    const body = await readBody(req);
+    const code = pickCode(body);
+    const langId = normalizeLanguage(body.language);
+    let question = null;
+    if (body.questionId) question = await findQuestion(String(body.questionId)).catch(() => null);
+    if (!question && typeof body.description === 'string') {
+      question = { description: body.description, topic: typeof body.topic === 'string' ? body.topic : '' };
+    }
+    const analysis = analyzeOop(code, langId);
+    const modeling = question
+      ? compactModeling(checkModeling(code, langId, {
+        description: question.description || '', topic: question.topic || question.chapter || '',
+        questionId: question.id || null,
+      }))
+      : null;
+    return sendJson(res, 200, { language: langId, analysis, modeling });
+  }
 
   if (route === 'run' && method === 'POST') {
     const body = await readBody(req);
@@ -162,6 +194,8 @@ export function createJudgeRoutes($ctx) {
         solution: null,
         /* 前端据此刷新作业进度条，不用再发一次请求 */
         assignment: p ? { id: asg.id, solved: p.solved, total: p.total, missing: p.missing } : null,
+        /* 面向对象 / 类设计题附建模自检（仅练习与作业，考试不给，避免额外线索） */
+        modeling: modelingFor(question, code, lang),
       });
     }
 
@@ -344,7 +378,13 @@ export function createJudgeRoutes($ctx) {
       } catch { /* 统计失败不影响判题结果 */ }
     }
 
-    return sendJson(res, 200, { ...outcome, record, deduped, solution, questionVersion: question.version || '' });
+    // 面向对象 / 类设计题的建模自检（确定性静态分析，仅作参考，不计入得分）
+    const modeling = modelingFor(question, code, lang);
+
+    return sendJson(res, 200, {
+      ...outcome, record, deduped, solution, questionVersion: question.version || '',
+      ...(modeling ? { modeling } : {}),
+    });
   }
 
 

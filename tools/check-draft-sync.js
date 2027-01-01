@@ -80,7 +80,7 @@ try {
   const q = (Array.isArray(qs) ? qs : [])[0];
   out.qid = q?.id;
 
-  /* 直接往服务端写一条草稿，模拟前端推送 */
+  /* 直接往服务端写一条草稿，模拟前端推送（代码 + 自定义 stdin） */
   const MARK = 'XORIGIN_' + Date.now().toString(36);
   const put = await fetch(BASE_A + '/api/drafts', {
     method: 'POST',
@@ -89,6 +89,7 @@ try {
       questionId: q.id,
       lang: 'python',
       code: `# ${MARK}\nprint("cross origin")\n`,
+      stdin: 'STDIN_' + MARK,
     }),
   }).then(r => ({ status: r.status })).catch(e => ({ status: 0, error: e.message }));
 
@@ -129,6 +130,7 @@ try {
   out.afterSwitch = await page.evaluate((mark) => {
     const ta = document.querySelector('.monaco-host textarea, #source');
     const val = ta?.value || '';
+    const stdinValue = document.getElementById('stdin')?.value || '';
 
     const keys = Object.keys(localStorage).filter(k => k.startsWith('pyexam:v1'));
     const detail = {};
@@ -140,6 +142,8 @@ try {
     return {
       editorValue: val.slice(0, 100),
       hasMark: val.includes(mark),
+      stdinValue: stdinValue.slice(0, 100),
+      hasStdinMark: stdinValue.includes('STDIN_' + mark),
       gateVisible: !document.getElementById('authGate')?.hidden,
       storage: detail,
     };
@@ -164,6 +168,8 @@ const verdict = {
 
   /* 但代码仍然出现在编辑器里 —— 来自服务端 */
   recoveredFromServer: out.afterSwitch?.hasMark === true,
+  /* 自定义 stdin 同样要恢复：服务端键是 qid:lang，本地按题号存 */
+  stdinRecoveredFromServer: out.afterSwitch?.hasStdinMark === true,
 };
 
 const allOk = Object.values(verdict).every(Boolean);

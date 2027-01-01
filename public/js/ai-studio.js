@@ -1,3 +1,6 @@
+import {mountModes,displaySearch,citeSources} from './ai-modes.js';
+import {traceControl,showTrace} from './ai-trace.js';
+import {renderReasoning,upsertReasoning} from './ai-reasoning.js';
 /**
  * AI 工作台：全屏 ChatGPT 式多轮对话浮层。
  *
@@ -12,7 +15,8 @@
  */
 import { attachBalance } from './ai-balance.js';
 import { renderTutorMarkdown } from './tutor-markdown.js';
-import { chatRequest, streamChatRequest, tutorStatus, p1Request, knowledgeRequest, aiWorkspace, aiMemory, userAiProvider, aiLanding } from './api.js';
+import { enhanceCodeBlocks } from './ai-code.js';
+import { chatRequest, streamChatRequest, tutorStatus, p1Request, knowledgeRequest, aiWorkspace, aiMemory, userAiProvider, aiLanding, aiSkills } from './api.js';
 import { TEACHER_DOC_TASKS, buildTeacherDocHtml, teacherDocFilename, teacherDocTitle } from './teacher-doc.js';
 
 const TOPICS = {
@@ -127,6 +131,7 @@ export function mountAIStudio({ teacher = false, allowed = () => true, getEditor
             <button type="button" class="btn small" id="studioFavBtn">我的收藏</button>
             <button type="button" class="btn small" id="studioMemoryBtn">记忆与偏好</button>
             <button type="button" class="btn small" id="studioKbBtn">知识库资料</button>
+            <button type="button" class="btn small" id="studioSkillsBtn">技能库</button>
           </div>
           <section id="studioBalance" class="studio-balance" aria-label="AI 使用额度"></section>
         </footer>
@@ -146,22 +151,21 @@ export function mountAIStudio({ teacher = false, allowed = () => true, getEditor
             <div class="studio-title-sub">
               <select id="studioTaskSelect" class="studio-task-select" aria-label="话题类型"></select>
               <span class="studio-head-meta" id="studioHeadMeta"></span>
-              <span class="studio-title-tools">
-                <button type="button" class="btn small studio-params-btn" id="studioParamsBtn" aria-controls="studioParams" aria-expanded="false">模型与参数</button>
-                <button type="button" class="btn small studio-provider-btn" id="studioProviderBtn">我的 API</button>
-              </span>
             </div>
           </div>
           <div class="studio-head-actions">
-            <button type="button" class="btn small studio-archive-btn" id="studioArchiveBtn" hidden>归档</button>
+            <button type="button" class="btn small studio-params-btn" id="studioParamsBtn" aria-controls="studioParams" aria-expanded="false">模型与参数</button>
             <div class="studio-more-wrap">
               <button type="button" class="studio-icon-btn" id="studioMoreBtn" aria-label="更多话题操作" aria-haspopup="menu" aria-controls="studioMoreMenu" aria-expanded="false" title="更多操作">⋯</button>
               <div class="studio-more-menu" id="studioMoreMenu" role="menu" hidden>
                 <button type="button" id="studioRenameBtn" role="menuitem">智能重命名</button>
                 <button type="button" id="studioCompressBtn" role="menuitem">压缩上下文</button>
                 <button type="button" id="studioUncompressBtn" role="menuitem">清除摘要</button>
-                <button type="button" id="studioMoreArchiveBtn" role="menuitem">归档话题</button>
                 <button type="button" id="studioExportBtn" role="menuitem">导出 Markdown</button>
+                <span class="studio-menu-sep" role="separator"></span>
+                <button type="button" id="studioArchiveBtn" role="menuitem">归档话题</button>
+                <button type="button" id="studioProviderBtn" role="menuitem">我的 API 设置</button>
+                <span class="studio-menu-sep" role="separator"></span>
                 <button type="button" id="studioDeleteBtn" role="menuitem" class="is-danger">删除话题</button>
               </div>
             </div>
@@ -172,7 +176,7 @@ export function mountAIStudio({ teacher = false, allowed = () => true, getEditor
           <label>模型<select id="studioModel" class="filter-input"><option value="auto">自动调度</option></select></label>
           <label>回答强度<select id="studioStrength" class="filter-input"><option value="light">简洁</option><option value="standard" selected>标准</option><option value="deep">深入</option></select></label>
           <label>温度<input id="studioTemp" class="filter-input" type="number" min="0" max="1" step="0.05" inputmode="decimal" placeholder="默认"></label>
-          <label>最大 Token<input id="studioMaxTokens" class="filter-input" type="number" min="128" max="3000" step="64" inputmode="numeric" placeholder="默认"></label>
+          <label>最大 Token<input id="studioMaxTokens" class="filter-input" type="number" min="128" max="8192" step="64" inputmode="numeric" placeholder="默认"></label>
           <label>上下文长度<select id="studioContext" class="filter-input"><option value="">自动</option><option value="4096">4K</option><option value="6144">6K</option><option value="8192">8K</option><option value="12288">12K</option><option value="16384">16K</option></select></label>
           <label>思考强度<select id="studioThinking" class="filter-input"><option value="">继承默认</option><option value="auto">自动</option><option value="off">关闭</option><option value="low">低</option><option value="medium">中</option><option value="high">高</option></select></label>
           <label class="studio-check"><input type="checkbox" id="studioUseKnowledge"> 结合知识库</label>
@@ -211,9 +215,9 @@ export function mountAIStudio({ teacher = false, allowed = () => true, getEditor
               <div class="studio-context-row">
                 <span class="studio-ctx-title">已读取</span>
                 <div class="studio-ctx-chips" id="studioCtxChips"></div>
+                <details class="studio-ctx-detail" id="studioCtxDetail"><summary id="studioCtxSummary">上下文说明</summary><ul id="studioCtxList"></ul></details>
                 <label class="studio-auto"><input type="checkbox" id="studioAutoCtx" checked> 自动读取</label>
               </div>
-              <details class="studio-ctx-detail" id="studioCtxDetail"><summary id="studioCtxSummary">查看上下文说明</summary><ul id="studioCtxList"></ul></details>
               <div class="studio-context-row" id="studioRefRow" hidden>
                 <span class="studio-ctx-title">引用话题</span>
                 <div class="studio-ctx-chips" id="studioRefChips"></div>
@@ -302,6 +306,15 @@ export function mountAIStudio({ teacher = false, allowed = () => true, getEditor
   const $ = id => dialog.querySelector('#' + id);
   const pd = id => providerDialog.querySelector('#' + id);
   const input = $('studioInput');
+  const modes=mountModes(input,$('studioThinking'));
+  const modePanel=input.closest('.studio-composer-card')?.querySelector('.ai-modes');
+  const toolsRow=dialog.querySelector('.studio-attach-row');
+  if(modePanel&&toolsRow){modePanel.classList.add('studio-mode-row');toolsRow.querySelector('.studio-tools')?.after(modePanel);}
+  const usagePanel=dialog.querySelector('.studio-usage-wrap');
+  const contextRow=dialog.querySelector('.studio-context-row');
+  if(usagePanel&&contextRow)contextRow.append(usagePanel);
+  const trace=traceControl($('studioThinking'));
+  $('studioThinking').closest('label').nextElementSibling.querySelector('select').onchange=renderThread;
   const thread = $('studioThread');
   const statusNode = $('studioStatus');
   const side = $('studioSide');
@@ -411,6 +424,7 @@ export function mountAIStudio({ teacher = false, allowed = () => true, getEditor
     sendButton.setAttribute('aria-busy', String(value));
     $('studioStop').hidden = !value;
     $('studioParamsBtn').disabled = value;
+    dialog.querySelectorAll('.ai-modes button,.ai-modes select').forEach(item=>item.disabled=value||item.dataset.locked==="true");
     if (!value) { progressInfo = null; $('studioProgress').hidden = true; }
   }
   function setProgress(info) {
@@ -422,6 +436,7 @@ export function mountAIStudio({ teacher = false, allowed = () => true, getEditor
     const done = Number(info.done) || 0;
     const bar = $('studioProgressBar');
     bar.max = total > 0 ? total : 1;
+    bar.hidden=!!info.search;
     bar.value = info.status === 'done' ? bar.max : Math.min(bar.max, done);
     $('studioProgressLabel').textContent = (info.label || '正在执行任务') + (total > 0 ? ` · ${done}/${total}` : '');
   }
@@ -480,7 +495,7 @@ export function mountAIStudio({ teacher = false, allowed = () => true, getEditor
       card.type = 'button';
       card.title = item.title || '新话题';
       card.append(el('span', 'studio-recent-badge', topicLabel(item.task)), el('strong', 'studio-recent-title', item.title || '新话题'), el('small', 'studio-recent-time', timeText(item.updatedAt)));
-      card.onclick = () => { if (!busy) loadChat(item.id); };
+      card.onclick = () => { if (!blockedByBusy()) loadChat(item.id); };
       list.append(card);
     }
   }
@@ -582,7 +597,7 @@ export function mountAIStudio({ teacher = false, allowed = () => true, getEditor
       meta.append(el('span', 'studio-topic-badge', isArchived ? '已归档' : topicLabel(item.task)));
       meta.append(el('small', 'studio-topic-time', (isArchived ? '归档于 ' : (item.pinned ? '置顶 · ' : '')) + timeText(isArchived ? (item.archivedAt || item.updatedAt) : item.updatedAt)));
       main.append(title, meta);
-      main.onclick = () => { if (!busy) loadChat(item.id); };
+      main.onclick = () => { if (!blockedByBusy()) loadChat(item.id); };
       const more = el('button', 'studio-topic-more', '⋯');
       more.type = 'button';
       more.setAttribute('aria-label', '话题操作：' + (item.title || '新话题'));
@@ -627,7 +642,7 @@ export function mountAIStudio({ teacher = false, allowed = () => true, getEditor
           if (snippets.length) {
             for (const entry of snippets) row.append(el('small', 'studio-hit-snippet', (entry.role === 'assistant' ? '助手：' : '用户：') + entry.snippet));
           } else row.append(el('small', 'studio-hit-snippet', '标题命中'));
-          row.onclick = () => { if (!busy) loadChat(hit.chatId, hit.matches?.[0] ? { messageId: hit.matches[0].messageId } : {}); };
+          row.onclick = () => { if (!blockedByBusy()) loadChat(hit.chatId, hit.matches?.[0] ? { messageId: hit.matches[0].messageId } : {}); };
           host.append(row);
         }
       }
@@ -1276,9 +1291,10 @@ export function mountAIStudio({ teacher = false, allowed = () => true, getEditor
     button.title = active ? `自动调度优先使用个人 API：${personalInfo.defaultModel || ''}` : '配置个人 API Key';
   }
   async function ensureModels(force = false) {
-    if (modelsLoaded && !force) return;
+    modes.update(null);trace(null);
     try {
       const info = await tutorStatus();
+      modes.update(info.access);trace(info.access);
       personalInfo = info.personal || null;
       catalog = Array.isArray(info.catalog) ? info.catalog : [];
       renderModelOptions();
@@ -1296,6 +1312,7 @@ export function mountAIStudio({ teacher = false, allowed = () => true, getEditor
     $('studioMaxTokens').value = params.maxTokens ?? '';
     $('studioContext').value = params.context ?? '';
     $('studioThinking').value = params.thinking ?? '';
+    $('studioThinking').dispatchEvent(new Event('change'));
     $('studioUseKnowledge').checked = !!params.useKnowledge;
     if ($('studioSummaryOnly')) $('studioSummaryOnly').checked = summaryOnly;
   }
@@ -1313,7 +1330,7 @@ export function mountAIStudio({ teacher = false, allowed = () => true, getEditor
     const maxRaw = ($('studioMaxTokens').value || '').trim();
     if (maxRaw !== '') {
       const value = Number(maxRaw);
-      if (!Number.isFinite(value) || !Number.isInteger(value) || value < 128 || value > 3000) throw Error('最大 Token 需为 128～3000 之间的整数');
+      if (!Number.isFinite(value) || !Number.isInteger(value) || value < 128 || value > 8192) throw Error('最大 Token 需为 128～8192 之间的整数');
       next.maxTokens = value;
     } else next.maxTokens = '';
     next.context = $('studioContext').value || '';
@@ -1340,14 +1357,12 @@ export function mountAIStudio({ teacher = false, allowed = () => true, getEditor
     $('studioCompressBtn').hidden = !chatId;
     $('studioUncompressBtn').hidden = !chatId || !chatMeta?.hasSummary;
     $('studioArchiveBtn').hidden = !chatId;
-    $('studioArchiveBtn').textContent = chatMeta?.archived ? '取消归档' : '归档';
+    $('studioArchiveBtn').textContent = chatMeta?.archived ? '取消归档' : '归档话题';
     $('studioArchiveBtn').classList.toggle('is-active', !!chatMeta?.archived);
-    $('studioMoreArchiveBtn').hidden = !chatId;
-    $('studioMoreArchiveBtn').textContent = chatMeta?.archived ? '取消归档' : '归档话题';
     const modelLabel = params.model === 'auto' ? (personalInfo?.enabled ? '自动调度（个人 API）' : '自动调度') : (catalog.find(item => item.id === params.model)?.label || params.model);
     const strengthLabel = { light: '简洁', standard: '标准', deep: '深入' }[params.strength] || '标准';
-    $('studioParamsBtn').textContent = `模型与参数 · ${modelLabel} / ${strengthLabel}`;
-    $('studioParamsBtn').title = `当前：${modelLabel} / ${strengthLabel}，点击展开参数`;
+    $('studioParamsBtn').textContent = `${modelLabel} · ${strengthLabel}`;
+    $('studioParamsBtn').title = `模型与参数：${modelLabel} · ${strengthLabel}（点击展开）`;
   }
 
   function renderParamsExtra() {
@@ -1470,9 +1485,10 @@ export function mountAIStudio({ teacher = false, allowed = () => true, getEditor
       list.append(row);
       if (!disabled) count++;
     }
-    $('studioCtxSummary').textContent = auto
-      ? `查看上下文说明（已读取 ${count} 项，点击上方标签可移除或恢复）`
-      : '自动读取已关闭（仅发送你手动引用的话题）';
+    $('studioCtxSummary').textContent = '上下文说明';
+    $('studioCtxDetail').title = auto
+      ? `已读取 ${count} 项，点击上方标签可移除或恢复`
+      : '自动读取已关闭，仅发送手动引用的话题';
     $('studioCtxDetail').hidden = !available.length;
   }
 
@@ -1556,6 +1572,11 @@ export function mountAIStudio({ teacher = false, allowed = () => true, getEditor
     if (quote) $('studioQuoteText').textContent = '引用' + (quote.role === 'assistant' ? '助手' : '用户') + '消息：' + quote.text.replace(/\s+/g, ' ').slice(0, 120);
   }
 
+  function showImage() {
+    $('studioImagePreview').src = 'data:image/jpeg;base64,' + pendingImage.data;
+    $('studioImagePreview').hidden = false;
+    updateAttachNote();
+  }
   function clearImage() {
     pendingImage = null;
     $('studioImageClear').hidden = true;
@@ -1975,6 +1996,11 @@ export function mountAIStudio({ teacher = false, allowed = () => true, getEditor
     const content = el('div', 'studio-msg-text', msg.text || (msg.streaming ? '正在生成…' : ''));
     if (msg.streaming) content.classList.add('is-streaming');
     body.append(content);
+    if(msg.role==='assistant'){
+      if(msg.ctx?.searchLabel)displaySearch(content,{label:msg.ctx.searchLabel,sources:msg.sources,events:msg.searchEvents});
+      renderReasoning(content,msg);
+      showTrace(content,{...msg.ctx,sources:msg.sources,trace:msg.ctx?.trace&&trace()});
+    }
     if (msg.meta) {
       const questions = renderQuestionCards(msg.meta);
       if (questions) body.append(questions);
@@ -1998,7 +2024,7 @@ export function mountAIStudio({ teacher = false, allowed = () => true, getEditor
       details.append(summary, list);
       body.append(details);
     }
-    if (Array.isArray(msg.sources) && msg.sources.length) {
+    if (!msg.ctx?.searchLabel && Array.isArray(msg.sources) && msg.sources.length) {
       const details = document.createElement('details');
       details.className = 'kb-source';
       const summary = document.createElement('summary');
@@ -2087,7 +2113,7 @@ export function mountAIStudio({ teacher = false, allowed = () => true, getEditor
         const target = thread.querySelector('[data-msg="' + msg.id + '"] .studio-msg-text');
         if (!target) continue;
         renderTutorMarkdown(msg.text).then(html => {
-          if (seq === renderSeq && target.isConnected) { target.innerHTML = html; target.classList.add('tutor-rich'); pinBottom(); }
+          if (seq === renderSeq && target.isConnected) { target.innerHTML = html; if(msg.ctx?.searchLabel)citeSources(target,msg.sources); target.classList.add('tutor-rich'); enhanceCodeBlocks(target); pinBottom(); }
         }).catch(() => {});
       }
     }
@@ -2119,7 +2145,6 @@ export function mountAIStudio({ teacher = false, allowed = () => true, getEditor
     $('studioRenameBtn').hidden = true;
     $('studioCompressBtn').hidden = true;
     $('studioUncompressBtn').hidden = true;
-    $('studioMoreArchiveBtn').hidden = true;
     $('studioArchiveBtn').hidden = true;
     $('studioTitleBadge').hidden = true;
     $('studioHeadMeta').textContent = '';
@@ -2234,6 +2259,13 @@ export function mountAIStudio({ teacher = false, allowed = () => true, getEditor
     input.style.height = Math.min(200, Math.max(64, input.scrollHeight)) + 'px';
   }
 
+  /** 生成期间不允许切换/新建话题：给出明确原因，而不是点了没反应。 */
+  function blockedByBusy() {
+    if (!busy) return false;
+    setStatus('正在生成回答，请先点击「停止」或等待完成后再切换话题', 'busy');
+    return true;
+  }
+
   async function run({ regenerateOf = null, editFromId = null } = {}) {
     if (!allowed()) { setStatus('当前场景不可使用 AI 功能'); return; }
     if (busy) return;
@@ -2242,7 +2274,8 @@ export function mountAIStudio({ teacher = false, allowed = () => true, getEditor
       setStatus('当前网络已断开，请恢复连接后再发送', 'bad');
       return;
     }
-    const text = input.value.trim();
+    const draft = input.value;
+    const text = draft.trim();
     if (!regenerateOf && !editFromId && !text && !pendingImage && !pendingFiles.length) { input.focus(); return; }
     if ((VISUAL_TASKS.has(task)) && !pendingImage && !chatId && !regenerateOf) { setStatus('该话题需要先添加图片：请点击「图片」选择题目或截图后再发送'); return; }
     if (task === 'document' && isAdmin() && !pendingFiles.some(file => ['pdf', 'docx'].includes(file.format)) && !text) { setStatus('文档理解需要添加 PDF 或 DOCX 文件'); return; }
@@ -2257,6 +2290,7 @@ export function mountAIStudio({ teacher = false, allowed = () => true, getEditor
     const token = ++sendSeq;
     const controller = new AbortController();
     abortController = controller;
+    const selectedModes=modes.read();
     setBusy(true);
     setStatus('正在生成…');
     setProgress(null);
@@ -2284,8 +2318,18 @@ export function mountAIStudio({ teacher = false, allowed = () => true, getEditor
         files: filesForSend.map(file => ({ name: file.name, format: file.format, kindLabel: (file.format || '').toUpperCase(), chars: 0, truncated: false })),
       }];
     }
-    const pendingAssistant = { id: 'pending-a-' + token, role: 'assistant', text: '', at: Date.now(), task: sendTask, streaming: true, ctx: null };
+    if (!regenerateOf) {
+      input.value = '';
+      autoGrow();
+      clearImage();
+      clearFiles();
+      quote = null;
+      editingId = '';
+      renderQuote();
+    }
+    const pendingAssistant = { id: 'pending-a-' + token, role: 'assistant', text: '', reasoning: '', reasoningStarted: 0, reasoningEnded: 0, at: Date.now(), task: sendTask, streaming: true, ctx: null };
     messages = [...messages, pendingAssistant];
+    showChatView();
     await renderThread();
 
     let include;
@@ -2295,6 +2339,7 @@ export function mountAIStudio({ teacher = false, allowed = () => true, getEditor
     } catch { include = ctxPrefs.auto ? ALL_KEYS.filter(key => !ctxPrefs.disabled.includes(key)) : []; }
 
     const body = {
+      ...selectedModes, trace:trace(),
       task: sendTask,
       strength: params.strength,
       model: params.model,
@@ -2327,9 +2372,48 @@ export function mountAIStudio({ teacher = false, allowed = () => true, getEditor
       const done = await streamChatRequest(body, {
         signal: controller.signal,
         onStart: meta => { if (!chatId && meta?.chatId) chatId = meta.chatId; },
-        onProgress: progress => { if (token === sendSeq) setProgress(progress); },
+        onProgress: progress => {
+          if(token!==sendSeq)return;
+          setProgress(progress);
+          if(progress.search){
+            pendingAssistant.searchEvents=progress.events;
+            pendingAssistant.sources=progress.sources;
+            pendingAssistant.ctx={...pendingAssistant.ctx,searchLabel:progress.label};
+            const target=thread.querySelector('[data-msg="'+pendingAssistant.id+'"] .studio-msg-text');
+            if(target){
+              displaySearch(target,progress);
+              if(autoScroll)thread.scrollTop=thread.scrollHeight;
+            }
+          }
+        },
+        onReasoning: chunk => {
+          if (token !== sendSeq || !chunk) return;
+          if (!pendingAssistant.reasoningStarted) pendingAssistant.reasoningStarted = Date.now();
+          pendingAssistant.reasoning += chunk;
+          const target = thread.querySelector('[data-msg="' + pendingAssistant.id + '"] .studio-msg-text');
+          if (target) {
+            upsertReasoning(target, {
+              text: pendingAssistant.reasoning,
+              ms: pendingAssistant.reasoningEnded ? pendingAssistant.reasoningEnded - pendingAssistant.reasoningStarted : 0,
+              streaming: true,
+              hasAnswer: !!pendingAssistant.text,
+            });
+            if (autoScroll) thread.scrollTop = thread.scrollHeight;
+            updateScrollBtn();
+          }
+        },
         onDelta: chunk => {
           if (token !== sendSeq) return;
+          if (pendingAssistant.reasoning && !pendingAssistant.reasoningEnded && pendingAssistant.reasoningStarted) {
+            pendingAssistant.reasoningEnded = Date.now();
+            const target = thread.querySelector('[data-msg="' + pendingAssistant.id + '"] .studio-msg-text');
+            if (target) upsertReasoning(target, {
+              text: pendingAssistant.reasoning,
+              ms: pendingAssistant.reasoningEnded - pendingAssistant.reasoningStarted,
+              streaming: true,
+              hasAnswer: true,
+            });
+          }
           pendingAssistant.text += chunk;
           const target = thread.querySelector('[data-msg="' + pendingAssistant.id + '"] .studio-msg-text');
           if (target) { target.textContent = pendingAssistant.text; if (autoScroll) thread.scrollTop = thread.scrollHeight; updateScrollBtn(); }
@@ -2342,14 +2426,7 @@ export function mountAIStudio({ teacher = false, allowed = () => true, getEditor
       summaryOnly = done.chat.settings?.summaryOnly !== false;
       if ($('studioSummaryOnly')) $('studioSummaryOnly').checked = summaryOnly;
       task = TOPICS[done.chat.settings?.task] ? done.chat.settings.task : sendTask;
-      quote = null;
-      editingId = '';
-      clearImage();
-      clearFiles();
-      input.value = '';
-      autoGrow();
       updateUsage();
-      renderQuote();
       setProgress(null);
       showChatView();
       applyTaskUi();
@@ -2377,12 +2454,25 @@ export function mountAIStudio({ teacher = false, allowed = () => true, getEditor
         setStatus('已停止生成');
       } else {
         messages = before;
+        const restore = !regenerateOf && !input.value && !pendingImage && !pendingFiles.length && !quote && !editingId;
+        if (restore) {
+          input.value = draft;
+          pendingImage = imageForSend;
+          pendingFiles = filesForSend;
+          quote = sendQuote;
+          editingId = editTarget;
+          if (pendingImage) showImage();
+          renderFileChips();
+          updateAttachNote();
+          renderQuote();
+          autoGrow();
+        }
         await renderThread();
         if (error?.offline || (typeof navigator !== 'undefined' && navigator.onLine === false)) {
           syncNetwork(false);
-          setStatus('网络已断开，已保留输入内容；恢复连接后可直接重新发送', 'bad');
+          setStatus(restore ? '网络已断开，已恢复输入内容' : '网络已断开，发送失败', 'bad');
         } else {
-          setStatus((error.message || '生成失败') + '（输入内容已保留，可直接重新发送）');
+          setStatus((error.message || '生成失败') + (restore ? '（已恢复输入内容，可重新发送）' : ''));
         }
       }
     } finally {
@@ -2426,10 +2516,10 @@ export function mountAIStudio({ teacher = false, allowed = () => true, getEditor
 
   async function showMemoryPanel() {
     const body = openPanel('记忆与偏好', $('studioMemoryBtn'));
-    const paint = async () => {
+    const paint = async (refreshInsights = false) => {
       let data;
       try { data = await aiMemory(); }
-      catch (error) { body.replaceChildren(el('p', 'studio-empty', error.message)); return; }
+      catch (error) { body.replaceChildren(el('p', 'studio-empty', error.message)); return false; }
       const prefs = data.preferences || {};
       body.replaceChildren();
 
@@ -2497,6 +2587,57 @@ export function mountAIStudio({ teacher = false, allowed = () => true, getEditor
       prefSection.append(autoReadLabel, prefActions);
       body.append(prefSection);
 
+      // 学情画像：依据练习、错题与复习数据自动统计（只读派生数据，开关跟随「启用记忆与偏好」）
+      const insightSection = el('section', 'studio-panel-section');
+      insightSection.append(el('h3', '', '学情画像'));
+      const insightBox = el('div', 'studio-panel-list');
+      insightSection.append(insightBox);
+      const insightActions = el('div', 'studio-panel-actions');
+      const insightRefresh = el('button', 'btn small', '重新统计');
+      insightRefresh.type = 'button';
+      insightRefresh.onclick = async () => {
+        insightRefresh.disabled = true;
+        insightRefresh.textContent = '统计中…';
+        try {
+          /* paint 内部吞掉异常并返回 false：失败时不能说「已重新统计」 */
+          const ok = await paint(true);
+          if (ok) setStatus('学情画像已按最新提交重新统计');
+          else setStatus('读取记忆与偏好失败，学情画像未更新');
+        } catch (error) {
+          setStatus(error?.message || '重新统计失败');
+          try { insightRefresh.textContent = '重新统计'; insightRefresh.disabled = false; } catch { /* 面板已关闭 */ }
+        }
+      };
+      insightActions.append(insightRefresh);
+      insightSection.append(insightActions);
+      body.append(insightSection);
+
+      (async () => {
+        let insights = null;
+        let insightError = false;
+        try { insights = await aiMemory({ action: 'insights', ...(refreshInsights ? { refresh: true } : {}) }); }
+        catch { insightError = true; /* 拉取失败：与「没有数据」区分开，避免误以为暂无练习记录 */ }
+        if (!insightSection.isConnected) return;
+        insightBox.replaceChildren();
+        const list = (insights && insights.items) || [];
+        if (insightError) {
+          insightBox.append(el('p', 'studio-empty', '学情画像读取失败，请点击「重新统计」重试。'));
+        } else if (insights && insights.enabled === false) {
+          insightBox.append(el('p', 'studio-empty', '记忆与偏好已停用，学情画像不会统计也不会注入。'));
+        } else if (!list.length) {
+          insightBox.append(el('p', 'studio-empty', '暂无练习数据：完成几次提交后，这里会自动总结薄弱专题与复习提醒。'));
+        } else {
+          for (const item of list) {
+            const row = el('div', 'studio-panel-row');
+            const info = el('div', 'studio-panel-item');
+            info.append(el('span', '', item.text));
+            const labels = { overall: '累计', weak: '薄弱', strong: '熟练', mistakes: '错题', review: '复习', recent: '近期' };
+            info.append(el('small', 'studio-panel-meta', labels[item.key] || '统计'));
+            row.append(info);
+            insightBox.append(row);
+          }
+        }
+      })();
       const memSection = el('section', 'studio-panel-section');
       const items = data.items || [];
       const limit = data.limits?.items || 50;
@@ -2650,11 +2791,38 @@ export function mountAIStudio({ teacher = false, allowed = () => true, getEditor
         section.append(el('p', 'studio-empty', schedule?.enabled ? '下次执行：' + new Date(schedule.nextAt).toLocaleString() : '自动评测未启用'));
         body.append(section);
       }
+      return true;
     };
     await paint();
   }
 
   /* ---------- 面板：知识库资料 ---------- */
+  async function showSkillsPanel() {
+    const body = openPanel('技能库', $('studioSkillsBtn'));
+    let data;
+    try { data = await aiSkills(); }
+    catch (error) { body.replaceChildren(el('p', 'studio-empty', error.message)); return; }
+    body.replaceChildren();
+    body.append(el('p', 'studio-skill-note', `共 ${data.total || 0} 项技能与扩展。系统会按话题类型与问题内容自动匹配 1～2 项注入，无需手动选择；技能只补充方法，不改变任务要求的输出结构与字数限制。`));
+    for (const group of data.categories || []) {
+      const section = el('section', 'studio-skill-group');
+      section.append(el('h4', 'studio-skill-cat', `${group.name} · ${group.skills.length} 项`));
+      const list = el('div', 'studio-panel-list');
+      for (const skill of group.skills) {
+        const row = el('div', 'studio-panel-row studio-skill-row');
+        const info = el('div');
+        const titleLine = el('strong', '', skill.name);
+        const badge = el('span', 'studio-skill-kind' + (skill.kind === 'extension' ? ' is-extension' : ''), skill.kind === 'extension' ? '扩展' : '核心');
+        titleLine.append(' ', badge);
+        info.append(titleLine, el('small', '', skill.summary));
+        row.append(info);
+        list.append(row);
+      }
+      section.append(list);
+      body.append(section);
+    }
+  }
+
   async function showKbPanel() {
     const body = openPanel('知识库资料', $('studioKbBtn'));
     editingKbId = '';
@@ -2791,7 +2959,7 @@ export function mountAIStudio({ teacher = false, allowed = () => true, getEditor
   }
 
   /* ---------- 事件绑定 ---------- */
-  $('studioNew').onclick = () => { if (!busy) { showWelcome(); } };
+  $('studioNew').onclick = () => { if (!blockedByBusy()) showWelcome(); };
   $('studioSearch').oninput = () => { queueMessageSearch(); };
   $('studioSearchClear').onclick = () => { clearTimeout(searchTimer); messageHits = null; $('studioSearch').value = ''; renderTopics(); $('studioSearch').focus(); };
   $('studioTopicSearch').oninput = () => {
@@ -2889,6 +3057,7 @@ export function mountAIStudio({ teacher = false, allowed = () => true, getEditor
     $('studioParamsBtn').setAttribute('aria-expanded', String(!box.hidden));
   };
   $('studioProviderBtn').onclick = () => {
+    closeMoreMenu();
     if (!providerDialog.open) providerDialog.showModal();
     loadProviderInfo();
   };
@@ -2947,7 +3116,6 @@ export function mountAIStudio({ teacher = false, allowed = () => true, getEditor
     } catch (error) { setStatus(error.message); }
   }
   $('studioArchiveBtn').onclick = toggleArchive;
-  $('studioMoreArchiveBtn').onclick = toggleArchive;
   $('studioExportBtn').onclick = () => { closeMoreMenu(); exportChat(null).catch(error => setStatus(error.message)); };
   $('studioDeleteBtn').onclick = async () => {
     closeMoreMenu();
@@ -3005,9 +3173,7 @@ export function mountAIStudio({ teacher = false, allowed = () => true, getEditor
     try {
       const data = await jpegBase64(file);
       pendingImage = { data, name: file.name.slice(0, 40) };
-      $('studioImagePreview').src = 'data:image/jpeg;base64,' + data;
-      $('studioImagePreview').hidden = false;
-      updateAttachNote();
+      showImage();
     } catch (error) { setStatus(error.message); }
     finally { event.target.value = ''; }
   };
@@ -3068,6 +3234,7 @@ export function mountAIStudio({ teacher = false, allowed = () => true, getEditor
   $('studioFavBtn').onclick = () => showFavPanel();
   $('studioMemoryBtn').onclick = () => showMemoryPanel();
   $('studioKbBtn').onclick = () => showKbPanel();
+  $('studioSkillsBtn').onclick = () => showSkillsPanel();
 
   dialog.addEventListener('click', event => {
     if (!event.target.closest || !event.target.closest('.studio-more-wrap')) closeMoreMenu();

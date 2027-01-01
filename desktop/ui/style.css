@@ -105,6 +105,12 @@ h2 { margin: 0; font-size: 17px; font-weight: 700; }
 .pill-action:hover:not(:disabled) { background: var(--brand); color: var(--brand-ink); border-color: transparent; }
 .pill-btn:disabled { opacity: .55; cursor: not-allowed; }
 
+
+/* 顶部图标按钮（全屏切换）与禁用态 */
+.icon-only-btn { width: 30px; min-width: 30px; height: 30px; padding: 0; display: inline-flex; align-items: center; justify-content: center; border-radius: 999px; flex: 0 0 auto; }
+.icon-only-btn svg { display: block; width: 15px; height: 15px; pointer-events: none; }
+.history-main:disabled { opacity: .55; cursor: not-allowed; }
+
 /* ---- 状态条 ---- */
 .banner {
   padding: 10px 14px; border-radius: 12px; font-size: 13px;

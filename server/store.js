@@ -500,10 +500,18 @@ function mergeSubmission(existing, incoming) {
   return merged;
 }
 
+/** 提交 / 错题 / 复习数据变化后清掉对应学情画像缓存（失败不影响主流程）。 */
+async function dropInsightsCache(userId) {
+  try {
+    const { invalidateInsights } = await import('./ai-insight.js');
+    invalidateInsights(userId || undefined);
+  } catch { /* 画像缓存失效失败不应影响提交写入 */ }
+}
+
 /** 同一用户在 60 秒内重复提交同题同代码且结论相同，合并次数。 */
 export async function addSubmission(record) {
   const entry = { ...record, runs: 1 };
-  return writeGate.run(async () => {
+  const result = await writeGate.run(async () => {
     const db = await getSubmissionsStore();
     if (db) return db.add(entry, DEDUPE_WINDOW_MS, sameJudgement, mergeSubmission);
 
@@ -515,6 +523,8 @@ export async function addSubmission(record) {
     await writeSubmissions(list);
     return { record: saved, deduped: index !== -1 };
   });
+  await dropInsightsCache(record.userId);
+  return result;
 }
 
 /**
@@ -530,7 +540,7 @@ export async function addSubmission(record) {
 export async function questionStats(questionId, userId = '') {
   const list = await readSubmissions({ questionId });
 
-  // 每人每题的最近一条
+  // 每人每题的最近一条（按 ts 取最大，不依赖读出的列表顺序）
   const latest = new Map();
   let attempts = 0;
 
@@ -538,7 +548,8 @@ export async function questionStats(questionId, userId = '') {
     if (s.questionId !== questionId) continue;
     attempts += 1;
     if (!s.userId) continue;
-    if (!latest.has(s.userId)) latest.set(s.userId, s);
+    const prev = latest.get(s.userId);
+    if (!prev || (s.ts || 0) > (prev.ts || 0)) latest.set(s.userId, s);
   }
 
   const people = latest.size;
@@ -724,7 +735,8 @@ export async function listMistakes(userId) {
   for (const s of list) {
     if (s.userId !== userId) continue;
     if (!s.questionId) continue;
-    if (!latest.has(s.questionId)) latest.set(s.questionId, s);
+    const prev = latest.get(s.questionId);
+    if (!prev || (s.ts || 0) > (prev.ts || 0)) latest.set(s.questionId, s);
   }
 
   return [...latest.values()]
@@ -761,7 +773,9 @@ export async function getSubmission(id) {
 }
 
 export async function deleteSubmission(id) {
-  return writeGate.run(async () => {
+  let owner = '';
+  try { owner = (await getSubmission(id))?.userId || ''; } catch { /* 记录已不存在时按未知归属处理 */ }
+  const result = await writeGate.run(async () => {
     const db = await getSubmissionsStore();
     if (db) return db.delete(id);
 
@@ -774,6 +788,8 @@ export async function deleteSubmission(id) {
     }
     return removeArchivedSubmission(id);
   });
+  if (result) await dropInsightsCache(owner);
+  return result;
 }
 
 /** 汇总：每题的最好成绩与提交次数，用于前端进度面板。 */

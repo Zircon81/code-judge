@@ -3,7 +3,12 @@
  * 路由匹配顺序、错误文案、状态码与响应封装保持与拆分前一致；共享依赖经 $ctx 注入。
  */
 export function createAdminExamRoutes($ctx) {
-  const { loadQuestions, stats, abort, listExams, reviewConduct, buildSummary, resultsForExam, toCsv, removeExam, updateExam, getExamDetail, comparison, setPolicy, setKnownStudents, findSimilar, listUsers, sendJson, sendCsv, sendText, readBody, audit } = $ctx;
+  const { loadQuestions, stats, abort, listExams, reviewConduct, buildSummary, resultsForExam, toCsv, removeExam, updateExam, getExamDetail, comparison, setPolicy, setKnownStudents, findSimilar, listUsers, sendJson, sendCsv, sendText, readBody, audit, getScreen } = $ctx;
+  /* 文件名日期按服务器本地时区取：toISOString 是 UTC，凌晨导出会差一天 */
+  const localStamp = (d = new Date()) => {
+    const p = n => String(n).padStart(2, '0');
+    return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+  };
   return async function adminExamRoutes(req, res, url, parts, route, method, action) {
     {
 
@@ -148,10 +153,23 @@ export function createAdminExamRoutes($ctx) {
         '', '',
       ]);
 
-      return sendCsv(res, `考试记录_${new Date().toISOString().slice(0, 10)}.csv`,
+      return sendCsv(res, `考试记录_${localStamp()}.csv`,
         toCsv(header, rows));
     }
 
+
+    // 某位考生的最近一帧界面投屏（管理员）；二进制 JPEG，不套 JSON 信封
+    if (action === 'exams' && parts[2] && parts[3] === 'screen' && method === 'GET') {
+      const frame = getScreen(parts[2], url.searchParams.get('uid') || '');
+      if (!frame) return sendJson(res, 404, { error: '暂无投屏画面' });
+      res.writeHead(200, {
+        'Content-Type': frame.mime || 'image/jpeg',
+        'Content-Length': frame.buffer.length,
+        'Cache-Control': 'no-store',
+      });
+      res.end(frame.buffer);
+      return;
+    }
 
     // 某场考试的全体成绩：/api/admin/exams/:id/results
     if (action === 'exams' && parts[2] && ['results', 'learning-report'].includes(parts[3]) && method === 'GET') {

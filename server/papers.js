@@ -16,6 +16,10 @@ import { mkdir, readFile, writeFile, rename } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { onReload } from './recovery.js';
+import { createGate } from './gate.js';
+
+/* 卷子存档同样是读改写整份文件，串行化防止多标签页并发保存/删除互相覆盖。 */
+const writeGate = createGate(1);
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -95,62 +99,66 @@ export async function savePaper({ userId, id = '', name = '', ids = [], mode = '
     throw Object.assign(new Error('卷子是空的，没有可保存的内容'), { status: 400 });
   }
 
-  const now = Date.now();
-  const list = await readAll();
-  const mine = list.filter(p => p.userId === userId);
+  return writeGate.run(async () => {
+    const now = Date.now();
+    const list = await readAll();
+    const mine = list.filter(p => p.userId === userId);
 
-  const title = String(name || '').trim().slice(0, MAX_NAME)
-    || `卷子 ${mine.length + 1}`;
+    const title = String(name || '').trim().slice(0, MAX_NAME)
+      || `卷子 ${mine.length + 1}`;
 
-  if (id) {
-    const idx = list.findIndex(p => p.id === id && p.userId === userId);
-    if (idx < 0) throw Object.assign(new Error('卷子不存在'), { status: 404 });
+    if (id) {
+      const idx = list.findIndex(p => p.id === id && p.userId === userId);
+      if (idx < 0) throw Object.assign(new Error('卷子不存在'), { status: 404 });
 
-    const next = {
-      ...list[idx],
+      const next = {
+        ...list[idx],
+        name: title,
+        ids: clean,
+        mode: String(mode || list[idx].mode || 'auto'),
+        updatedAt: now,
+      };
+      list[idx] = next;
+      await writeAll(list);
+      return next;
+    }
+
+    if (mine.length >= MAX_PER_USER) {
+      throw Object.assign(
+        new Error(`最多保存 ${MAX_PER_USER} 套，请先删掉不用的`),
+        { status: 409 },
+      );
+    }
+
+    const paper = {
+      id: 'p' + now.toString(36) + Math.random().toString(36).slice(2, 5),
+      userId,
       name: title,
       ids: clean,
-      mode: String(mode || list[idx].mode || 'auto'),
+      mode: String(mode || 'auto'),
+      createdAt: now,
       updatedAt: now,
     };
-    list[idx] = next;
+
+    list.push(paper);
     await writeAll(list);
-    return next;
-  }
-
-  if (mine.length >= MAX_PER_USER) {
-    throw Object.assign(
-      new Error(`最多保存 ${MAX_PER_USER} 套，请先删掉不用的`),
-      { status: 409 },
-    );
-  }
-
-  const paper = {
-    id: 'p' + now.toString(36) + Math.random().toString(36).slice(2, 5),
-    userId,
-    name: title,
-    ids: clean,
-    mode: String(mode || 'auto'),
-    createdAt: now,
-    updatedAt: now,
-  };
-
-  list.push(paper);
-  await writeAll(list);
-  return paper;
+    return paper;
+  });
 }
 
 /** 删掉一套。只能删自己的。 */
 export async function deletePaper({ userId, id } = {}) {
   if (!userId) throw Object.assign(new Error('未登录'), { status: 401 });
 
-  const list = await readAll();
-  const next = list.filter(p => !(p.id === id && p.userId === userId));
+  return writeGate.run(async () => {
+    const list = await readAll();
+    const next = list.filter(p => !(p.id === id && p.userId === userId));
 
-  if (next.length === list.length) {
-    throw Object.assign(new Error('卷子不存在'), { status: 404 });
-  }
+    if (next.length === list.length) {
+      throw Object.assign(new Error('卷子不存在'), { status: 404 });
+    }
 
-  await writeAll(next);
-  return true;
+    await writeAll(next);
+    return true;
+  });
 }

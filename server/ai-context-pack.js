@@ -9,6 +9,7 @@
  */
 import { loadQuestions, readSubmissions, listMistakes } from './store.js';
 import { listReviews, reviewReasons } from './review.js';
+import { checkModeling, formatModelingForPrompt, modelingApplies } from '../public/js/oop-analyze.js';
 
 export const CONTEXT_LIMITS = { material: 4000, minBlock: 120 };
 
@@ -225,6 +226,18 @@ export async function collectContext(user, opts = {}) {
         : task === 'refactor' ? '当前编辑器代码（<START> 与 <END> 之间为选中片段）'
           : `当前编辑器代码（${LANGUAGE_NAMES[language] || language}，${lines} 行）`;
       parts.push(`【${label}】\n\`\`\`${language}\n${code}\n\`\`\``);
+      // 面向对象 / 类设计题：把确定性建模检测作为证据一并交给模型，避免模型误判封装/继承/多态
+      if (question && modelingApplies(question)) {
+        const oop = checkModeling(page.code, language, {
+          description: question.description || '',
+          topic: question.topic || question.chapter || '',
+          questionId: question.id,
+        });
+        if (oop.applicable && oop.report) {
+          parts.push(formatModelingForPrompt(oop, { compact: true })
+            + (page.code.length >= 1800 ? '\n（注：上下文只含截取后的代码片段，检测结果可能不完整，请以完整代码证据为准）' : ''));
+        }
+      }
       if (page.stdin) parts.push('【试运行输入（最近）】\n' + page.stdin);
       if (page.runResult) parts.push('【最近一次试运行结果】\n' + page.runResult);
       if (page.lastSubmission) parts.push('【最近一次提交结果】\n' + page.lastSubmission);
@@ -342,6 +355,19 @@ export async function collectContext(user, opts = {}) {
     addItem('memory', `记忆与偏好 ${memoryCount} 项`, memory.replace(/\s+/g, ' ').slice(0, 70), true);
   } else {
     addItem('memory', '记忆与偏好', '未设置或未开启', false);
+  }
+
+  // ⑦' 学情画像：与记忆共用同一个开关（关闭记忆即关闭画像注入）
+  if (allow('memory')) {
+    try {
+      const block = await (await import('./ai-insight.js')).insightBlock(user);
+      if (block.text) {
+        blocks.push({ key: 'insight', text: block.text.slice(0, 1100) });
+        addItem('insight', '学情画像 ' + block.count + ' 条', '依据练习、错题与复习数据自动统计', true);
+      } else {
+        addItem('insight', '学情画像', '暂无练习数据', false);
+      }
+    } catch { /* 画像计算失败时忽略 */ }
   }
 
   // ⑧ 管理员页面资料（考试 / 班级学情等）

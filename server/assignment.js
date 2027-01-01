@@ -272,6 +272,10 @@ export async function updateAssignment(id, patch = {}) {
       item.questionIds = ids;
     }
     if (patch.dueAt !== undefined) item.dueAt = Number(patch.dueAt) || 0;
+    if (patch.classIds !== undefined) {
+      item.classIds = Array.isArray(patch.classIds)
+        ? patch.classIds.map(String).filter(Boolean) : [];
+    }
     if (patch.assignees !== undefined) {
       item.assignees = Array.isArray(patch.assignees)
         ? patch.assignees.map(String).filter(Boolean) : [];

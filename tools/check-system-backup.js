@@ -23,8 +23,14 @@ for (const f of ['questions.json', 'topics.json']) {
   const src = path.join(ROOT, f === 'questions.json' ? 'data' : 'public/data', f);
   if (fs.existsSync(src)) fs.copyFileSync(src, path.join(DATA_TEST, f));
 }
-for (const f of ['users.json', 'submissions.json', 'exams.json']) {
+if (fs.existsSync(path.join(ROOT, 'data', 'solutions.json'))) {
+  fs.copyFileSync(path.join(ROOT, 'data', 'solutions.json'), path.join(DATA_TEST, 'solutions.json'));
+}
+for (const f of ['users.json', 'submissions.json', 'exams.json', 'reviews.json']) {
   fs.writeFileSync(path.join(DATA_TEST, f), '[]', 'utf8');
+}
+for (const f of ['ai-config.json', 'ai-user-keys.json']) {
+  fs.writeFileSync(path.join(DATA_TEST, f), '{}', 'utf8');
 }
 
 const child = spawn(process.execPath, ['server/index.js'], {
@@ -115,6 +121,18 @@ try {
   out.leaksKeys = keysInBackup.some(k => /^(pepper|session)\.key$/.test(k));
   out.containsSolutions = keysInBackup.includes('solutions.json');
   out.containedFiles = keysInBackup;
+
+  /* 整站快照：在用户数据之上还要带平台 AI 配置等，才能在空目录重建等价服务 */
+  const fullRes = await fetch(BASE + '/api/admin/backup?mode=full', {
+    headers: { Authorization: 'Bearer ' + token },
+  });
+  let full = null;
+  try { full = JSON.parse(Buffer.from(await fullRes.arrayBuffer()).toString('utf8')); } catch { full = null; }
+  out.full = {
+    status: fullRes.status,
+    format: full?._meta?.format,
+    fileKeys: Object.keys(full?.files || {}),
+  };
 } catch (e) {
   out.fatal = e.message;
 } finally {
@@ -124,6 +142,7 @@ try {
 }
 
 const keys = out.backup?.fileKeys || [];
+const fullKeys = out.full?.fileKeys || [];
 
 const verdict = {
   /* 系统状态 */
@@ -146,6 +165,14 @@ const verdict = {
   includesUsers: keys.includes('users.json'),
   includesSubmissions: keys.includes('submissions.json'),
   includesExams: keys.includes('exams.json'),
+  includesReviews: keys.includes('reviews.json'),
+  includesUserKeys: keys.includes('ai-user-keys.json'),
+
+  /* 整站快照：平台 AI 配置与用户数据齐全 */
+  fullOk: out.full?.status === 200 && out.full?.format === 'code-judge-snapshot-v2',
+  fullIncludesAiConfig: fullKeys.includes('ai-config.json'),
+  fullIncludesReviews: fullKeys.includes('reviews.json'),
+  fullIncludesSolutions: fullKeys.includes('solutions.json'),
 
   /* 密钥绝不出现 */
   noSecrets: out.leaksKeys === false,

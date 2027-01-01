@@ -114,6 +114,10 @@ export async function saveReviewReason(userId, questionId, reason) {
     await writeFile(file + '.tmp', JSON.stringify(all), 'utf8');
     await rename(file + '.tmp', file);
     const effective = reason || reasonFor[review.verdict] || '';
+    try {
+      const { invalidateInsights } = await import('./ai-insight.js');
+      invalidateInsights(userId);
+    } catch { /* 画像缓存失效失败不影响错因保存 */ }
     return { reason: effective, focus: reviewFocus[effective] || '' };
   });
 }

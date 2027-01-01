@@ -97,6 +97,7 @@
     <p class="nav-group">系统</p>
     <button type="button" class="nav-item" data-view="system">系统状态</button>
     <button type="button" class="nav-item" data-view="audit">操作审计</button>
+    <button type="button" class="nav-item" data-view="security">安全中心</button>
     <button type="button" class="nav-item" data-view="watermark">水印反查</button>
   </nav>
 
@@ -534,9 +535,10 @@
     </div>
     <div class="author-results" id="bankResults"></div>
     <div id="bankMetrics" aria-label="全库快捷筛选"></div>
+    <div class="bank-domains" id="bankDomains" role="group" aria-label="按学习领域筛选题库"></div>
     <div class="bank-shell">
       <aside class="bank-nav">
-        <strong>专题目录 <span id="bankTopicCount"></span></strong>
+        <strong><span class="bank-nav-label">专题目录 <span id="bankTopicCount"></span></span><button type="button" id="bankTopicsToggle" class="bank-topics-toggle">展开全部</button></strong>
         <div id="bankTopics"></div>
       </aside>
       <div class="bank-content">
@@ -1097,6 +1099,156 @@ node tools/restore-backup.js &lt;备份文件&gt;</pre>
       <p class="note">常规截图仅在浏览器识别，点击反查后发送文本。另选「服务器 OCR」并点击生成时，会将压缩图发往本站判题服务器识别。审计保留查询时间、操作人、指纹数量和匹配账号。</p>
     </div>
     <div id="wmResult" class="wm-result" role="status"></div>
+  </section>
+
+  <section class="card records" data-view="security">
+    <div class="card-head">
+      <strong>安全中心</strong>
+      <button id="securityRefresh" class="btn small" type="button">刷新</button>
+      <button id="securityClearEvents" class="btn small" type="button">清空事件</button>
+    </div>
+    <p class="note">自动检测与处置：同一 IP 失败过多或批量注册会被临时封禁；账号跨多个网络位置频繁登录、代理/数据中心/Tor 网络、自动化操控（webdriver、合成事件、机械节奏）或远程/虚拟环境会被要求安全验证或强制下线，高风险自动锁定；会话在网络/设备突变时强制失效。支持精确地址与归属地、代理转发头检测、客户端操控/远程环境遥测与本机远程控制软件巡检。本机回环地址与白名单不参与自动封禁。</p>
+    <div class="rec-metrics" id="securityMetrics"></div>
+    <div class="sec-panel" id="securityPolicyPanel">
+      <div class="sec-panel-head">
+        <div class="sec-panel-title">
+          <h3>安全策略与严格程度</h3>
+          <p class="sec-panel-desc" id="securityPolicyHint">选择严格程度预设或微调各项参数，保存后立即对新的登录、注册与环境遥测生效。</p>
+        </div>
+        <div class="sec-panel-actions">
+          <span class="sec-pending" id="securityPolicyPending" hidden>已修改，未保存</span>
+          <button id="securityPolicySave" class="btn small sec-save" type="button">保存策略</button>
+        </div>
+      </div>
+      <div class="sec-presets" id="securityPresets" role="radiogroup" aria-label="安全策略严格程度">
+        <button type="button" class="sec-preset" role="radio" aria-checked="false" data-level="loose">
+          <span class="sec-preset-name">宽松</span>
+          <span class="sec-preset-desc">可信内网 / 演示环境</span>
+        </button>
+        <button type="button" class="sec-preset" role="radio" aria-checked="false" data-level="standard">
+          <span class="sec-preset-name">标准</span>
+          <span class="sec-preset-desc">日常教学默认</span>
+        </button>
+        <button type="button" class="sec-preset" role="radio" aria-checked="false" data-level="strict">
+          <span class="sec-preset-name">严格</span>
+          <span class="sec-preset-desc">考试 / 高安全场景</span>
+        </button>
+        <button type="button" class="sec-preset" role="radio" aria-checked="false" data-level="custom">
+          <span class="sec-preset-name">自定义</span>
+          <span class="sec-preset-desc">手动微调各项数值</span>
+        </button>
+      </div>
+      <select id="securityStrictness" class="visually-hidden" tabindex="-1" aria-hidden="true">
+        <option value="loose">宽松</option>
+        <option value="standard">标准</option>
+        <option value="strict">严格</option>
+        <option value="custom">自定义</option>
+      </select>
+      <div class="sec-groups">
+        <section class="sec-group" aria-label="风险判定">
+          <div class="sec-group-head"><strong>风险判定</strong><span>风险分达到阈值时的处置方式</span></div>
+          <div class="sec-fields">
+            <label class="sec-field has-unit">
+              <span class="sec-field-name">挑战阈值</span>
+              <span class="sec-field-ctl"><input id="securityChallengeScore" type="number" min="10" max="95" step="1" inputmode="numeric" aria-label="挑战阈值"><em class="sec-field-unit">分</em></span>
+            </label>
+            <label class="sec-field has-unit">
+              <span class="sec-field-name">锁定阈值</span>
+              <span class="sec-field-ctl"><input id="securityLockScore" type="number" min="20" max="100" step="1" inputmode="numeric" aria-label="锁定阈值"><em class="sec-field-unit">分</em></span>
+            </label>
+            <label class="sec-field has-unit">
+              <span class="sec-field-name">权重倍率</span>
+              <span class="sec-field-ctl"><input id="securityWeightScale" type="number" min="0.5" max="2" step="0.1" inputmode="decimal" aria-label="权重倍率"><em class="sec-field-unit">倍</em></span>
+            </label>
+          </div>
+        </section>
+        <section class="sec-group" aria-label="失败与注册处置">
+          <div class="sec-group-head"><strong>失败与注册处置</strong><span>窗口内失败次数、注册上限与远程环境动作</span></div>
+          <div class="sec-fields">
+            <label class="sec-field has-unit">
+              <span class="sec-field-name">IP 失败阈值</span>
+              <span class="sec-field-ctl"><input id="securityIpFailThreshold" type="number" min="4" max="30" step="1" inputmode="numeric" aria-label="IP 失败阈值"><em class="sec-field-unit">次</em></span>
+            </label>
+            <label class="sec-field has-unit">
+              <span class="sec-field-name">账号失败阈值</span>
+              <span class="sec-field-ctl"><input id="securityAccountFailThreshold" type="number" min="4" max="30" step="1" inputmode="numeric" aria-label="账号失败阈值"><em class="sec-field-unit">次</em></span>
+            </label>
+            <label class="sec-field has-unit">
+              <span class="sec-field-name">同 IP 注册上限</span>
+              <span class="sec-field-ctl"><input id="securityRegisterLimit" type="number" min="1" max="10" step="1" inputmode="numeric" aria-label="同 IP 注册上限"><em class="sec-field-unit">个</em></span>
+            </label>
+            <label class="sec-field">
+              <span class="sec-field-name">远程遥测</span>
+              <span class="sec-field-ctl has-select">
+                <select id="securityRemoteAction" aria-label="远程遥测动作">
+                  <option value="record">仅记录</option>
+                  <option value="warn">告警</option>
+                  <option value="block">强制下线并锁定</option>
+                </select>
+              </span>
+            </label>
+          </div>
+        </section>
+      </div>
+      <div class="sec-effective">
+        <span class="sec-effective-label">当前生效</span>
+        <div class="sec-chips" id="securityPolicySummary" role="status"></div>
+      </div>
+    </div>
+
+    <div class="sec-tools">
+      <section class="sec-panel sec-panel-slim" aria-label="IP 情报查询">
+        <div class="sec-panel-head">
+          <div class="sec-panel-title">
+            <h3>IP 情报查询</h3>
+            <p class="sec-panel-desc">只读查询精确归属地、网络类型与代理迹象，不封禁、不影响任何账号。</p>
+          </div>
+        </div>
+        <div class="sec-lookup">
+          <input id="securityLookupIp" class="filter-input" type="text" placeholder="输入 IP，例如 8.8.8.8" aria-label="查询 IP" autocomplete="off">
+          <button id="securityLookupBtn" class="btn small" type="button">查询 IP</button>
+        </div>
+        <div id="securityLookupResult" class="sec-result" role="status"></div>
+      </section>
+
+      <section class="sec-panel sec-panel-slim" aria-label="封禁与白名单">
+        <div class="sec-panel-head">
+          <div class="sec-panel-title">
+            <h3>封禁与白名单</h3>
+            <p class="sec-panel-desc">手动处置：临时封禁 IP 或加入白名单；回环地址与白名单不参与自动封禁。</p>
+          </div>
+        </div>
+        <div class="sec-form-row">
+          <label class="sec-field">
+            <span class="sec-field-name">IP 地址</span>
+            <span class="sec-field-ctl"><input id="securityIp" type="text" placeholder="如 203.0.113.7" aria-label="IP 地址" autocomplete="off"></span>
+          </label>
+          <label class="sec-field has-unit">
+            <span class="sec-field-name">时长</span>
+            <span class="sec-field-ctl"><input id="securityMinutes" type="number" min="1" max="43200" value="60" inputmode="numeric" aria-label="时长（分钟）" title="时长（分钟）"><em class="sec-field-unit">分</em></span>
+          </label>
+          <label class="sec-field">
+            <span class="sec-field-name">原因（可选）</span>
+            <span class="sec-field-ctl"><input id="securityReason" type="text" maxlength="120" placeholder="备注原因" aria-label="原因" autocomplete="off"></span>
+          </label>
+        </div>
+        <div class="sec-actions">
+          <button id="securityBan" class="btn small sec-danger" type="button">封禁 IP</button>
+          <button id="securityWhitelist" class="btn small" type="button">加入白名单</button>
+        </div>
+      </section>
+    </div>
+    <div id="securityNotice" class="sec-status note" role="status"></div>
+    <h3>封禁中的 IP</h3>
+    <div id="securityBlocked" class="table-wrap"></div>
+    <h3>锁定中的账号</h3>
+    <div id="securityLocked" class="table-wrap"></div>
+    <h3>白名单</h3>
+    <div id="securityWhitelistBox" class="table-wrap"></div>
+    <h3>近期活跃账号</h3>
+    <div id="securityAccounts" class="table-wrap"></div>
+    <h3>安全事件</h3>
+    <div id="securityEvents" class="table-wrap"></div>
   </section>
 
   <section class="card records" data-view="audit">

@@ -1,6 +1,10 @@
+import {mountModes,displaySearch,citeSources} from './ai-modes.js';
+import {traceControl,showTrace} from './ai-trace.js';
+import {renderReasoning,upsertReasoning} from './ai-reasoning.js';
 import {attachBalance} from './ai-balance.js';
 import { chatRequest, tutorStatus, streamChatRequest, p1Request } from './api.js';
 import { renderTutorMarkdown } from './tutor-markdown.js';
+import { enhanceCodeBlocks } from './ai-code.js';
 
 /**
  * AI 多轮对话面板：流式输出与停止、历史会话（搜索/置顶/重命名/导出）、引用消息、
@@ -35,7 +39,7 @@ export function mountChat(teacher, allowed) {
       <label>模型<select id="chatModel" class="filter-input"><option value="auto">自动调度</option></select></label>
       <label>强度<select id="chatStrength" class="filter-input"><option value="light">简洁</option><option value="standard" selected>标准</option><option value="deep">深入</option></select></label>
       <label>温度<input id="chatTemp" class="filter-input" type="number" min="0" max="1" step="0.05" placeholder="默认"></label>
-      <label>思考强度<select id="chatThinking" class="filter-input"><option value="">继承默认</option><option value="auto">自动</option><option value="off">关闭</option><option value="low">低</option><option value="medium">中</option><option value="high">高</option></select></label><label>上下文长度<select id="chatContext" class="filter-input"><option value="">自动</option><option value="4096">4K</option><option value="6144">6K</option><option value="8192">8K</option><option value="12288">12K</option><option value="16384">16K</option></select></label><label>最大 Token<input id="chatMax" class="filter-input" type="number" min="128" max="3000" step="64" placeholder="默认"></label>
+      <label>思考强度<select id="chatThinking" class="filter-input"><option value="">继承默认</option><option value="auto">自动</option><option value="off">关闭</option><option value="low">低</option><option value="medium">中</option><option value="high">高</option></select></label><label>上下文长度<select id="chatContext" class="filter-input"><option value="">自动</option><option value="4096">4K</option><option value="6144">6K</option><option value="8192">8K</option><option value="12288">12K</option><option value="16384">16K</option></select></label><label>最大 Token<input id="chatMax" class="filter-input" type="number" min="128" max="8192" step="64" placeholder="默认"></label>
       <label class="chat-check"><input type="checkbox" id="chatUseKnowledge"> 结合知识库</label>
     </div>
     <div id="chatThread" class="chat-thread" role="log" aria-live="polite"></div>
@@ -91,6 +95,12 @@ export function mountChat(teacher, allowed) {
     bar.hidden = !quote;
     if (quote) $('chatQuoteText').textContent = '引用' + (quote.role === 'assistant' ? '助手' : '用户') + '：' + quote.text.replace(/\s+/g, ' ').slice(0, 120);
   }
+  function showImage() {
+    $('chatImageClear').hidden = false;
+    $('chatAttachNote').textContent = '已选图片：' + pendingImage.name;
+    $('chatImagePreview').src = 'data:image/jpeg;base64,' + pendingImage.data;
+    $('chatImagePreview').hidden = false;
+  }
   function clearImage() {
     pendingImage = null;
     $('chatImageClear').hidden = true;
@@ -98,6 +108,9 @@ export function mountChat(teacher, allowed) {
     $('chatImagePreview').hidden = true;
     $('chatImagePreview').removeAttribute('src');
   }
+  const modes=mountModes($('chatText'),$('chatThinking'));
+  const updateTrace=traceControl($('chatThinking'));
+  $('chatThinking').closest('label').nextElementSibling.querySelector('select').onchange=renderThread;
   function contextText(ctx) {
     if (!ctx) return '';
     const parts = [];
@@ -211,6 +224,8 @@ export function mountChat(teacher, allowed) {
       content.className = 'chat-msg-text';
       content.textContent = msg.text || (msg.streaming ? '正在生成…' : '');
       body.append(content);
+      if(msg.role==="assistant")renderReasoning(content,msg);
+      if(msg.role==="assistant")showTrace(content,{...msg.ctx,sources:msg.sources,trace:msg.ctx?.trace && updateTrace()});
       if (msg.role === 'assistant') {
         const meta = contextText(msg.ctx);
         if (meta) {
@@ -219,7 +234,8 @@ export function mountChat(teacher, allowed) {
           small.textContent = meta;
           body.append(small);
         }
-        if (msg.sources?.length) {
+        if(msg.ctx?.searchLabel)displaySearch(content,{label:msg.ctx.searchLabel,sources:msg.sources,events:msg.searchEvents});
+        else if (msg.sources?.length) {
           const details = document.createElement('details');
           details.className = 'kb-source';
           const summary = document.createElement('summary');
@@ -239,7 +255,9 @@ export function mountChat(teacher, allowed) {
         renderTutorMarkdown(msg.text).then(html => {
           if (seq === renderSeq && item.isConnected) {
             content.innerHTML = html;
+            if(msg.ctx?.searchLabel)citeSources(content,msg.sources);
             content.classList.add('tutor-rich');
+            enhanceCodeBlocks(content);
           }
         }).catch(() => {});
       }
@@ -276,6 +294,7 @@ export function mountChat(teacher, allowed) {
     $('chatMax').value = settings.maxTokens ?? '';
     $('chatContext').value=settings.context??'';
     $('chatThinking').value=settings.thinking??'';
+    $('chatThinking').dispatchEvent(new Event('change'));
   }
 
   async function loadChat(id) {
@@ -299,9 +318,10 @@ export function mountChat(teacher, allowed) {
   }
 
   async function loadModels() {
-    if (modelsLoaded) return;
+    updateTrace(null);modes.update(null);
     try {
-      const info = await tutorStatus();
+      const info = await tutorStatus(); updateTrace(info.access); modes.update(info.access); await renderThread();
+      if(modelsLoaded)return;
       const select = $('chatModel');
       const seen = new Set(['auto']);
       for (const model of info.catalog || []) {
@@ -316,9 +336,12 @@ export function mountChat(teacher, allowed) {
 
   async function run({ regenerateId = null } = {}) {
     if (!allowed() || busy) return;
-    const text = input.value.trim();
+    const draft = input.value;
+    const text = draft.trim();
     if (!regenerateId && !text && !pendingImage) { input.focus(); return; }
     if (editingId && !text) { input.focus(); return; }
+    let modeOptions;
+    try{modeOptions=modes.read();}catch(error){status.textContent=error.message;return;}
     const before = [...messages];
     const token = ++sendSeq;
     const controller = new AbortController();
@@ -339,30 +362,55 @@ export function mountChat(teacher, allowed) {
         quote: quote ? { ...quote } : null, image: !!pendingImage,
       }];
     }
-    const pendingAssistant = { id: 'pending-a-' + token, role: 'assistant', text: '', at: Date.now(), task, model, streaming: true, ctx: null, sources: [] };
+    const sentImage = pendingImage, sentQuote = quote, sentEdit = editingId;
+    if (!regenerateId) {
+      input.value = '';
+      quote = null;
+      editingId = '';
+      clearImage();
+      renderQuote();
+    }
+    const pendingAssistant = { id: 'pending-a-' + token, role: 'assistant', text: '', reasoning: '', reasoningStarted: 0, reasoningEnded: 0, at: Date.now(), task, model, streaming: true, ctx: null, sources: [] };
     messages = [...messages, pendingAssistant];
     await renderThread();
 
-    const body = { task, strength, model, useKnowledge: $('chatUseKnowledge').checked };
+    const body = { ...modeOptions, task, strength, model, useKnowledge: $('chatUseKnowledge').checked };
     if (chatId) body.chatId = chatId;
-    if (text || !pendingImage) body.text = text;
-    if (editingId) body.editFromId = editingId;
+    if (text || !sentImage) body.text = text;
+    if (sentEdit) body.editFromId = sentEdit;
     if (regenerateId) body.regenerateOf = regenerateId;
-    if (quote && !editingId && !regenerateId) body.quoteId = quote.id;
+    if (sentQuote && !sentEdit && !regenerateId) body.quoteId = sentQuote.id;
     const temperature = $('chatTemp').value.trim();
     if (temperature !== '') body.temperature = Number(temperature);
     const maxTokens = $('chatMax').value.trim();
     if (maxTokens !== '') body.maxTokens = Number(maxTokens);
     if($('chatContext').value)body.context=Number($('chatContext').value);
+    body.trace=updateTrace();
     if($('chatThinking').value)body.thinking=$('chatThinking').value;
-    if (pendingImage) body.image = pendingImage.data;
+    if (sentImage) body.image = sentImage.data;
 
     try {
       const done = await streamChatRequest(body, {
         signal: controller.signal,
+        onProgress: event=>{if(token===sendSeq)status.textContent=event.label;},
         onStart: meta => { if (!chatId && meta?.chatId) chatId = meta.chatId; },
+        onReasoning: chunk => {
+          if (token !== sendSeq || !chunk) return;
+          if (!pendingAssistant.reasoningStarted) pendingAssistant.reasoningStarted = Date.now();
+          pendingAssistant.reasoning += chunk;
+          const element = thread.querySelector('[data-msg="' + pendingAssistant.id + '"] .chat-msg-text');
+          if (element) {
+            upsertReasoning(element, { text: pendingAssistant.reasoning, ms: 0, streaming: true, hasAnswer: !!pendingAssistant.text });
+            thread.scrollTop = thread.scrollHeight;
+          }
+        },
         onDelta: chunk => {
           if (token !== sendSeq) return;
+          if (pendingAssistant.reasoning && !pendingAssistant.reasoningEnded && pendingAssistant.reasoningStarted) {
+            pendingAssistant.reasoningEnded = Date.now();
+            const element = thread.querySelector('[data-msg="' + pendingAssistant.id + '"] .chat-msg-text');
+            if (element) upsertReasoning(element, { text: pendingAssistant.reasoning, ms: pendingAssistant.reasoningEnded - pendingAssistant.reasoningStarted, streaming: true, hasAnswer: true });
+          }
           pendingAssistant.text += chunk;
           const element = thread.querySelector('[data-msg="' + pendingAssistant.id + '"] .chat-msg-text');
           if (element) { element.textContent = pendingAssistant.text; thread.scrollTop = thread.scrollHeight; }
@@ -370,12 +418,11 @@ export function mountChat(teacher, allowed) {
       });
       if (token !== sendSeq) return;
       chatId = done.chat.id; messages = done.chat.messages; chatMeta = done.chat;
-      quote = null; editingId = ''; clearImage(); input.value = ''; renderQuote();
       await renderThread();
       const modelNames = { advanced: 'Qwen3.5-9B' };
       status.textContent = (done.stopped ? '已停止生成，已保留片段' : '已保存到历史对话') +
         (done.model ? ' · 实际模型 ' + (modelNames[done.model] || done.model) : '') +
-        (done.sources?.length ? ' · 知识库引用 ' + done.sources.length + ' 条' : '');
+        (messages.at(-1)?.ctx?.searchLabel ? ' · '+messages.at(-1).ctx.searchLabel : done.sources?.length ? ' · 知识库引用 ' + done.sources.length + ' 条' : '');
       await refreshList();
     } catch (error) {
       if (token !== sendSeq) return;
@@ -394,6 +441,14 @@ export function mountChat(teacher, allowed) {
         status.textContent = '已停止生成';
       } else {
         messages = before;
+        if (!regenerateId && !input.value && !pendingImage && !quote && !editingId) {
+          input.value = draft;
+          quote = sentQuote;
+          editingId = sentEdit;
+          pendingImage = sentImage;
+          if (pendingImage) showImage();
+          renderQuote();
+        }
         await renderThread();
         status.textContent = error.message;
       }
@@ -491,10 +546,7 @@ export function mountChat(teacher, allowed) {
     if (!file) return;
     try {
       pendingImage = { data: await jpegBase64(file), name: file.name.slice(0, 30) };
-      $('chatImageClear').hidden = false;
-      $('chatAttachNote').textContent = '已选图片：' + pendingImage.name;
-      $('chatImagePreview').src = 'data:image/jpeg;base64,' + pendingImage.data;
-      $('chatImagePreview').hidden = false;
+      showImage();
     } catch (e) { status.textContent = e.message; }
     finally { event.target.value = ''; }
   };

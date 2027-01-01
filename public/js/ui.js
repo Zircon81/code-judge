@@ -7,6 +7,7 @@ import { STATUS_TEXT } from './judge.js';
 import { formatTime, difficultyLabel } from './format.js';
 import { optionLabel, matchesQuestion, renderStatement, markDifficulty } from './statement.js';
 import { richTextInto } from './md.js';
+import { groupOfTopic, groupTopics, groupProgress } from './topic-groups.js';
 
 export const $ = id => document.getElementById(id);
 
@@ -1468,7 +1469,13 @@ export function showExamSummary(summary, opts = {}) {
 }
 
 /**
- * 题库选择条。每张标签显示专题名、题数、已通过数和一条进度。
+ * 专题导航（分层）。上层是 5 个学习领域，下层是当前领域下的专题卡片；
+ * 每张专题卡仍显示专题名、题数、已通过数与进度条。
+ *
+ * 所有专题标签始终保留在 DOM 中（非当前领域的面板 hidden），
+ * 便于搜索、脚本与快速跳题直接定位到任意专题；点击标签会自动切到它所属领域。
+ * 考试期间只有一个虚拟专题时退化为单卡片。
+ *
  * @param {Array} topics      专题元信息
  * @param {string} activeKey  当前专题
  * @param {Object} stats      { topicKey: { total, solved } }
@@ -1477,13 +1484,22 @@ export function showExamSummary(summary, opts = {}) {
 export function renderTopics(topics, activeKey, stats, onPick) {
   const bar = $('topicBar');
   if (!bar) return;
+  const groups = groupTopics(topics || []);
+  const activeGroup = groupOfTopic(activeKey);
+  const activeGroupId = activeGroup && groups.some(g => g.id === activeGroup.id)
+    ? activeGroup.id
+    : groups[0]?.id || '';
+  const single = (topics || []).length <= 1 && groups.length <= 1 && !activeGroup;
+  bar.dataset.mode = single ? 'single' : 'grouped';
+  bar.dataset.group = activeGroupId;
   bar.replaceChildren();
 
-  topics.forEach(t => {
+  const makeTab = t => {
     const s = stats[t.key] || { total: 0, solved: 0 };
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = 'topic-tab';
+    btn.dataset.topic = t.key;
     btn.setAttribute('role', 'tab');
     btn.setAttribute('aria-selected', t.key === activeKey ? 'true' : 'false');
     btn.title = t.description || '';
@@ -1513,8 +1529,61 @@ export function renderTopics(topics, activeKey, stats, onPick) {
 
     btn.append(head, level, prog);
     btn.addEventListener('click', () => onPick(t.key));
-    bar.append(btn);
-  });
+    return btn;
+  };
+
+  if (!single) {
+    const nav = document.createElement('div');
+    nav.className = 'topic-groups';
+    nav.setAttribute('role', 'group');
+    nav.setAttribute('aria-label', '专题领域');
+    for (const group of groups) {
+      const s = groupProgress(group, stats || {});
+      const chip = document.createElement('button');
+      chip.type = 'button';
+      chip.className = 'topic-group';
+      chip.dataset.group = group.id;
+      chip.title = group.desc || '';
+      chip.setAttribute('aria-pressed', group.id === activeGroupId ? 'true' : 'false');
+
+      const icon = document.createElement('span');
+      icon.className = 'tg-icon';
+      icon.setAttribute('aria-hidden', 'true');
+      icon.textContent = group.icon || '';
+
+      const name = document.createElement('span');
+      name.className = 'tg-name';
+      name.textContent = group.name;
+
+      const count = document.createElement('span');
+      count.className = 'tg-count';
+      count.textContent = `${s.solved}/${s.total}`;
+      count.title = `领域进度：已通过 ${s.solved} / 共 ${s.total} 题`;
+
+      chip.append(icon, name, count);
+      chip.addEventListener('click', () => {
+        bar.dataset.group = group.id;
+        for (const item of nav.children) item.setAttribute('aria-pressed', item === chip ? 'true' : 'false');
+        for (const panel of panels.children) panel.hidden = panel.dataset.group !== group.id;
+      });
+      nav.append(chip);
+    }
+    bar.append(nav);
+  }
+
+  const panels = document.createElement('div');
+  panels.className = 'topic-panels';
+  for (const group of groups) {
+    const panel = document.createElement('div');
+    panel.className = 'topic-panel';
+    panel.dataset.group = group.id;
+    panel.setAttribute('role', 'tablist');
+    panel.setAttribute('aria-label', group.name);
+    if (!single) panel.hidden = group.id !== activeGroupId;
+    for (const topic of group.topics) panel.append(makeTab(topic));
+    panels.append(panel);
+  }
+  bar.append(panels);
 }
 
 /**
@@ -2089,7 +2158,7 @@ function tierSummary(cases) {
   return [...seen].map(([group, weight]) => `${tierLabel(group) || group} ${weight}%`).join(' + ');
 }
 
-export function renderJudgeResults(result, question) {
+export function renderJudgeResults(result, question, modeling = null) {
   const area = $('results');
   area.hidden = false;
   area.replaceChildren();
@@ -2198,7 +2267,10 @@ export function renderJudgeResults(result, question) {
    * 那等于告诉考生「你错在哪、该怎么改」，是明确的不公平。
    * 通过时的「可以进入下一题了」没有信息量，考试里也不需要。
    */
-  if (result.sampleOnly) return;
+  if (result.sampleOnly) {
+    if (modeling) renderModelingReport(area, modeling);
+    return;
+  }
 
   const inExam = document.body.classList.contains('is-exam');
   if (!inExam) {
@@ -2219,6 +2291,131 @@ export function renderJudgeResults(result, question) {
       : hasGroups ? `（智能赋分：${tierSummary(result.cases)}，未全部通过只计已通过子任务权重）`
       : '（按测试点比例折算）');
   area.append(score);
+
+  if (modeling) renderModelingReport(area, modeling);
+}
+
+/**
+ * 面向对象 / 类设计题的建模自检卡片（仅供参考，不影响判分）。
+ *
+ * 判定来自共享静态分析模块 oop-analyze.js：检测封装、继承、多态与题面
+ * 建模要求（类名 / 方法名 / 抽象基类 / 派生类数量 / 动态分派）。C 语言
+ * 以结构体 + 函数模拟按题意视为满足，避免把合法解法误判为缺失。
+ */
+function renderModelingReport(area, modeling) {
+  if (!modeling || modeling.applicable === false || !modeling.report) return;
+  const report = modeling.report;
+  const f = report.features || {};
+  const card = document.createElement('section');
+  card.className = 'modeling-report';
+  card.dataset.status = modeling.status || 'partial';
+
+  const head = document.createElement('div');
+  head.className = 'modeling-head';
+  const title = document.createElement('strong');
+  title.textContent = '建模自检';
+  const status = document.createElement('span');
+  status.className = 'modeling-status';
+  status.textContent = { pass: '符合建模要求', partial: '部分满足', fail: '未按建模要求' }[modeling.status] || '参考';
+  const note = document.createElement('span');
+  note.className = 'modeling-note';
+  note.textContent = '仅供参考，不影响判分 · ' + (modeling.languageLabel || '');
+  head.append(title, status, note);
+
+  const chips = document.createElement('div');
+  chips.className = 'modeling-chips';
+  const addChip = (label, value, tone) => {
+    const chip = document.createElement('span');
+    chip.className = 'modeling-chip';
+    chip.dataset.tone = tone || 'off';
+    const key = document.createElement('span');
+    key.className = 'modeling-chip-k';
+    key.textContent = label;
+    const val = document.createElement('span');
+    val.className = 'modeling-chip-v';
+    val.textContent = value;
+    chip.append(key, val);
+    chips.append(chip);
+  };
+  addChip('类/结构体', f.classDef?.detected ? `${f.classDef.count} 个` : '未检测到', f.classDef?.detected ? 'on' : 'off');
+  const encLabel = { strong: '强封装（访问控制）', convention: '约定封装', behavioral: '行为封装', simulated: '结构体+函数模拟', none: '未检测到' }[f.encapsulation?.level] || '未检测到';
+  addChip('封装', encLabel, f.encapsulation?.detected ? 'on' : 'off');
+  let inhValue = '未检测到', inhTone = 'off';
+  if (f.inheritance?.detected) {
+    inhValue = `${(f.inheritance.edges || []).length} 条继承`;
+    inhTone = 'on';
+  } else if (f.inheritance?.simulated) {
+    inhValue = '结构体组合模拟';
+    inhTone = 'sim';
+  }
+  addChip('继承', inhValue, inhTone);
+  const kindLabels = {
+    virtual: '虚函数', 'pure-virtual': '纯虚函数', override: '重写', abstract: '抽象方法',
+    'duck-typing': '鸭子类型', 'function-pointer': '函数指针模拟',
+  };
+  let polyValue = '未检测到', polyTone = 'off';
+  if (f.polymorphism?.detected) {
+    const kinds = (f.polymorphism.kinds || []).map(k => kindLabels[k] || k);
+    polyValue = kinds.length ? kinds.slice(0, 2).join(' / ') : '已检测';
+    polyTone = 'on';
+  } else if (f.polymorphism?.duckTyping) {
+    polyValue = '鸭子类型候选';
+    polyTone = 'sim';
+  } else if (f.polymorphism?.static) {
+    polyValue = '仅编译期多态';
+    polyTone = 'sim';
+  }
+  addChip('多态', polyValue, polyTone);
+
+  const list = document.createElement('ul');
+  list.className = 'modeling-checks';
+  const marks = { pass: '✓', simulated: '≈', partial: '△', fail: '✗' };
+  for (const check of modeling.checks || []) {
+    const li = document.createElement('li');
+    li.dataset.status = check.status;
+    const mark = document.createElement('span');
+    mark.className = 'modeling-mark';
+    mark.textContent = marks[check.status] || '·';
+    const text = document.createElement('span');
+    text.className = 'modeling-check-text';
+    const label = document.createElement('strong');
+    label.textContent = check.label;
+    const detail = document.createElement('span');
+    detail.className = 'modeling-detail';
+    detail.textContent = check.detail ? (check.status === 'simulated' ? '模拟满足 · ' + check.detail : check.detail) : '';
+    text.append(label, detail);
+    li.append(mark, text);
+    list.append(li);
+  }
+
+  const evidence = [];
+  const seenEv = new Set();
+  for (const [group, items] of [
+    ['封装', f.encapsulation?.evidence], ['继承', f.inheritance?.evidence], ['多态', f.polymorphism?.evidence],
+  ]) {
+    for (const item of items || []) {
+      const line = item.text + (item.line ? `（第 ${item.line} 行）` : '');
+      const key = group + '|' + line;
+      if (seenEv.has(key)) continue;
+      seenEv.add(key);
+      evidence.push(`${group}：${line}`);
+    }
+  }
+  const notes = [...new Set([...(modeling.notes || []), ...(report.notes || [])])];
+  const details = document.createElement('details');
+  details.className = 'modeling-more';
+  const summary = document.createElement('summary');
+  summary.textContent = '检测证据与说明';
+  details.append(summary);
+  if (evidence.length || notes.length) {
+    const ul = document.createElement('ul');
+    for (const line of evidence) { const li = document.createElement('li'); li.textContent = line; ul.append(li); }
+    for (const line of notes) { const li = document.createElement('li'); li.className = 'is-note'; li.textContent = line; ul.append(li); }
+    details.append(ul);
+  }
+
+  card.append(head, chips, list, details);
+  area.append(card);
 }
 
 /**

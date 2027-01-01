@@ -18,13 +18,17 @@ export function createExamGuard({ onViolation, onWarn }) {
   const recent = new Map();
   let heartbeat, channel;
   let count = 0;
+  let lastInputAt = 0;
+  let paused = false;
+  /* 启动后是否真的进入过全屏：只有「进入过再退出」才算违规，避免迟到/启动时的退出事件误报 */
+  let fullscreenSeen = false;
   const handlers = [];
 
   const now = () => Date.now();
 
   /** 合并短时间内的重复事件，防止一次切屏被记成 2–3 次。 */
   function report(kind) {
-    if (!active) return;
+    if (!active || paused) return;
     const t = now();
     if (t - (recent.get(kind) || 0) < VIOLATION_COOLDOWN_MS) return;
     recent.set(kind,t);
@@ -51,8 +55,18 @@ export function createExamGuard({ onViolation, onWarn }) {
   }
 
   function onFullscreenChange() {
-    // 退出全屏即视为违规；document.fullscreenElement 为 null 表示已经退出
-    if (!document.fullscreenElement) report('exit-fullscreen');
+    /*
+     * 进入全屏先记一笔，退出全屏才算违规。
+     *
+     * 只判断 `!document.fullscreenElement` 会把两种情况误判为退全屏：
+     *   · guard 启动前就不在全屏（浏览器拒绝了全屏申请）
+     *   · 交卷失败重建 guard 时，上一次 exitFullscreen 迟到的 fullscreenchange
+     * 这些都会白白记一次「退出全屏」，可能把学生推到自动处罚线上。
+     */
+    if (document.fullscreenElement) { fullscreenSeen = true; return; }
+    if (!fullscreenSeen) return;
+    fullscreenSeen = false;
+    report('exit-fullscreen');
   }
 
   /**
@@ -109,6 +123,14 @@ export function createExamGuard({ onViolation, onWarn }) {
   return {
     get count() { return count; },
     get active() { return active; },
+    /** 临时暂停违规上报（如打开屏幕共享选择器/全屏切换时避免误判失焦或退出全屏）。 */
+    pause() { paused = true; },
+    resume() { paused = false; },
+    /** 距离上一次输入/操作的秒数，供在线心跳上报给监考端。 */
+    get idleSeconds() {
+      if (!active || !lastInputAt) return 0;
+      return Math.max(0, Math.round((now() - lastInputAt) / 1000));
+    },
 
     /** 进入全屏。必须在用户手势（click）里调用，否则浏览器会拒绝。 */
     async enterFullscreen() {
@@ -133,8 +155,10 @@ export function createExamGuard({ onViolation, onWarn }) {
     start(scope) {
       if (active) return;
       active = true;
+      paused = false;
       count = 0;
       recent.clear();
+      fullscreenSeen = !!document.fullscreenElement;
 
       // 禁复制粘贴：编辑器内的粘贴也被拦（这是题目要求的一部分）
       bind(document, 'copy', block('copy'), true);
@@ -161,12 +185,13 @@ export function createExamGuard({ onViolation, onWarn }) {
       bind(document, 'keydown', onKeydown, true);
 
       // Only activity timestamps are kept. Do not capture keys, input or clipboard content.
-      let lastInput = now(), alerted = false;
-      const touch = () => { lastInput = now(); alerted = false; };
+      let alerted = false;
+      lastInputAt = now();
+      const touch = () => { lastInputAt = now(); alerted = false; };
       for (const event of ['pointerdown','keydown','input','wheel','touchstart']) bind(document,event,touch,true);
       heartbeat = setInterval(() => {
         if (document.getElementById('examLock')?.dataset.entered !== '1') { touch(); return; }
-        if (!alerted && now()-lastInput >= 300000) { alerted = true; report('idle'); }
+        if (!alerted && now()-lastInputAt >= 300000) { alerted = true; report('idle'); }
       },15000);
       // A live reply, scoped to this account and exam, avoids stale claims after reload.
       if (scope && typeof BroadcastChannel === 'function') {
@@ -182,6 +207,8 @@ export function createExamGuard({ onViolation, onWarn }) {
     },
     stop() {
       active = false;
+      paused = false;
+      fullscreenSeen = false;
       clearInterval(heartbeat);
       channel?.close();
       channel = null;

@@ -4,6 +4,8 @@ import { loadQuestions, readSubmissions } from './store.js';
 import { buildLearningReport } from './study-report.js';
 import { summarizeVerdict } from './judge-jobs.js';
 import { onReload } from './recovery.js';
+import { presenceForExam } from './exam-presence.js';
+import { screenForExam } from './exam-screen.js';
 /**
  * 考试：下发、时间窗、作答记录。
  *
@@ -543,8 +545,16 @@ async function updateExamUnlocked(examId, patch = {}, verifiedSnapshot, expected
       span = Math.min(MAX_DURATION_MS, Math.max(MIN_DURATION_MS, Number(patch.durationMs) || exam.durationMs));
     }
 
-    // 改时间后仍不能与别的考试重叠
-    const clash = list.find(e => e.id !== exam.id && !(begin >= e.endsAt || begin + span <= e.startAt));
+    /*
+     * 改时间后仍不能与别的考试重叠。
+     *
+     * 与 startExam 同一口径：已结束的考试（含全班提前交卷但 endsAt 仍在未来）
+     * 和自测卷不占用时间窗，否则一份早就结束的考试会一直挡着排期修改。
+     */
+    const now = Date.now();
+    const clash = list.find(e => e.id !== exam.id && !e.unlimited
+      && statusOf(e, now) !== 'ended'
+      && !(begin >= e.endsAt || begin + span <= e.startAt));
     if (clash) {
       throw Object.assign(
         new Error(`与「${clash.title}」时间重叠，请调整开始时间或时长`),
@@ -647,7 +657,7 @@ export async function historyForUser(userId, questions = [], opts = {}) {
         total: s.total,
         percent: s.percent,
         solved: s.solved,
-        questionCount: e.questionIds.length || questions.length,
+        questionCount: (e.questionIds || []).length || questions.length,
         violations: s.violations,
         submittedAt: s.submittedAt,
       };
@@ -701,8 +711,12 @@ export async function resultsForExam(examId, questions = [], nameOf = new Map())
     ...Object.keys(exam.answers || {}),
     ...Object.keys(exam.submitted || {}),
   ])];
-
   const status = statusOf(exam);
+  const presence = status === 'active' ? presenceForExam(exam.id) : new Map();
+  const screens = status === 'active' ? screenForExam(exam.id) : new Map();
+  const examQuestionIds = exam.questionIds?.length
+    ? [...new Set(exam.questionIds)]
+    : (exam.questionSnapshot || []).map(q => q.id);
   const rows = userIds.map(uid => {
     const s = buildSummary(exam, questions, uid, { withVerdicts: status === 'ended' });
     return {
@@ -732,6 +746,53 @@ export async function resultsForExam(examId, questions = [], nameOf = new Map())
     if (!observed.has(participant)) details.push([]);
   }
 
+  const monitorIds = [...new Set([...userIds, ...Object.keys(exam.violations || {}), ...Object.keys(exam.conduct || {}),
+    ...(exam.participants?.length ? exam.participants : knownStudentIds)])];
+  const monitorRow = uid => {
+    const answers = exam.answers?.[uid] || {};
+    const rowPresence = presence.get(uid) || null;
+    const timingMap = new Map();
+    for (const t of rowPresence?.timings || []) {
+      if (!examQuestionIds.length || examQuestionIds.includes(t.id)) {
+        timingMap.set(t.id, { questionId: t.id, firstAt: t.firstAt || 0, lastAt: t.lastAt || 0, attempts: 0, passed: false, submitAt: 0 });
+      }
+    }
+    for (const [qid, ans] of Object.entries(answers)) {
+      if (!ans || !(Number(ans.attempts) > 0)) continue;
+      const history = Array.isArray(ans.history) ? ans.history : [];
+      const times = history.map(item => Number(item?.at) || 0).filter(Boolean);
+      if (ans.submittedAt) times.push(Number(ans.submittedAt) || 0);
+      const firstAttempt = times.length ? Math.min(...times) : (Number(ans.submittedAt) || 0);
+      const lastAttempt = times.length ? Math.max(...times) : (Number(ans.submittedAt) || 0);
+      const cur = timingMap.get(qid) || { questionId: qid, firstAt: 0, lastAt: 0, attempts: 0, passed: false, submitAt: 0 };
+      if (firstAttempt && (!cur.firstAt || firstAttempt < cur.firstAt)) cur.firstAt = firstAttempt;
+      if (lastAttempt > cur.lastAt) cur.lastAt = lastAttempt;
+      cur.attempts = Number(ans.attempts) || 0;
+      cur.passed = !!ans.all;
+      cur.submitAt = lastAttempt || cur.submitAt || 0;
+      timingMap.set(qid, cur);
+    }
+    const questionTimings = [...timingMap.values()]
+      .filter(t => t.firstAt || t.attempts)
+      .sort((a, b) => (a.firstAt || Infinity) - (b.firstAt || Infinity) || String(a.questionId).localeCompare(String(b.questionId)));
+    return {
+      uid,
+      name: nameOf.get(uid) || '(已删除)',
+      ...examConduct(exam, uid),
+      presence: rowPresence,
+      screen: screens.get(uid) || null,
+      answered: Object.values(answers).filter(a => (Number(a?.attempts) || 0) > 0).length,
+      solved: Object.values(answers).filter(a => a?.all).length,
+      questionCount: examQuestionIds.length,
+      questionTimings,
+      submitted: exam.submitted?.[uid] || 0,
+      events: exam.violations?.[uid] || [],
+      ledger: exam.conduct?.[uid]?.ledger || [],
+      decisions: exam.conduct?.[uid]?.decisions || [],
+      attempts: Object.values(answers).reduce((n, a) => n + (a?.attempts || 0), 0),
+    };
+  };
+
   return {
     exam: {
       id: exam.id,
@@ -743,14 +804,7 @@ export async function resultsForExam(examId, questions = [], nameOf = new Map())
       questions: examQuestions.map(({ id, title }) => ({ id, title })),
     },
     rows,
-    monitoring: [...new Set([...userIds,...Object.keys(exam.violations || {}),...Object.keys(exam.conduct || {}),
-      ...(exam.participants?.length ? exam.participants : knownStudentIds)])].map(uid => ({
-        uid, name:nameOf.get(uid) || '(已删除)', ...examConduct(exam,uid),
-        submitted:exam.submitted?.[uid] || 0, events:exam.violations?.[uid] || [],
-        ledger:exam.conduct?.[uid]?.ledger||[],
-        decisions:exam.conduct?.[uid]?.decisions || [],
-        attempts:Object.values(exam.answers?.[uid] || {}).reduce((n,a) => n+(a.attempts || 0),0),
-    })),
+    monitoring: monitorIds.map(monitorRow),
     stats: { count: rows.length, average: avg, maxTotal: rows[0]?.total || 0 },
     report: status === 'ended' ? buildLearningReport(examQuestions, questions, details) : null,
     rejudgeHistory: (exam.rejudgeHistory || []).map(event => ({
@@ -1142,7 +1196,7 @@ async function applyExamRejudgeUnlocked(examId, questionId, batch) {
  * 由服务端合并事件，在同一写入中计次和交卷。
  */
 const eventKinds = new Set(['copy','cut','paste','drop','drag','contextmenu','switch-away',
-  'exit-fullscreen','window-blur','devtools-shortcut','blocked-shortcut','multi-tab','idle','burst']);
+  'exit-fullscreen','window-blur','devtools-shortcut','blocked-shortcut','multi-tab','multi-device','idle','burst']);
 const defaults={limit:3,action:'submit',seconds:5,kinds:['paste','drop']};
 export function setPolicy(id,policy,actor) {
   return examWrites.run(async()=>{
@@ -1172,6 +1226,7 @@ export function setPolicy(id,policy,actor) {
 function incident(kind) {
   if (['paste','drop'].includes(kind)) return 'external';
   if (['switch-away','window-blur','exit-fullscreen'].includes(kind)) return 'focus';
+  if (kind === 'multi-device') return 'device';
   return kind;
 }
 export function examConduct(exam, uid) {
@@ -1196,7 +1251,7 @@ async function addViolationUnlocked(questionId, kind, userId, examId) {
   const group = incident(kind);
   const policy=exam.policy||defaults;
   const counted=policy.kinds.includes(kind) && !(record.frozenUntil>now);
-  const cooldown=counted ? policy.seconds*1000 : group==='idle'?300000:2500;
+  const cooldown=counted ? policy.seconds*1000 : group==='idle'?300000:group==='device'?15000:2500;
   const prior = mine.slice().reverse().find(e => incident(e.kind) === group && (!counted || e.counted && !e.cleared));
   if (prior && now-prior.at < cooldown) {
     return {count:mine.length,examId:exam.id,merged:true,...examConduct(exam,userId)};
@@ -1251,6 +1306,19 @@ export async function isInExam(questionId) {
   if (mode !== 'exam' || !exam) return false;
   if (!exam.questionIds.length) return true;
   return exam.questionIds.includes(questionId);
+}
+
+/**
+ * 考生当前所在的有效考试（用于在线心跳、多端检测）。
+ * @param {string} userId
+ * @param {string} [examId] 不传则匹配任意一场进行中的考试
+ */
+export async function activeExamFor(userId, examId = '') {
+  if (!userId) return null;
+  const now = Date.now();
+  const exam = (await readAll()).find(e => !e.unlimited && (!examId || examId === e.id) &&
+    includesStudent(e, userId) && statusOf(e, now) === 'active');
+  return exam || null;
 }
 
 /** 当前考试的完整信息（含答案与违规），交卷时用。 */

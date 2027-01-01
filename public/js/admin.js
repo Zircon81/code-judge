@@ -6,6 +6,7 @@ import { mountAdminKnowledge } from './admin-knowledge.js';
 import { auditLabel } from './audit-labels.js';
 import { catalog, metrics, badge, pager, dateRange, subRow, auditRow, draw, bindWatermark } from './records.js';
 import { questionCode, internalId } from './question-codes.js';
+import { groupOfTopic, groupTopics } from './topic-groups.js';
 /**
  * 管理后台：概览、用户、提交、题库四块。
  *
@@ -15,8 +16,10 @@ import { questionCode, internalId } from './question-codes.js';
 import { difficultyLabel } from './format.js';
 import * as api from './api.js';
 import { bindTheme } from './theme.js';
-import { notify } from './notify.js';
+import { notify, syncPref as syncNotifyPref } from './notify.js';
 import { mountNotifyCenter } from './notify-ui.js';
+import { syncSettings } from './settings.js';
+import { state as appState } from './state.js';
 import { learningReport } from './learning-report.js';
 import { pending, installNavigator, retryMessage } from './experience.js';
 import { matchesQuestion, renderStatement, markDifficulty, statementParts } from './statement.js';
@@ -45,7 +48,7 @@ const knowledgeView = mountAdminKnowledge();
  *
  * 地址栏用 hash 记录当前区块：刷新、分享、前进后退都能回到同一处。
  */
-const VIEWS = ['overview', 'ranking', 'import', 'knowledge', 'classes', 'users', 'submissions', 'questions', 'edit', 'publish', 'exams', 'assignments', 'system', 'audit', 'watermark'];
+const VIEWS = ['overview', 'ranking', 'import', 'knowledge', 'classes', 'users', 'submissions', 'questions', 'edit', 'publish', 'exams', 'assignments', 'system', 'audit', 'security', 'watermark'];
 
 let navigationReady = false;
 const loadedViews = new Set();
@@ -165,6 +168,7 @@ const navIcons = {
   submissions:'M8 6l-6 6 6 6 M16 6l6 6-6 6 M14 3l-4 18',
   system:'M2 12h5l3-9 4 18 3-9h5',
   audit:'M12 2L3 6v6q1 7 9 10 8-3 9-10V6z M8 12l3 3 5-6',
+  security:'M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z M9 12l2 2 4-5',
   watermark:'M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0 M15 15l6 6 M7 10h6 M10 7v6',
 };
 for (const btn of document.querySelectorAll('.nav-item')) {
@@ -798,8 +802,8 @@ function readAdminAiParams(dialog) {
   const maxRaw = (dialog.querySelector('#aiParamsMax')?.value || '').trim();
   if (maxRaw !== '') {
     const maxTokens = Number(maxRaw);
-    if (!Number.isFinite(maxTokens) || !Number.isInteger(maxTokens) || maxTokens < 128 || maxTokens > 3000) {
-      return { error: '最大 Token 需为 128～3000 之间的整数' };
+    if (!Number.isFinite(maxTokens) || !Number.isInteger(maxTokens) || maxTokens < 128 || maxTokens > 8192) {
+      return { error: '最大 Token 需为 128～8192 之间的整数' };
     }
     params.maxTokens = maxTokens;
   }
@@ -818,7 +822,7 @@ function ensureAdminAiParamsDialog() {
       <label class="ai-field"><span>模型</span><select id="aiParamsModel" class="filter-input"><option value="auto">自动调度</option></select></label>
       <label class="ai-field"><span>回答强度<em id="aiParamsStrengthHint">默认 1200 Token</em></span><select id="aiParamsStrength" class="filter-input"><option value="light">简洁 · 只给要点</option><option value="standard" selected>标准 · 结构与要点</option><option value="deep">深入 · 推导与扩展</option></select></label>
       <label class="ai-field"><span>温度（0～1）</span><input id="aiParamsTemp" class="filter-input" type="number" min="0" max="1" step="0.05" inputmode="decimal" placeholder="默认"></label>
-      <label class="ai-field"><span>最大 Token（128～3000）</span><input id="aiParamsMax" class="filter-input" type="number" min="128" max="3000" step="64" inputmode="numeric" placeholder="默认 1200"></label>
+      <label class="ai-field"><span>最大 Token（128～8192）</span><input id="aiParamsMax" class="filter-input" type="number" min="128" max="8192" step="64" inputmode="numeric" placeholder="默认 1200"></label>
     </div>
     <p class="ai-hint">模型、强度、温度与最大 Token 只作用于本次生成；留空使用默认值，强度同时影响默认长度。</p>
     <p class="ai-inline-status" id="aiParamsStatus" role="status"></p>
@@ -1092,14 +1096,25 @@ function renderClassAnalytics() {
 }
 
 function analyticsCsvCell(value) {
-  const text = String(value ?? '');
+  let text = String(value ?? '');
+  /*
+   * 公式注入防护：账号、昵称都是学生可控的，以 = + - @ 开头时
+   * Excel / WPS 会当公式执行。与名单导出的口径保持一致，前面垫一个单引号。
+   */
+  if (/^\s*[=+\-@]/.test(text)) text = "'" + text;
   return /[",\r\n]/.test(text) ? '"' + text.replace(/"/g, '""') + '"' : text;
 }
 
 function exportClassAnalyticsCsv() {
   const data = clsState.analytics;
   if (!data) return;
-  const fmt = ts => (ts ? new Date(ts).toISOString().slice(0, 10) : '从未');
+  /* 按本地时区取日期：toISOString 是 UTC，凌晨 0–8 点会显示成昨天 */
+  const pad = n => String(n).padStart(2, '0');
+  const fmt = ts => {
+    if (!ts) return '从未';
+    const d = new Date(ts);
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+  };
   const lines = [
     ['账号', '昵称', '已通过', '未通过', '总题数', '最近活跃', '薄弱专题'].join(','),
     ...data.students.map(student => {
@@ -1922,6 +1937,348 @@ async function loadAudit() {
     data.rows.map(e => auditRow(e,auditLabel,fmtTime)));
   $('auditCount').textContent = data.matched + ' / ' + data.total + ' 条';
   pager('audit',auditPage,auditPage+1 < pages,pages);
+}
+
+/* ---------------- 安全中心 ---------------- */
+
+let securityBound = false;
+function securityButton(label, handler) {
+  const b = document.createElement('button');
+  b.type = 'button';
+  b.className = 'btn small';
+  b.textContent = label;
+  b.onclick = handler;
+  return b;
+}
+function securityMinutesLeft(ms) {
+  if (!Number.isFinite(ms) || ms <= 0) return '已到期';
+  const minutes = Math.ceil(ms / 60000);
+  if (minutes < 60) return minutes + ' 分钟';
+  return Math.floor(minutes / 60) + ' 小时 ' + (minutes % 60) + ' 分钟';
+}
+async function securityAct(payload, okText) {
+  try {
+    const res = await api.adminSecurityAction(payload);
+    if (res && res.snapshot) renderSecurity(res.snapshot);
+    say(okText || '已处理', 'ok');
+  } catch (err) {
+    say('操作失败：' + (err.message || err), 'bad');
+  }
+}
+const SECURITY_POLICY_FIELDS = [
+  ['challengeScore', 'securityChallengeScore'],
+  ['lockScore', 'securityLockScore'],
+  ['weightScale', 'securityWeightScale'],
+  ['ipFailThreshold', 'securityIpFailThreshold'],
+  ['accountFailThreshold', 'securityAccountFailThreshold'],
+  ['registerLimit', 'securityRegisterLimit'],
+];
+const SECURITY_STRICTNESS_LABELS = { loose: '宽松', standard: '标准', strict: '严格', custom: '自定义' };
+const SECURITY_REMOTE_ACTION_LABELS = { record: '仅记录', warn: '告警', block: '强制下线并锁定' };
+let lastSecurityPolicy = null;
+function securityStrictnessButtons() {
+  return Array.from(document.querySelectorAll('#securityPresets .sec-preset'));
+}
+function syncSecurityStrictnessButtons(level) {
+  for (const btn of securityStrictnessButtons()) {
+    const on = btn.dataset.level === level;
+    btn.setAttribute('aria-checked', on ? 'true' : 'false');
+    btn.tabIndex = on ? 0 : -1;
+  }
+}
+function securityPolicyHintText(level, policy) {
+  if (level === 'custom') return '自定义：以标准档为基线，只覆盖下方被改动的数值；锁定阈值必须高于挑战阈值。';
+  return (policy && policy.presets && policy.presets[level] && policy.presets[level].hint) || '';
+}
+function renderSecurityEffective(policy) {
+  const box = $('securityPolicySummary');
+  if (!box) return;
+  const effective = (policy && policy.effective) || {};
+  box.replaceChildren();
+  const add = (key, value, cls) => {
+    const chip = document.createElement('span');
+    chip.className = 'sec-chip' + (cls ? ' ' + cls : '');
+    if (key) {
+      const k = document.createElement('span');
+      k.className = 'sec-chip-k';
+      k.textContent = key;
+      chip.append(k);
+    }
+    chip.append(document.createTextNode(String(value)));
+    box.append(chip);
+  };
+  add('', (policy && policy.label) || '标准', 'is-level');
+  add('挑战', '≥' + effective.challengeScore + ' 分');
+  add('锁定', '≥' + effective.lockScore + ' 分');
+  add('权重', '×' + effective.weightScale);
+  add('IP 失败', effective.ipFailThreshold + ' 次');
+  add('账号失败', effective.accountFailThreshold + ' 次');
+  add('注册上限', effective.registerLimit + ' 个');
+  add('远程遥测', SECURITY_REMOTE_ACTION_LABELS[effective.remoteAction] || effective.remoteAction || '—');
+}
+function setSecurityPolicyDirty(dirty) {
+  const pending = $('securityPolicyPending');
+  if (pending) pending.hidden = !dirty;
+  const panel = $('securityPolicyPanel');
+  if (panel) panel.classList.toggle('is-dirty', !!dirty);
+}
+function refreshSecurityPolicyDirty() {
+  const saved = lastSecurityPolicy || {};
+  const strict = $('securityStrictness');
+  const level = strict ? strict.value : 'standard';
+  const effective = saved.effective || {};
+  let dirty = level !== (saved.strictness || 'standard');
+  if (!dirty) {
+    for (const [key, id] of SECURITY_POLICY_FIELDS) {
+      const input = $(id);
+      if (input && Number(input.value) !== Number(effective[key])) { dirty = true; break; }
+    }
+  }
+  if (!dirty && $('securityRemoteAction') && effective.remoteAction
+    && $('securityRemoteAction').value !== effective.remoteAction) dirty = true;
+  setSecurityPolicyDirty(dirty);
+}
+function renderSecurityPolicy(policy) {
+  lastSecurityPolicy = policy || {};
+  const strict = $('securityStrictness');
+  if (!strict) return;
+  const effective = policy.effective || {};
+  const level = policy.strictness || 'standard';
+  strict.value = level;
+  for (const [key, id] of SECURITY_POLICY_FIELDS) {
+    const input = $(id);
+    if (input && document.activeElement !== input && effective[key] != null) input.value = effective[key];
+  }
+  const remoteSel = $('securityRemoteAction');
+  if (remoteSel && effective.remoteAction) remoteSel.value = effective.remoteAction;
+  syncSecurityStrictnessButtons(level);
+  const hint = $('securityPolicyHint');
+  if (hint) hint.textContent = securityPolicyHintText(level, policy);
+  renderSecurityEffective(policy);
+  setSecurityPolicyDirty(false);
+}
+function applySecurityPolicyPreset(id) {
+  const preset = lastSecurityPolicy && lastSecurityPolicy.presets && lastSecurityPolicy.presets[id];
+  if (!preset) return;
+  for (const [key, inputId] of SECURITY_POLICY_FIELDS) {
+    const input = $(inputId);
+    if (input && preset[key] != null) input.value = preset[key];
+  }
+  const remoteSel = $('securityRemoteAction');
+  if (remoteSel && preset.remoteAction) remoteSel.value = preset.remoteAction;
+}
+function securityKindLabel(info) {
+  if (!info) return '—';
+  if (info.loopback) return '本机回环';
+  if (info.private) return '内网地址';
+  return info.label || info.kind || '公网地址';
+}
+function renderSecurityLookup(info) {
+  const out = $('securityLookupResult');
+  if (!out) return;
+  const geo = info.geo
+    ? [info.geo.country, info.geo.region, info.geo.city].filter(Boolean).join(' ')
+      + (info.geo.isp ? ' · ' + info.geo.isp : '') + (info.geo.asn ? ' · ' + info.geo.asn : '')
+    : '';
+  const geoSource = info.geo
+    ? (info.geo.source === 'online' ? '在线查询' : info.geo.source === 'custom' ? '自定义情报' : '内置样例')
+    : '—';
+  const rows = [
+    ['IP 地址', info.ip || '—', ''],
+    ['地址类型', securityKindLabel(info), ''],
+    ['所属网段', info.prefix || '—', ''],
+    ['网络属性', (info.network?.label || '—') + '（' + (info.network?.type || 'unknown') + '）', ''],
+    ['归属地', geo || '未知（离线库未覆盖，可配置 security-intel.json 或启用在线查询）', geo ? '' : 'is-dim'],
+    ['情报来源', geoSource, ''],
+    ['代理迹象', info.proxyLikely ? '是' : '否', info.proxyLikely ? 'is-warn' : 'is-ok'],
+  ];
+  if (Array.isArray(info.tags) && info.tags.length) rows.push(['标签', info.tags.join('、'), '']);
+  const dl = document.createElement('dl');
+  dl.className = 'sec-kv';
+  for (const [key, value, cls] of rows) {
+    const cell = document.createElement('div');
+    const dt = document.createElement('dt');
+    dt.textContent = key;
+    const dd = document.createElement('dd');
+    dd.textContent = value;
+    if (cls) dd.className = cls;
+    cell.append(dt, dd);
+    dl.append(cell);
+  }
+  out.className = 'sec-result';
+  out.replaceChildren(dl);
+}
+function securityInfoText(info) {
+  if (!info) return '—';
+  const parts = [];
+  if (info.geo) parts.push(info.geo + (info.isp ? ' · ' + info.isp : ''));
+  if (info.networkLabel) parts.push(info.networkLabel);
+  if (info.proxy) parts.push('代理/数据中心');
+  if (info.remote) parts.push('远程环境');
+  if (info.automation) parts.push('自动化操控');
+  if (info.tags && info.tags.length) parts.push(info.tags.join('、'));
+  return parts.length ? parts.join(' / ') : '—';
+}
+function renderSecurity(data) {
+  const stats = data.stats || {};
+  renderSecurityPolicy(data.policy || {});
+  metrics('security', [
+    ['封禁中的 IP', stats.blockedIps || 0, 'fail'],
+    ['锁定中的账号', stats.lockedAccounts || 0, 'time'],
+    ['关注中的 IP', stats.watchedIps || 0, 'active'],
+    ['24 小时事件', stats.events24h || 0, 'all'],
+  ]);
+  renderTable($('securityBlocked'), ['IP', '地址/网络', '剩余时间', '原因', '10 分钟失败', '操作'], (data.blockedIps || []).map(item => {
+    const actions = document.createElement('span');
+    actions.append(
+      securityButton('解封', () => securityAct({ action: 'unban-ip', ip: item.ip }, '已解除封禁 ' + item.ip)),
+      securityButton('加白', () => securityAct({ action: 'whitelist-ip', ip: item.ip }, '已加入白名单 ' + item.ip)),
+    );
+    return [item.ip, securityInfoText(item.info), securityMinutesLeft(item.remainingMs), item.reason || '—', (item.fails10m || 0) + ' 次 / ' + (item.accounts || 0) + ' 账号', actions];
+  }));
+  renderTable($('securityLocked'), ['账号', '剩余时间', '原因', '标记', '操作'], (data.lockedAccounts || []).map(item => [
+    item.username,
+    securityMinutesLeft(item.remainingMs),
+    item.reason || '—',
+    (item.tags || []).join('、') || '—',
+    securityButton('解锁', () => securityAct({ action: 'unlock-user', userId: item.userId }, '已解锁 ' + item.username)),
+  ]));
+  renderTable($('securityWhitelistBox'), ['白名单 IP', '操作'], (data.whitelist || []).map(ip => [
+    ip,
+    securityButton('移出', () => securityAct({ action: 'unwhitelist-ip', ip }, '已移出白名单 ' + ip)),
+  ]));
+  renderTable($('securityAccounts'), ['账号', '最近登录', '最近地址', '网络/设备', '风险标记'], (data.recentAccounts || []).map(item => [
+    item.username,
+    item.lastLoginAt ? fmtTime(item.lastLoginAt) : '—',
+    [item.geo, item.isp].filter(Boolean).join(' · ') || item.lastIp || '—',
+    [item.network, item.device].filter(Boolean).join(' / ') || '—',
+    [...(item.tags || []), item.riskScore != null ? '风险分 ' + item.riskScore : ''].filter(Boolean).join('、') || '—',
+  ]));
+  const kindLabels = {
+    ip_blocked: 'IP 自动封禁', account_locked: '账号自动锁定', suspicious_login: '异常登录',
+    login_notice: '登录提醒', session_drift: '会话漂移',
+    automation_detected: '自动化操控', remote_environment: '远程/虚拟环境',
+    environment_blocked: '异常环境下线', telemetry_warning: '环境告警',
+    admin_ban_ip: '手动封禁 IP', admin_unban_ip: '解除 IP 封禁',
+    admin_whitelist_ip: '加入白名单', admin_unwhitelist_ip: '移出白名单',
+    admin_lock_user: '手动锁定账号', admin_unlock_user: '解锁账号',
+    policy_changed: '策略调整',
+  };
+  const levelLabels = { high: '高', medium: '中', low: '低' };
+  renderTable($('securityEvents'), ['时间', '类型', '级别', '账号', 'IP', '环境', '说明'], (data.events || []).map(item => [
+    fmtTime(item.ts),
+    kindLabels[item.kind] || item.kind,
+    levelLabels[item.level] || item.level,
+    item.username || '—',
+    item.ip || '—',
+    [...(item.tags || []), item.geo].filter(Boolean).join(' / ') || '—',
+    item.detail || '—',
+  ]));
+  const host = data.hostRemote || {};
+  const hostText = host.skipped ? '本机远程控制检测：测试模式跳过'
+    : !host.available ? '本机远程控制检测：当前平台不可用'
+    : (host.tools?.length || host.ports?.length)
+      ? '本机远程控制风险：检测到 ' + [...(host.tools || []), ...(host.ports || []).map(port => '端口 ' + port)].join('、')
+      : '本机远程控制检测：未发现常见远程控制软件或监听端口';
+  const intel = data.intel || {};
+  const intelText = 'IP 情报库：内置 ' + (intel.builtinNetworks || 0) + ' 条 / 自定义 ' + (intel.customNetworks || 0)
+    + ' 条，地理样例 ' + ((intel.builtinGeo || 0) + (intel.customGeo || 0)) + ' 条，在线精确查询'
+    + (intel.online ? '已开启（缓存 ' + (intel.cacheSize || 0) + ' 条）' : '已关闭');
+  $('securityNotice').textContent = '当前安全策略：' + (data.policy?.label || '标准') + ' · ' + hostText + ' · ' + intelText;
+}
+function bindSecurity() {
+  securityBound = true;
+  $('securityRefresh').onclick = () => loadSecurity().catch(err => say(err.message || String(err), 'bad'));
+  $('securityClearEvents').onclick = () => securityAct({ action: 'clear-events' }, '已清空安全事件');
+  const targetIp = () => ($('securityIp').value || '').trim();
+  $('securityBan').onclick = () => {
+    const ip = targetIp();
+    if (!ip) { say('请填写 IP 地址', 'bad'); return; }
+    securityAct({ action: 'ban-ip', ip, minutes: Number($('securityMinutes').value) || 60, reason: ($('securityReason').value || '').trim() }, '已封禁 ' + ip);
+  };
+  $('securityWhitelist').onclick = () => {
+    const ip = targetIp();
+    if (!ip) { say('请填写 IP 地址', 'bad'); return; }
+    securityAct({ action: 'whitelist-ip', ip }, '已加入白名单 ' + ip);
+  };
+  if ($('securityStrictness')) {
+    const strictSel = $('securityStrictness');
+    const hint = $('securityPolicyHint');
+    const choose = (id) => {
+      const level = SECURITY_STRICTNESS_LABELS[id] ? id : 'standard';
+      strictSel.value = level;
+      if (level !== 'custom') applySecurityPolicyPreset(level);
+      syncSecurityStrictnessButtons(level);
+      if (hint) hint.textContent = securityPolicyHintText(level, lastSecurityPolicy);
+      refreshSecurityPolicyDirty();
+    };
+    const markCustom = () => {
+      if (strictSel.value === 'custom') return;
+      strictSel.value = 'custom';
+      syncSecurityStrictnessButtons('custom');
+      if (hint) hint.textContent = securityPolicyHintText('custom', lastSecurityPolicy);
+    };
+    const presetButtons = securityStrictnessButtons();
+    for (const btn of presetButtons) {
+      btn.onclick = () => choose(btn.dataset.level);
+      btn.onkeydown = (event) => {
+        const step = event.key === 'ArrowRight' || event.key === 'ArrowDown' ? 1
+          : event.key === 'ArrowLeft' || event.key === 'ArrowUp' ? -1 : 0;
+        if (!step) return;
+        event.preventDefault();
+        const next = presetButtons[(presetButtons.indexOf(btn) + step + presetButtons.length) % presetButtons.length];
+        next.focus();
+        choose(next.dataset.level);
+      };
+    }
+    strictSel.onchange = () => choose(strictSel.value);
+    for (const [, inputId] of SECURITY_POLICY_FIELDS) {
+      const input = $(inputId);
+      if (!input) continue;
+      input.oninput = () => { markCustom(); refreshSecurityPolicyDirty(); };
+    }
+    if ($('securityRemoteAction')) {
+      $('securityRemoteAction').onchange = () => { markCustom(); refreshSecurityPolicyDirty(); };
+    }
+    $('securityPolicySave').onclick = () => {
+      const strictness = strictSel.value;
+      const payload = { action: 'set-policy', strictness };
+      if (strictness === 'custom') {
+        payload.overrides = {};
+        for (const [key, inputId] of SECURITY_POLICY_FIELDS) payload.overrides[key] = Number($(inputId).value);
+        payload.overrides.remoteAction = $('securityRemoteAction').value;
+      }
+      const label = SECURITY_STRICTNESS_LABELS[strictness] || strictness;
+      securityAct(payload, '安全策略已保存：' + label);
+    };
+    const lookupInput = $('securityLookupIp');
+    if (lookupInput) {
+      lookupInput.onkeydown = (event) => {
+        if (event.key === 'Enter') { event.preventDefault(); $('securityLookupBtn').click(); }
+      };
+    }
+    $('securityLookupBtn').onclick = async () => {
+      const ip = (lookupInput ? lookupInput.value : '').trim();
+      const out = $('securityLookupResult');
+      if (!ip) {
+        out.className = 'sec-result is-note';
+        out.textContent = '请输入要查询的 IP 地址';
+        return;
+      }
+      out.className = 'sec-result is-note';
+      out.textContent = '正在查询…';
+      try {
+        renderSecurityLookup(await api.adminSecurityLookup(ip));
+      } catch (err) {
+        out.className = 'sec-result is-error';
+        out.textContent = '查询失败：' + (err.message || err);
+      }
+    };
+  }
+}
+async function loadSecurity() {
+  if (!securityBound) bindSecurity();
+  renderSecurity(await api.adminSecurity());
 }
 
 let requestedClass = '', rankingRequest = 0;
@@ -2771,14 +3128,29 @@ function bindBank() {
   };
   $('bankCards').onclick = () => layout('cards');
   $('bankList').onclick = () => layout('list');
+  const groupToggle = $('bankTopicsToggle');
+  if (groupToggle) {
+    groupToggle.onclick = () => {
+      const sections = [...$('bankTopics').querySelectorAll('.bank-topic-group')];
+      const set = bankOpenSet();
+      const allOpen = sections.length > 0 && sections.every(section => set.has(section.dataset.group));
+      if (allOpen) set.clear();
+      else for (const section of sections) set.add(section.dataset.group);
+      syncBankGroupUi();
+    };
+  }
   $('qFilter').oninput = () => renderBank(true);
   for (const id of ['qTopic','qLevel','qState','qSort','bankSelected','bankSize']) {
-    $(id).onchange = () => renderBank(true);
+    $(id).onchange = () => {
+      if (id === 'qTopic' && !$(id).value) bank.domain = '';
+      renderBank(true);
+    };
   }
   $('qReset').onclick = () => {
     for (const id of ['qFilter','qTopic','qLevel','qState','qSort']) $(id).value = '';
     $('bankSelected').checked = false;
     bank.quick = '';
+    bank.domain = '';
     renderBank(true);
   };
   function jump(page) {
@@ -2812,7 +3184,7 @@ function bindBank() {
   });
 }
 // The question bank filters data before building the visible controls.
-const bank = { all: [], matches: [], page: 1, visible: [], quick: '', busy: new Set(), preview: null, request: 0 };
+const bank = { all: [], matches: [], page: 1, visible: [], quick: '', busy: new Set(), preview: null, request: 0, domain: '', groups: [], groupByTopic: new Map() };
 const quickFilters = [
   ['', '全部题目', () => true, 'M3 5l9-4 9 4-9 4z M3 11l9 4 9-4 M3 17l9 4 9-4'],
   ['hard', '难度 ≥ 90%', q => q.difficulty >= 90, 'M2 19L10 5l4 7 3-4 6 11z M7 11l3 2 3-2'],
@@ -2821,33 +3193,174 @@ const quickFilters = [
 ];
 
 function updateBankCatalog() {
-  const groups = new Map([['', { label: '全部专题', count: bank.all.length }]]);
+  const meta = new Map();
   for (const q of bank.all) {
     if (!q.topic) continue;
-    if (!groups.has(q.topic)) groups.set(q.topic, { label: q.chapter || q.topic, count: 0 });
-    groups.get(q.topic).count++;
+    if (!meta.has(q.topic)) meta.set(q.topic, { key: q.topic, name: q.chapter || q.topic, count: 0 });
+    meta.get(q.topic).count++;
   }
-  const signature = JSON.stringify([...groups]);
+  const topics = [...meta.values()];
+  const groups = groupTopics(topics);
+  const groupByTopic = new Map();
+  for (const group of groups) for (const topic of group.topics) groupByTopic.set(topic.key, group);
+  bank.groupByTopic = groupByTopic;
+  bank.groups = groups;
+  const signature = JSON.stringify([topics, groups.map(group => group.id)]);
   if (bank.signature !== signature) {
     bank.signature = signature;
+    if (!bankOpenGroups) bankOpenGroups = new Set(groups.slice(0, 1).map(group => group.id));
     const sel = $('qTopic'), old = sel.value;
     sel.replaceChildren();
+    sel.add(new Option('全部专题', ''));
     $('bankTopics').replaceChildren();
-    $('bankTopicCount').textContent = groups.size - 1;
-    for (const [id, { label, count }] of groups) {
-      sel.add(new Option(label, id));
-      const b = tinyBtn(label, () => { sel.value = id; renderBank(true); }, 'bank-topic');
-      b.dataset.topic = id;
-      const badge = document.createElement('span');
-      badge.textContent = count;
-      b.append(badge);
-      $('bankTopics').append(b);
+
+    const allBtn = tinyBtn('全部专题', () => { sel.value = ''; bank.domain = ''; renderBank(true); }, 'bank-topic bank-topic-all');
+    allBtn.dataset.topic = '';
+    const allBadge = document.createElement('span');
+    allBadge.textContent = bank.all.length;
+    allBtn.append(allBadge);
+    $('bankTopics').append(allBtn);
+
+    for (const group of groups) {
+      const optgroup = document.createElement('optgroup');
+      optgroup.label = group.name;
+      const section = document.createElement('section');
+      section.className = 'bank-topic-group';
+      section.dataset.group = group.id;
+
+      const head = document.createElement('button');
+      head.type = 'button';
+      head.className = 'bank-group-head';
+      head.dataset.group = group.id;
+      head.title = group.desc || '';
+      const chevron = document.createElement('span');
+      chevron.className = 'bg-chevron';
+      chevron.setAttribute('aria-hidden', 'true');
+      const icon = document.createElement('span');
+      icon.className = 'bg-icon';
+      icon.setAttribute('aria-hidden', 'true');
+      icon.textContent = group.icon || '';
+      const name = document.createElement('span');
+      name.className = 'bg-name';
+      name.textContent = group.name;
+      const count = document.createElement('span');
+      count.className = 'bg-count';
+      count.textContent = group.topics.length;
+      count.title = group.topics.length + ' 个专题';
+      head.append(chevron, icon, name, count);
+      head.onclick = () => {
+        const set = bankOpenSet();
+        if (set.has(group.id)) set.delete(group.id); else set.add(group.id);
+        syncBankGroupUi();
+      };
+
+      const body = document.createElement('div');
+      body.className = 'bank-group-items';
+      for (const topic of group.topics) {
+        optgroup.append(new Option(topic.name, topic.key));
+        const b = tinyBtn(topic.name, () => { sel.value = topic.key; renderBank(true); }, 'bank-topic');
+        b.dataset.topic = topic.key;
+        const badge = document.createElement('span');
+        badge.textContent = topic.count;
+        b.append(badge);
+        body.append(b);
+      }
+      section.append(head, body);
+      $('bankTopics').append(section);
+      sel.append(optgroup);
     }
-    sel.value = groups.has(old) ? old : '';
+    $('bankTopicCount').textContent = topics.length;
+    // 领域筛选标签（领域 → 专题 → 题目 的第一层）
+    const domainHost = $('bankDomains');
+    if (domainHost) {
+      domainHost.replaceChildren();
+      const makeDomain = (id, icon, name, count) => {
+        const chip = document.createElement('button');
+        chip.type = 'button';
+        chip.className = 'bank-domain';
+        chip.dataset.domain = id;
+        chip.setAttribute('aria-pressed', 'false');
+        const iconSpan = document.createElement('span');
+        iconSpan.className = 'bd-icon';
+        iconSpan.setAttribute('aria-hidden', 'true');
+        iconSpan.textContent = icon || '';
+        const nameSpan = document.createElement('span');
+        nameSpan.className = 'bd-name';
+        nameSpan.textContent = name;
+        const countSpan = document.createElement('span');
+        countSpan.className = 'bd-count';
+        countSpan.textContent = count;
+        chip.append(iconSpan, nameSpan, countSpan);
+        chip.onclick = () => selectBankDomain(id);
+        domainHost.append(chip);
+      };
+      makeDomain('', '🗂️', '全部领域', bank.all.length);
+      for (const group of groups) {
+        makeDomain(group.id, group.icon || '', group.name, group.topics.reduce((sum, topic) => sum + topic.count, 0));
+      }
+    }
+    syncBankGroupUi();
+    const keep = old && [...sel.options].some(option => option.value === old) ? old : '';
+    sel.value = keep;
   }
-  $('bankTotal').textContent = groups.size - 1 + ' 个专题';
+  $('bankTotal').textContent = topics.length + ' 个专题';
   for (const [i, [, , test]] of quickFilters.entries()) {
     $('bankMetrics').children[i].querySelector('strong').textContent = bank.all.filter(test).length;
+  }
+}
+
+/** 专题分组的展开/收起状态（会话内保留；初始展开第一个领域）。 */
+let bankOpenGroups = null;
+function bankOpenSet() {
+  if (!bankOpenGroups) bankOpenGroups = new Set();
+  return bankOpenGroups;
+}
+function syncBankGroupUi() {
+  const set = bankOpenSet();
+  const sections = [...$('bankTopics').querySelectorAll('.bank-topic-group')];
+  const allOpen = sections.length > 0 && sections.every(section => set.has(section.dataset.group));
+  for (const section of sections) {
+    const open = set.has(section.dataset.group);
+    const head = section.querySelector('.bank-group-head');
+    const body = section.querySelector('.bank-group-items');
+    if (head) head.setAttribute('aria-expanded', open ? 'true' : 'false');
+    if (body) body.hidden = !open;
+  }
+  const toggle = $('bankTopicsToggle');
+  if (toggle) toggle.textContent = allOpen ? '收起全部' : '展开全部';
+}
+function ensureBankGroupOpen(topicKey) {
+  const group = groupOfTopic(topicKey);
+  if (!group) return;
+  if (!bankOpenSet().has(group.id)) {
+    bankOpenSet().add(group.id);
+    syncBankGroupUi();
+  }
+}
+
+/** 切换领域筛选：清掉已选专题，只展开并显示该领域。 */
+function selectBankDomain(id) {
+  bank.domain = id || '';
+  if (id) bankOpenSet().add(id);
+  $('qTopic').value = '';
+  syncBankGroupUi();
+  renderBank(true);
+}
+
+/** 同步领域标签选中态与侧栏可见分组（未选领域时显示全部领域）。 */
+function syncBankDomains() {
+  const host = $('bankDomains');
+  if (host) {
+    for (const chip of host.querySelectorAll('.bank-domain')) {
+      chip.setAttribute('aria-pressed', chip.dataset.domain === bank.domain ? 'true' : 'false');
+    }
+  }
+  if (bank.domain && !bankOpenSet().has(bank.domain)) {
+    bankOpenSet().add(bank.domain);
+    syncBankGroupUi();
+  }
+  for (const section of $('bankTopics').querySelectorAll('.bank-topic-group')) {
+    section.hidden = !!bank.domain && section.dataset.group !== bank.domain;
   }
 }
 
@@ -2869,8 +3382,18 @@ function renderBank(reset = false) {
   const topic = $('qTopic').value, level = $('qLevel').value, state = $('qState').value;
   const query = $('qFilter').value;
   const test = quickFilters.find(([id]) => id === bank.quick)[2];
+  const sortMode = $('qSort').value;
+  // 选中具体专题时，领域筛选自动跟随该专题所属领域
+  if (topic) {
+    const topicGroup = bank.groupByTopic?.get(topic) || groupOfTopic(topic);
+    if (topicGroup) bank.domain = topicGroup.id;
+  }
   const sorted = bank.all.filter(q => {
     if (!test(q) || (topic && topic !== q.topic)) return false;
+    if (bank.domain) {
+      const group = bank.groupByTopic?.get(q.topic) || groupOfTopic(q.topic);
+      if (!group || group.id !== bank.domain) return false;
+    }
     if ($('bankSelected').checked && !bulkState.q.has(q.id)) return false;
     if (level === '90') { if (!(q.difficulty >= 90)) return false; }
     else if (level === '中等偏难') { if (!(q.difficulty >= 60 && q.difficulty <= 70)) return false; }
@@ -2878,7 +3401,6 @@ function renderBank(reset = false) {
     if (state && (state === 'off') !== (q.published === false)) return false;
     return matchesQuestion(q, query);
   });
-  const sortMode = $('qSort').value;
   if (sortMode.startsWith('difficulty-')) {
     sorted.sort((a,b) => (sortMode.endsWith('asc') ? 1 : -1) * (a.difficulty - b.difficulty));
   } else if (sortMode === 'refs') sorted.sort((a,b) => b.refs.length - a.refs.length);
@@ -2896,10 +3418,15 @@ function renderBank(reset = false) {
   bank.page = Math.max(1, Math.min(bank.page, pages));
   const start = (bank.page - 1) * size;
   bank.visible = sorted.slice(start, start + size);
-  $('bankTitle').textContent = $('qTopic').selectedOptions[0]?.textContent || '全部专题';
+  const domainName = bank.domain ? (bank.groups || []).find(group => group.id === bank.domain)?.name || '' : '';
+  $('bankTitle').textContent = topic
+    ? ($('qTopic').selectedOptions[0]?.textContent || '全部专题')
+    : (domainName ? domainName + ' · 全部专题' : '全部专题');
   $('qCount').textContent = sorted.length + ' / ' + bank.all.length + ' 题';
   $('bankExport').disabled = !sorted.length;
-  for (const b of $('bankTopics').children) b.setAttribute('aria-pressed', b.dataset.topic === topic);
+  for (const b of $('bankTopics').querySelectorAll('.bank-topic')) b.setAttribute('aria-pressed', b.dataset.topic === topic);
+  if (topic) ensureBankGroupOpen(topic);
+  syncBankDomains();
   for (const b of $('bankMetrics').children) b.setAttribute('aria-pressed', b.dataset.quick === bank.quick);
   const picker = $('bankPage');
   picker.replaceChildren();
@@ -4042,8 +4569,10 @@ async function showExamResults(examId, { silent = false } = {}) {
       data.rows.map(r => [r.userId, r.score, r.solved, r.violations, r.submittedAt]),
     ]);
 
-    /* 静默刷新且数据没变：什么都不做，DOM 保持原样 */
-    if (silent && box.querySelector('.exam-monitor[open]')) return;
+    /* 静默刷新且数据没变：什么都不做，DOM 保持原样。
+     * 监考面板展开且考试进行中时跳过整块重绘（面板自己有自动刷新，避免打断操作）；
+     * 考试结束后仍正常重绘，切回完整成绩视图。 */
+    if (silent && box.querySelector('.exam-monitor[open]') && data.exam.status === 'active') return;
     if (silent && sig === examResultSig) return;
     examResultSig = sig;
 
@@ -4371,6 +4900,7 @@ async function refresh({ entering = false, automatic = false } = {}) {
     overview: loadOverview, ranking: loadRanking, users: loadUsers,
     submissions: loadSubmissions, questions: loadQuestions, exams: loadExams,
     assignments: loadAssignments, classes: loadClasses, audit: loadAudit,
+    security: loadSecurity,
     system: loadSystem, knowledge: () => knowledgeView.load(),
     edit: loadedViews.has('edit') ? null : initEditor,
     publish: entering || !loadedViews.has('publish') ? syncPublishScope : null,
@@ -4421,6 +4951,15 @@ async function main() {
     return;
   }
   me = info.user;
+
+  /*
+   * 后台与学生端共用 settings/notify 模块，它们按 state.user.id 区分账号。
+   * 后台原先没有写入这个共享用户态，导致管理员的主题、通知偏好与通知历史
+   * 全部落在 anon 名下：换管理员串味，也从不与服务端同步。
+   */
+  appState.user = me;
+  syncNotifyPref(me.id).catch(() => null);
+  syncSettings().catch(() => null);
 
   /* 页头显示昵称，和学生端一致；用户名只在用户表里出现 */
   const shownName = me.nickname || me.username;
@@ -5866,3 +6405,10 @@ main();
 
 import {mountJudgeLab} from './judge-lab.js';
 mountJudgeLab();
+
+/* 会话中途失效：回到登录页并说明原因，而不是让后台各面板反复报「请先登录」。 */
+window.addEventListener('pyexam:unauthorized', event => {
+  try { sessionStorage.setItem('pyexam:authNotice', event?.detail?.message || '登录状态已失效，请重新登录。'); } catch { /* 忽略 */ }
+  try { if (api.clearAuth) api.clearAuth(); } catch { /* 忽略 */ }
+  setTimeout(() => { location.href = '/'; }, 60);
+});

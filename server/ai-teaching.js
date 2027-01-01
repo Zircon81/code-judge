@@ -29,8 +29,8 @@ function requestParams(user, body, fallbackMaxTokens) {
   let maxTokens = raw.strength ? strength.maxTokens : fallbackMaxTokens;
   if (raw.maxTokens !== undefined && raw.maxTokens !== null && raw.maxTokens !== '') {
     const value = Number(raw.maxTokens);
-    if (!Number.isFinite(value) || !Number.isInteger(value) || value < 128 || value > 3000) {
-      return { error: '最大 Token 需在 128～3000 之间', status: 400 };
+    if (!Number.isFinite(value) || !Number.isInteger(value) || value < 128 || value > 8192) {
+      return { error: '最大 Token 需在 128～8192 之间', status: 400 };
     }
     maxTokens = value;
   }

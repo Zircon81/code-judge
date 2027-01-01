@@ -5,6 +5,7 @@
  * 会话令牌以 HMAC 签名。账号文件保存活动会话，支持撤销。
  */
 import { createGate } from './gate.js';
+import { checkIpBlock, accountLock, recordFailure, assessLogin, noteLoginSuccess, createChallenge, verifyChallenge, registerGuard, noteRegister, ipScope, maskIp } from './security.js';
 import { scrypt, randomBytes, timingSafeEqual, createHmac } from 'node:crypto';
 import { generateUserKeyPair, sealPrivateKey } from './signing.js';
 import { onReload } from './recovery.js';
@@ -435,9 +436,13 @@ async function ensureBuiltinAdminUnlocked() {
 }
 
 /** 注册。所有人都注册为学生，管理员固定为内置账号或被后台提升的人。 */
-async function registerUnlocked({ username, password, nickname, device = {}, remember = false }) {
+async function registerUnlocked({ username, password, nickname, device = {}, remember = false, ip = '', ua = '', headers = {}, signals = null }) {
   const name = String(username || '').trim();
   const pass = String(password || '');
+  const guardIp = ip || device.ip || '';
+  const guardUa = ua || device.ua || '';
+  /* 同一 IP 注册限流与封禁检查：放在最前面，避免为滥用请求做 scrypt 计算 */
+  await registerGuard({ ip: guardIp, ua: guardUa, signals });
 
   /*
    * 昵称留空就用用户名。
@@ -508,9 +513,10 @@ async function registerUnlocked({ username, password, nickname, device = {}, rem
     signKey,
   };
 
-  const issued = await issueToken(user, device, remember ? REMEMBER_TTL_MS : SESSION_TTL_MS);
+  const issued = await issueToken(user, { ip: guardIp, ua: guardUa }, remember ? REMEMBER_TTL_MS : SESSION_TTL_MS);
   list.push(user);
   await saveUsers(list);
+  await noteRegister({ ip: guardIp, user });
   return { user: publicUser(user), token: issued.token, evicted: issued.evicted };
 }
 
@@ -682,12 +688,36 @@ function recordFail(key) {
   }
 }
 
-export async function login({ username, password, newPassword, ip = '', ua = '', remember = false }) {
+/** 账号被锁定时清空已有会话：被锁的账号不应继续在线。 */
+async function clearSessionsFor(uid) {
+  if (!uid) return;
+  try {
+    await userWrites.run(async () => {
+      const list = structuredClone(await loadUsers());
+      const target = list.find(u => u.id === uid);
+      if (!target || !Array.isArray(target.sessions) || !target.sessions.length) return;
+      target.sessions = [];
+      await saveUsers(list);
+    });
+  } catch { /* 清会话失败不阻断锁定流程 */ }
+}
+
+export async function login({ username, password, newPassword, ip = '', ua = '', remember = false, challengeToken = '', challengeAnswer = '', headers = {}, signals = null, trustProxy = false }) {
   const name = String(username || '').trim();
   const pass = String(password || '');
   const key = String(ip || 'unknown') + '|' + name.toLowerCase();
-  /* 设备信息只用于「会话列表」显示和超限踢人，不参与任何判定 */
+  /* 设备信息用于会话列表显示、异常登录检测与会话漂移校验 */
   const device = { ip, ua };
+
+  /* IP 维度封禁：被临时限制的网络直接拒绝登录 */
+  const blocked = await checkIpBlock(ip);
+  if (blocked.blocked) {
+    const minutes = Math.max(1, Math.ceil(blocked.retryAfterMs / 60000));
+    throw Object.assign(
+      new Error(`当前网络因异常行为已被临时限制，请 ${minutes} 分钟后重试`),
+      { status: 429, code: 'IP_BLOCKED', retryAfterMs: blocked.retryAfterMs }
+    );
+  }
 
   const waitMs = lockRemainingMs(key);
   if (waitMs > 0) {
@@ -708,7 +738,26 @@ export async function login({ username, password, newPassword, ip = '', ua = '',
 
   if (!user || !ok || (user.passwordResetByAdmin && !(user.passwordResetExpires > Date.now()))) {
     recordFail(key);
+    const outcome = await recordFailure({ ip, username: name, ua, userId: user?.id || '', role: user?.role || '' });
+    if (outcome.accountLocked && user) await clearSessionsFor(user.id);
+    if (outcome.ipBlocked) {
+      const minutes = Math.max(1, Math.ceil(outcome.ipBlocked.durationMs / 60000));
+      throw Object.assign(
+        new Error(`尝试次数过多，当前网络已被临时限制 ${minutes} 分钟`),
+        { status: 429, code: 'IP_BLOCKED', retryAfterMs: outcome.ipBlocked.durationMs }
+      );
+    }
     throw Object.assign(new Error('用户名或密码不正确'), { status: 401 });
+  }
+
+  /* 账号维度锁定：密码正确才提示锁定状态，避免暴露账号是否存在 */
+  const lock = await accountLock(user.id);
+  if (lock.locked) {
+    const minutes = Math.max(1, Math.ceil(lock.retryAfterMs / 60000));
+    throw Object.assign(
+      new Error(`账号因异常登录已被临时锁定，请 ${minutes} 分钟后重试或联系管理员`),
+      { status: 423, code: 'ACCOUNT_LOCKED', retryAfterMs: lock.retryAfterMs }
+    );
   }
 
   const replacement = user.passwordResetByAdmin && typeof newPassword === 'string' ? newPassword : '';
@@ -719,6 +768,54 @@ export async function login({ username, password, newPassword, ip = '', ua = '',
     throw Object.assign(new Error('新密码至少 8 位，且必须与临时密码不同'), { status: 400 });
   }
   const credentials = replacement ? await hashPassword(replacement) : null;
+
+  /*
+   * 异常登录检测与反制：
+   *   · 高风险（短时间内跨多个网络、自动化工具等）→ 自动锁定账号并清空已有会话；
+   *   · 中风险（异地 + 新设备、该网络失败偏多等）→ 要求一次性安全验证；
+   *   · 低风险 → 放行，并在返回里附带安全提醒。
+   */
+  const risk = await assessLogin({ ip, ua, user, headers, signals, trustProxy });
+  if (risk.locked) {
+    await clearSessionsFor(user.id);
+    const minutes = Math.max(1, Math.ceil((risk.retryAfterMs || 0) / 60000));
+    const automation = risk.hard === 'automation';
+    throw Object.assign(
+      new Error(automation
+        ? `检测到自动化操控环境，账号已被临时锁定，请 ${minutes} 分钟后重试或联系管理员`
+        : `账号因异常登录已被临时锁定，请 ${minutes} 分钟后重试或联系管理员`),
+      { status: 423, code: automation ? 'AUTOMATION_DETECTED' : 'ACCOUNT_LOCKED', retryAfterMs: risk.retryAfterMs || 0, until: risk.until || 0, flags: risk.info?.signals || undefined }
+    );
+  }
+  let challengePassed = false;
+  if (risk.challenge) {
+    if (challengeToken) {
+      const verified = await verifyChallenge({ token: challengeToken, answer: challengeAnswer, ip, username: user.username });
+      if (verified.ok) {
+        challengePassed = true;
+      } else {
+        const outcome = await recordFailure({ ip, username: name, ua, userId: user.id, role: user.role });
+        const fresh = await createChallenge({ ip, username: user.username });
+        if (outcome.ipBlocked) {
+          const minutes = Math.max(1, Math.ceil(outcome.ipBlocked.durationMs / 60000));
+          throw Object.assign(
+            new Error(`安全验证多次未通过，当前网络已被临时限制 ${minutes} 分钟`),
+            { status: 429, code: 'IP_BLOCKED', retryAfterMs: outcome.ipBlocked.durationMs }
+          );
+        }
+        throw Object.assign(
+          new Error(verified.expired ? '安全验证已过期，请重新计算' : '安全验证答案不正确，请重新计算'),
+          { status: 428, code: 'SECURITY_CHALLENGE', challenge: fresh, reasons: risk.reasons }
+        );
+      }
+    } else {
+      const fresh = await createChallenge({ ip, username: user.username });
+      throw Object.assign(
+        new Error('检测到异常登录风险，请完成安全验证'),
+        { status: 428, code: 'SECURITY_CHALLENGE', challenge: fresh, reasons: risk.reasons }
+      );
+    }
+  }
 
   return userWrites.run(async () => {
     const latest = structuredClone(await loadUsers());
@@ -732,12 +829,35 @@ export async function login({ username, password, newPassword, ip = '', ua = '',
     const issued = await issueToken(current, device, remember ? REMEMBER_TTL_MS : SESSION_TTL_MS);
     await saveUsers(latest);
     fails.delete(key);
+    const outcome = await noteLoginSuccess({ ip, ua, user: current, risk, challengePassed });
     /*
      * `evicted` 是这次登录挤掉的旧会话数。
      * 前端据此提示「已从另一台设备下线」——否则被踢的人只会看到
      * 自己突然被登出，完全不知道发生了什么。
      */
-    return { user: publicUser(current), token: issued.token, evicted: issued.evicted };
+    return {
+      user: publicUser(current),
+      token: issued.token,
+      evicted: issued.evicted,
+      security: {
+        level: risk.level,
+        score: risk.score || 0,
+        reasons: risk.reasons || [],
+        notice: outcome.notice || null,
+        challengePassed,
+        environment: risk.info ? {
+          network: risk.info.network?.type || '',
+          networkLabel: risk.info.network?.label || '',
+          geo: risk.info.geo ? [risk.info.geo.country, risk.info.geo.region, risk.info.geo.city].filter(Boolean).join(' ') : '',
+          isp: risk.info.geo?.isp || '',
+          proxy: !!risk.info.proxy,
+          remote: !!risk.info.remote,
+          automation: !!risk.info.automation,
+          manipulation: !!risk.info.manipulation,
+          tags: risk.info.tags || [],
+        } : null,
+      },
+    };
   });
 }
 
@@ -796,7 +916,7 @@ async function resetPasswordUnlocked(userId) {
  *
  * @param {{userId:string, oldPassword:string, newPassword:string}} opts
  */
-async function changePasswordUnlocked({ userId, sessionId, oldPassword, newPassword }) {
+async function changePasswordUnlocked({ userId, sessionId, oldPassword, newPassword, device = {} }) {
   const oldPass = String(oldPassword || '');
   const newPass = String(newPassword || '');
 
@@ -827,7 +947,12 @@ async function changePasswordUnlocked({ userId, sessionId, oldPassword, newPassw
   }
 
   applyPassword(user, await hashPassword(newPass));
-  const issued = await issueToken(user);
+  /*
+   * 重签的会话同样要带设备信息（与登录/注册一致）。
+   * 之前忽略路由传入的 device，改密后当前会话的 ua/ip 为空：
+   * 「在线设备」显示成未知设备，会话漂移校验也拿不到网络归属。
+   */
+  const issued = await issueToken(user, device);
   await saveUsers(list);
   return { user: publicUser(user), token: issued.token, evicted: issued.evicted };
 }
@@ -909,8 +1034,9 @@ async function issueToken(user, device = {}, ttlMs = SESSION_TTL_MS) {
    * 用前两段就够。
    */
   const ua = String(device.ua || '').slice(0, 120);
-  const ip = String(device.ip || '').replace(/^::ffff:/, '')
-    .split('.').slice(0, 2).join('.') || '';
+  const rawIp = String(device.ip || '');
+  const ip = maskIp(rawIp);
+  const scope = ipScope(rawIp);
 
   const session = {
     id: randomBytes(24).toString('base64url'),
@@ -919,6 +1045,7 @@ async function issueToken(user, device = {}, ttlMs = SESSION_TTL_MS) {
     at: now,
     ua,
     ip,
+    scope,
   };
 
   const live = (user.sessions || []).filter(existing => existing.exp > now);
@@ -1031,9 +1158,10 @@ export async function verifyToken(token) {
 
   const list = await loadUsers();
   const user = list.find(u => u.id === data.uid);
-  if (user?.passwordResetByAdmin || !user?.sessions?.some(session =>
-    session.id === data.sid && session.exp === data.exp)) return null;
-  return { user: publicUser(user), sessionId: data.sid };
+  if (user?.passwordResetByAdmin) return null;
+  const session = user?.sessions?.find(item => item.id === data.sid && item.exp === data.exp);
+  if (!session) return null;
+  return { user: publicUser(user), sessionId: data.sid, session };
 }
 
 /** 从 Cookie 头里取 token。 */

@@ -3,7 +3,7 @@
  * 路由匹配顺序、错误文案、状态码与响应封装保持与拆分前一致；共享依赖经 $ctx 注入。
  */
 export function createLearningRoutes($ctx) {
-  const { internalId, judge, judgeLimits, normalizeLanguage, buildPaper, buildMockPaper, buildRetryPaper, replaceQuestion, listPapers, savePaper, deletePaper, getNote, listNotes, saveNote, buildLeaderboard, queueJudge, loadQuestions, findQuestion, listSubmissions, stats, loadDrafts, saveDraft, getNotifyPref, saveNotifyPref, getUserSettings, saveUserSettings, listAssignments, getAssignment, markSubmitted, progressOfUser, isOverdue, visibleTo, listClasses, classesOfUser, isExamActiveFor, listUsers, sendJson, readBody, classMemberMap, audit, pickCode, server } = $ctx;
+  const { internalId, judge, judgeLimits, normalizeLanguage, buildPaper, buildMockPaper, buildRetryPaper, replaceQuestion, listPapers, savePaper, deletePaper, getNote, listNotes, saveNote, buildLeaderboard, queueJudge, loadQuestions, findQuestion, listSubmissions, stats, loadDrafts, saveDraft, getNotifyPref, saveNotifyPref, getUserSettings, saveUserSettings, listAssignments, getAssignment, markSubmitted, progressOfUser, isOverdue, visibleTo, listClasses, classesOfUser, isExamActiveFor, listUsers, marksForUser, markReminded, sendJson, readBody, classMemberMap, audit, pickCode, server } = $ctx;
   return async function learningRoutes(req, res, url, parts, route, method, action) {
     {
 
@@ -115,6 +115,7 @@ export function createLearningRoutes($ctx) {
        *
        * 数据来自作业自己的 `answers`，不看练习提交记录。
        */
+      const reminded = await marksForUser(req.user.id).catch(() => ({}));
       return sendJson(res, 200, list.map(a => {
         const p = progressOfUser(a, req.user.id);
         return {
@@ -125,6 +126,11 @@ export function createLearningRoutes($ctx) {
           dueAt: a.dueAt || 0,
           createdAt: a.createdAt || 0,
           overdue: isOverdue(a),
+          /*
+           * 已收到过哪些档位的提醒（服务端推送或前端补发回写的）。
+           * 前端据此跳过已提醒过的档位，避免刷新/换设备后重复弹同一条。
+           */
+          reminded: reminded[a.id] || {},
           /*
            * solvedAt 一起返回：列表页要显示「什么时候做完的」。
            *
@@ -166,6 +172,27 @@ export function createLearningRoutes($ctx) {
       } catch (err) {
         return sendJson(res, err.status || 400, { error: err.message });
       }
+    }
+
+    /*
+     * 前端补发提醒后回写标记（与定时推送共用 reminders.json）。
+     *
+     * 否则定时扫描（每分钟一轮）会在同一档位再推一次 WebSocket，
+     * 学生就会收到两条一模一样的作业截止提醒。
+     */
+    if (method === 'POST' && parts[1] && parts[2] === 'reminded') {
+      const body = await readBody(req).catch(() => ({}));
+      const stage = String(body?.stage || '');
+      if (stage !== '1d' && stage !== '1h') {
+        return sendJson(res, 400, { error: '未知的提醒档位' });
+      }
+      const a = await getAssignment(parts[1]);
+      if (!a) return sendJson(res, 404, { error: '作业不存在' });
+      if (!visibleTo(a, req.user.id, req.user.role, students, cm)) {
+        return sendJson(res, 403, { error: '这份作业没有布置给你' });
+      }
+      const fresh = await markReminded(a.id, req.user.id, stage);
+      return sendJson(res, 200, { ok: true, fresh });
     }
   }
 
@@ -355,7 +382,8 @@ export function createLearningRoutes($ctx) {
        * 只取 10 条是因为再往前就不算「刚做完」了，
        * 而且取多了会让候选池明显变小。
        */
-      const recentIds = new Set(mine.slice(0, 10).map(x => x.questionId).filter(Boolean));
+      const newestFirst = [...mine].sort((a, b) => (Number(b.ts) || 0) - (Number(a.ts) || 0));
+      const recentIds = new Set(newestFirst.slice(0, 10).map(x => x.questionId).filter(Boolean));
 
       /*
        * 每个专题的「薄弱程度」。
@@ -404,8 +432,8 @@ export function createLearningRoutes($ctx) {
           const qid = s.questionId;
           if (!qid) continue;
           const prev = lastByQ.get(qid);
-          // submissions 按时间倒序返回，第一条就是最新一次
-          if (!prev) lastByQ.set(qid, s);
+          /* 按时间戳取最新一次，不依赖提交列表的返回顺序（数据恢复/归档后顺序可能变化） */
+          if (!prev || (Number(s.ts) || 0) > (Number(prev.ts) || 0)) lastByQ.set(qid, s);
           if (!s.all) failCount.set(qid, (failCount.get(qid) || 0) + 1);
         }
 

@@ -25,7 +25,7 @@
  */
 import * as api from './api.js';
 import { state as appState } from './state.js';
-import { getSetting, setSetting } from './settings.js';
+import { getSetting, setSetting, onSettingsChange } from './settings.js';
 
 /* ---------------- 分级 ---------------- */
 
@@ -219,6 +219,31 @@ function loadLog() {
 function saveLog() {
   setSetting('notifyLog', state.log.slice(0, LOG_MAX));
 }
+
+/**
+ * 重新从当前账号的设置里读取通知历史。
+ *
+ * 模块加载时尚未登录，读到的只是 anon 或旧全局键；登录后 settings 会把
+ * 服务端按账号保存的 notifyLog 同步进本地，这里跟着刷新，避免面板空白或
+ * 下次写回时把账号的历史覆盖掉。
+ */
+export function reloadLog() {
+  const raw = getSetting('notifyLog', []);
+  const next = Array.isArray(raw) ? raw.slice(0, LOG_MAX) : [];
+  let same = next.length === state.log.length;
+  if (same) {
+    try { same = JSON.stringify(next) === JSON.stringify(state.log); } catch { same = false; }
+  }
+  if (same) return false;
+  state.log = next;
+  emit();
+  return true;
+}
+
+/* 登录后 syncSettings 写回服务端设置、或别的标签页改了通知历史时同步内存副本。 */
+onSettingsChange(changed => {
+  if (Array.isArray(changed) && changed.includes('notifyLog')) reloadLog();
+});
 
 /**
  * 提示音。

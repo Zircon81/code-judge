@@ -2,8 +2,29 @@
  * 由 server/index.js 的 handleApi 按领域拆分而来。
  * 路由匹配顺序、错误文案、状态码与响应封装保持与拆分前一致；共享依赖经 $ctx 注入。
  */
+const SCREEN_BODY_LIMIT = 600 * 1024;
+
+/** 读取投屏上传的二进制请求体（限大小），不走 JSON 解析。 */
+function readRawBody(req, limit) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let size = 0;
+    req.on('data', chunk => {
+      size += chunk.length;
+      if (size > limit) {
+        reject(Object.assign(new Error('投屏画面过大'), { status: 413 }));
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on('end', () => resolve(Buffer.concat(chunks)));
+    req.on('error', reject);
+  });
+}
+
 export function createExamRoutes($ctx) {
-  const { loadQuestions, getMode, startExam, endExam, isExamActiveFor, listExams, addViolation, examConduct, finishForUser, resultForUser, historyForUser, toCsv, sendJson, sendCsv, sendText, readBody, expandExamAudience, audit } = $ctx;
+  const { loadQuestions, getMode, startExam, endExam, isExamActiveFor, listExams, addViolation, examConduct, finishForUser, resultForUser, historyForUser, toCsv, sendJson, sendCsv, sendText, readBody, expandExamAudience, audit, activeExamFor, recordPresence, clearExamPresence, clearExamScreen, putScreen, clientIp } = $ctx;
   return async function examRoutes(req, res, url, parts, route, method, action) {
     {
 
@@ -140,6 +161,8 @@ export function createExamRoutes($ctx) {
       const body = await readBody(req);
       const exam = await endExam(body.examId);
       if (!exam) return sendJson(res, 409, { error: '没有进行中的考试' });
+      clearExamPresence(exam.id);
+      clearExamScreen(exam.id);
       audit(req, 'exam.end', exam.title || body.examId, '提前收卷');
       return sendJson(res, 200, { exam, mode: 'practice' });
     }
@@ -188,6 +211,128 @@ export function createExamRoutes($ctx) {
         return sendJson(res, 403, { error: '正式考试期间不可查看以往的考后报告和作答' });
       }
       return sendJson(res, 200, { hasResult: true, ...result });
+    }
+
+    /*
+     * 考生在线心跳。
+     *
+     * 只接收状态标识（是否进入、是否全屏、当前题、无操作时长），
+     * 不接收代码或输入内容。返回当前生效监考规则下的计次、提醒与冻结状态，
+     * 让监考端的「发送提醒 / 规则调整 / 冻结」能在下一次心跳（≤10 秒）到达考生，
+     * 而不必等 15 秒一次的模式轮询。
+     *
+     * 同时检测同一账号多端/多窗口同时进入考试：同一时间窗内两个及以上已进入
+     * 考试的会话，且来源地址或设备不同，记一次 multi-device（默认只记录，
+     * 监考规则里勾选后才计入自动处罚）。
+     */
+    if (action === 'presence' && method === 'POST') {
+      if (req.user.role === 'admin') return sendJson(res, 403, { error: '管理员不参加考试' });
+      const body = await readBody(req);
+      const sessionId = typeof body?.sessionId === 'string' ? body.sessionId : '';
+      if (!/^[A-Za-z0-9_-]{8,64}$/.test(sessionId)) {
+        return sendJson(res, 400, { error: '会话标识无效' });
+      }
+      const exam = await activeExamFor(req.user.id, typeof body?.examId === 'string' ? body.examId : '');
+      if (!exam) return sendJson(res, 200, { examId: null });
+      if (exam.submitted?.[req.user.id]) {
+        return sendJson(res, 200, { examId: exam.id, submitted: true, at: Date.now() });
+      }
+      const questionId = typeof body?.questionId === 'string' && (exam.questionIds || []).includes(body.questionId)
+        ? body.questionId : '';
+      const now = Date.now();
+      const examQids = exam.questionIds || [];
+      const minAt = Number.isFinite(Number(exam.startAt)) ? Math.max(0, Number(exam.startAt) - 60000) : 0;
+      let timings;
+      if (Array.isArray(body?.timings)) {
+        timings = [];
+        const seen = new Set();
+        for (const item of body.timings.slice(0, 200)) {
+          const id = typeof item?.id === 'string' && examQids.includes(item.id) ? item.id : '';
+          if (!id || seen.has(id)) continue;
+          const rawFirst = Math.floor(Number(item?.firstAt) || 0);
+          const rawLast = Math.floor(Number(item?.lastAt) || 0);
+          if (!Number.isFinite(rawFirst) || !Number.isFinite(rawLast) || rawFirst <= 0) continue;
+          seen.add(id);
+          const firstAt = Math.min(now + 5000, Math.max(minAt, rawFirst));
+          const lastAt = Math.min(now + 5000, Math.max(firstAt, rawLast));
+          timings.push({ id, firstAt, lastAt });
+        }
+      }
+      const info = recordPresence({
+        examId: exam.id,
+        uid: req.user.id,
+        sessionId,
+        questionId,
+        entered: body?.entered === true,
+        fullscreen: body?.fullscreen === true,
+        hidden: body?.hidden === true,
+        idleSec: body?.idleSec,
+        ip: clientIp(req),
+        ua: String(req.headers['user-agent'] || ''),
+        timings,
+        minAt,
+      });
+      const base = {
+        examId: exam.id,
+        at: info.at,
+        conflict: info.conflict,
+        sessions: info.sessions,
+        questionId,
+        ...examConduct(exam, req.user.id),
+      };
+      if (info.conflictNew) {
+        const result = await addViolation(questionId, 'multi-device', req.user.id, exam.id);
+        if (result.forced && !result.merged) {
+          audit(req, 'exam.autoSubmit', exam.id, '监考计次达到上限（多端同时进入）');
+        }
+        if (result.examId) {
+          return sendJson(res, 200, {
+            ...result,
+            conflict: true,
+            sessions: info.sessions,
+            questionId,
+            at: info.at,
+          });
+        }
+      }
+      return sendJson(res, 200, base);
+    }
+
+    /*
+     * 界面投屏帧上传：学生端约每 2 秒上传一帧压缩后的 JPEG（≤600 KiB）。
+     * 仅保存在内存中，不落盘；考试结束后清空。只接受 JPEG 二进制，
+     * 不经过 JSON 信封，避免大图反复加密/Base64 膨胀。
+     */
+    if (action === 'screen' && method === 'POST') {
+      if (req.user.role === 'admin') return sendJson(res, 403, { error: '管理员不参加考试' });
+      const sessionId = url.searchParams.get('sessionId') || '';
+      if (!/^[A-Za-z0-9_-]{8,64}$/.test(sessionId)) {
+        req.resume();
+        return sendJson(res, 400, { error: '会话标识无效' });
+      }
+      const exam = await activeExamFor(req.user.id, url.searchParams.get('examId') || '');
+      if (!exam) { req.resume(); return sendJson(res, 409, { error: '当前不在考试中' }); }
+      if (exam.submitted?.[req.user.id]) { req.resume(); return sendJson(res, 409, { error: '本场考试已交卷' }); }
+      const mime = String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
+      if (mime !== 'image/jpeg') { req.resume(); return sendJson(res, 415, { error: '只接受 JPEG 画面' }); }
+      let buffer;
+      try {
+        buffer = await readRawBody(req, SCREEN_BODY_LIMIT);
+      } catch (error) {
+        if (!res.writableEnded) return sendJson(res, error.status || 400, { error: error.message });
+        return;
+      }
+      if (!buffer.length) return sendJson(res, 413, { error: '投屏画面为空' });
+      if (!(buffer[0] === 0xff && buffer[1] === 0xd8)) return sendJson(res, 400, { error: '画面不是有效 JPEG' });
+      const meta = putScreen({
+        examId: exam.id,
+        uid: req.user.id,
+        buffer,
+        mime: 'image/jpeg',
+        width: url.searchParams.get('w'),
+        height: url.searchParams.get('h'),
+      });
+      return sendJson(res, 200, { ok: true, examId: exam.id, at: meta.at, size: meta.size });
     }
 
     // 记录违规（切屏、退出全屏、粘贴尝试等）

@@ -23,6 +23,10 @@ export function createAiRoutes($ctx) {
         const {withQuotaTurn}=await import('../ai-usage.js');
         return sendJson(res,200,await withQuotaTurn(req.user,()=>mod.extractMemory(req.user,body)));
       }
+      if(action==='insights'){
+        const {insightsFor}=await import('../ai-insight.js');
+        return sendJson(res,200,await insightsFor(req.user,{refresh:body?.refresh===true}));
+      }
       return sendJson(res,200,await mod.saveMemory(req.user,body));
     }catch(error){
       return sendJson(res,error.status||400,{error:error.message||'操作失败'});
@@ -103,6 +107,11 @@ export function createAiRoutes($ctx) {
     return;
   }
 
+  if(route==='ai-skills' && method==='GET'){
+    const {skillCatalog}=await import('../ai-skills.js');
+    return sendJson(res,200,skillCatalog());
+  }
+
   if(route==='ai-prompts' && method==='POST'){
     if(req.user.role!=='admin')return sendJson(res,403,{error:'仅管理员可用'});
     const body=await readBody(req);
@@ -136,7 +145,7 @@ export function createAiRoutes($ctx) {
       let maxTokens=strengthOf(strengthName).maxTokens||600;
       if(body.maxTokens!==undefined&&body.maxTokens!==null&&body.maxTokens!==''){
         maxTokens=Number(body.maxTokens);
-        if(!Number.isFinite(maxTokens)||maxTokens<64||maxTokens>3000)return sendJson(res,400,{error:'最大 Token 需为 64～3000 之间的整数'});
+        if(!Number.isFinite(maxTokens)||maxTokens<64||maxTokens>8192)return sendJson(res,400,{error:'最大 Token 需为 64～8192 之间的整数'});
         maxTokens=Math.round(maxTokens);
       }
       const [status,result]=await infer(preview.kind,{task:'prompt-test:'+task,prompt:preview.prompt,maxTokens,...(temperature!==undefined?{temperature}:{}),...(model&&model!=='auto'?{model}:{}),...(req.user?{user:req.user}:{})});
@@ -306,8 +315,9 @@ export function createAiRoutes($ctx) {
       }
       const [status,result]=await tutor(body,admin,req.user);
       if(await locked())return sendJson(res,403,{error:'考试期间暂停助教'});
-      if(status===200)await recordUsage(req.user,{task:String(body?.task||''),model:result?.model||'',inputText:String(body?.material||'').slice(0,4000),outputText:String(result?.answer||''),billable:!personalTurn&&!isPersonalModelId(result?.model)}).catch(()=>{});
-      return sendJson(res,status,result);
+      const {explanationInput='',explanationOutput='',...payload}=result;
+      if(status===200)await recordUsage(req.user,{task:String(body?.task||''),model:result?.model||'',inputText:String(body?.material||'').slice(0,4000)+explanationInput,outputText:String(result?.answer||'')+explanationOutput,billable:!personalTurn&&!isPersonalModelId(result?.model)}).catch(()=>{});
+      return sendJson(res,status,payload);
     });
   }
 

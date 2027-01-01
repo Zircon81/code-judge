@@ -63,6 +63,23 @@ async function whichCmd(cmd) {
   return null;
 }
 
+/** 从解释器路径提取常见安装目录的版本数字（Python312 → 312，Python39 → 39）。 */
+function pythonVersionOf(exe) {
+  const full = /(?:^|[\\/])Python(\d+)[\\/][^\\/]+$/i.exec(String(exe || ''));
+  if (full) return Number(full[1]) || 0;
+  const dir = /^Python(\d+)$/i.exec(path.basename(path.dirname(String(exe || ''))));
+  return dir ? Number(dir[1]) || 0 : 0;
+}
+
+/**
+ * 按版本号数值从新到旧排序 Python 解释器路径。
+ * 不能直接按字符串排序：字典序下 Python39 会排在 Python312 前面，机器上装了多个版本时会挑到旧解释器。
+ */
+export function orderPythonPaths(found) {
+  return [...(found || [])].sort((a, b) =>
+    pythonVersionOf(b) - pythonVersionOf(a) || String(b).localeCompare(String(a)));
+}
+
 /** 常见安装位置兜底：PATH 被裁掉时还能找到。 */
 function commonPythonPaths() {
   if (process.platform !== 'win32') return [];
@@ -70,6 +87,7 @@ function commonPythonPaths() {
   const roots = [
     process.env.LOCALAPPDATA && path.join(process.env.LOCALAPPDATA, 'Programs', 'Python'),
     process.env.ProgramFiles && path.join(process.env.ProgramFiles, 'Python'),
+    process.env['ProgramFiles(x86)'] && path.join(process.env['ProgramFiles(x86)'], 'Python'),
     'C:\\Python',
   ].filter(Boolean);
 
@@ -78,16 +96,15 @@ function commonPythonPaths() {
     try {
       if (!existsSync(root)) continue;
       for (const dir of readdirSync(root)) {
-        // Python314 / Python313 / Python312 …
-        if (!/^Python3\d+$/.test(dir)) continue;
+        // Python314 / Python313 / Python312 / Python39 …
+        if (!/^Python3\d+$/i.test(dir)) continue;
         const exe = path.join(root, dir, 'python.exe');
         if (existsSync(exe)) found.push(exe);
       }
     } catch { /* 目录不可读就跳过 */ }
   }
 
-  // 版本号大的排前面
-  return found.sort().reverse();
+  return orderPythonPaths(found);
 }
 
 /**

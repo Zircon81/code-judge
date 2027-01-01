@@ -45,9 +45,9 @@ const child = spawn(process.execPath, ['server/index.js'], {
   windowsHide: true,
 });
 
-async function api(token, pathname, body) {
+async function api(token, pathname, body, method) {
   const res = await fetch(BASE + pathname, {
-    method: body ? 'POST' : 'GET',
+    method: method || (body ? 'POST' : 'GET'),
     headers: {
       'Content-Type': 'application/json',
       ...(token ? { Authorization: 'Bearer ' + token } : {}),
@@ -208,6 +208,47 @@ try {
     examStatus: reuse.data?.exam?.status,
     error: reuse.data?.error || '',
   };
+
+  /*
+   * 已结束考试（endsAt 仍在未来）同样不该挡着修改另一场未开始考试的时间。
+   *
+   * startExam 已经按 statusOf 排除了 ended，但 updateExam 的冲突检查还在
+   * 只比时间窗，改排期会被一场早已全部交卷的考试误报「时间重叠」。
+   */
+  fs.writeFileSync(path.join(DATA_TEST, 'exams.json'), '[]', 'utf8');
+  await sleep(250);
+  const endedStart = await api(adminToken, '/api/exam/start', {
+    title: '已全部交卷的考试',
+    questionIds: [q0.id],
+    durationMs: 3600000,
+    participants: [u1.id],
+  });
+  const endedId = endedStart.data?.exam?.id;
+  await api(u1.token, '/api/exam/finish', {});
+  await sleep(250);
+  const endedList = await api(adminToken, '/api/exam/list');
+  const endedExam = (Array.isArray(endedList.data) ? endedList.data : []).find(e => e.id === endedId);
+
+  const laterStart = Date.now() + 4 * 3600000;
+  const pendingExam = await api(adminToken, '/api/exam/start', {
+    title: '待改期的考试',
+    questionIds: [q0.id],
+    durationMs: 30 * 60000,
+    startAt: laterStart,
+    participants: [u1.id],
+  });
+  const pendingId = pendingExam.data?.exam?.id;
+  const reschedule = await api(adminToken, '/api/admin/exams/' + pendingId, {
+    startAt: Date.now() + 10 * 60000,
+  }, 'PATCH');
+  out.rescheduleAfterEnded = {
+    endedStatus: endedExam?.status,
+    endedWindowStillFuture: (endedExam?.endsAt || 0) > Date.now(),
+    pendingStatus: pendingExam.data?.exam?.status,
+    patchStatus: reschedule.status,
+    newStartAt: reschedule.data?.startAt || 0,
+    error: reschedule.data?.error || '',
+  };
 } catch (e) {
   out.fatal = e.message;
 } finally {
@@ -259,6 +300,13 @@ out.verdict = {
    */
   endedExamFreesSlot: out.reuse?.status === 200
     && out.reuse?.examStatus === 'active',
+
+  /* 同一规则也适用于修改未开始考试的排期：已结束考试即使 endsAt 在未来也不挡路 */
+  endedExamDoesNotBlockReschedule: out.rescheduleAfterEnded?.endedStatus === 'ended'
+    && out.rescheduleAfterEnded?.endedWindowStillFuture === true
+    && out.rescheduleAfterEnded?.pendingStatus === 'pending'
+    && out.rescheduleAfterEnded?.patchStatus === 200
+    && out.rescheduleAfterEnded?.newStartAt > 0,
 };
 out.verdict.allOk = Object.values(out.verdict).every(Boolean);
 

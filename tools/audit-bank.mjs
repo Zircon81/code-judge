@@ -87,8 +87,8 @@ for (const q of list) {
   if (!['简单', '中等', '困难'].includes(lv)) {
     warn(`${q.id}: level 不是三档之一（${lv}）`);
   }
-  if (Number.isFinite(diff) && (diff < 1 || diff > 20)) {
-    warn(`${q.id}: difficulty 超出 1–20（${diff}）`);
+  if (Number.isFinite(diff) && (diff < 1 || diff > 100)) {
+    warn(`${q.id}: difficulty 超出 1-100（${diff}）`);
   }
 
   /* ---------- 4. 答案覆盖 ---------- */

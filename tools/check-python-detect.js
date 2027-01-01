@@ -10,6 +10,7 @@
  *   ④ 完全找不到时的提示是可读的中文，不是 spawn xxx ENOENT
  * 用法：node tools/check-python-detect.js
  */
+import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -19,9 +20,18 @@ const judgeUrl = 'file://' + path.join(ROOT, 'server', 'judge.js').replace(/\\/g
 
 const out = {};
 
-// ① 正常环境
+// ① 正常环境 + 多版本排序
 {
   const j = await import(judgeUrl);
+  const ordered = j.orderPythonPaths([
+    'C:\\Python39\\python.exe',
+    'C:\\Python312\\python.exe',
+    'C:\\Python310\\python.exe',
+    'C:\\Python38\\python.exe',
+  ]);
+  assert.deepEqual(ordered.map(item => /Python(\d+)/.exec(item)?.[1]), ['312', '310', '39', '38'],
+    'Python 解释器候选应按版本号数值降序，而不是字典序');
+  out.versionOrder = ordered.map(item => /Python(\d+)/.exec(item)?.[1]);
   const py = await j.detectPython();
   out.normal = {
     found: !!py,

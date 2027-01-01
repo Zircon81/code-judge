@@ -1,6 +1,7 @@
 import {attachBalance,mountBalance} from './ai-balance.js';
 import {VIOLATION_LABEL} from './conduct-labels.js';
 import { questionCode } from './question-codes.js';
+import { checkModeling, modelingApplies } from './oop-analyze.js';
 /**
  * 启动与流程编排：把状态、渲染、执行、判题串起来。
  * 所有 DOM 绑定集中在这里，其他模块保持可测试的纯逻辑。
@@ -26,14 +27,19 @@ import {
 } from './judge.js';
 import * as ui from './ui.js';
 import { createExamGuard } from './exam-guard.js';
+import { startExamPresence } from './exam-presence.js';
+import { createExamScreen } from './exam-screen.js';
 import { bindTheme } from './theme.js';
 import { learningReport } from './learning-report.js';
 import { mountSiteInfo } from './site-info.js';
+import { collectSecuritySignals, installSecurityTracker } from './security-signals.js';
 
 // 主题按钮与首屏主题在这里接管（<head> 内联脚本已先设好初值）
 bindTheme();
 // 页脚「使用帮助 / 免责声明」弹窗与条款正文（条款闸门共用同一份声明）
 mountSiteInfo();
+/* 安全信号采集：只记录环境特征与交互统计，不读取输入内容 */
+installSecurityTracker();
 
 const { $ } = ui;
 
@@ -182,6 +188,7 @@ function loadQuestion(index) {
 
   state.current = index;
   const question = state.questions[index];
+  if (state.mode === 'exam' && state.exam) examPresence?.setQuestion?.(question.id);
 
   // 切题保持当前语言：草稿与模板都按这个语言取
   const lang = currentLang();
@@ -216,6 +223,8 @@ function loadQuestion(index) {
   // 换题时更新「自测 x / n」的位置提示
   if (typeof setSelfPaperTag === 'function') setSelfPaperTag();
 
+  // 换题时先把上一题待保存的笔记落盘，再重写输入框（否则防抖期间切题会串题）
+  flushNoteSave();
   // 收藏状态、笔记内容、性能画像都要跟着换题
   renderPersonal(question);
 
@@ -266,11 +275,24 @@ async function handleRun() {
   ui.setStatus('试运行中…', 'busy');
   $('results').hidden = true;
 
+  /*
+   * 记下这次运行对应的题目、语言与输入。
+   * 试运行/编译可能要几秒，期间学生可能切题或换语言；返回时界面已经
+   * 不是原来那份代码，就不能把旧题的输出、标准答案和错误行标到新题上。
+   */
+  const submittedQuestion = currentQuestion();
+  const submittedLang = currentLang();
+  const submittedStdin = $('stdin').value;
+
   try {
-    const result = await runOnce(editor.getValue(), $('stdin').value, runner, currentLang(), state.mode === 'exam');
+    const result = await runOnce(editor.getValue(), submittedStdin, runner, submittedLang, state.mode === 'exam');
+    if (currentQuestion()?.id !== submittedQuestion?.id || currentLang() !== submittedLang) {
+      ui.setStatus('上一题试运行完成（已切换题目或语言），未在当前题目显示输出', '');
+      return;
+    }
     ui.showOutput(result);
     // 来源行要跟着语言走，不能永远写「服务端 Python」
-    ui.showJudgeSource(result.source, result.language || currentLang());
+    ui.showJudgeSource(result.source, result.language || submittedLang);
 
     // 试运行的输出同样在控制台里，桌面端不切过去就看不到
     if (window.matchMedia('(min-width: 1080px)').matches) setWorkView('result');
@@ -278,8 +300,8 @@ async function handleRun() {
     // traceback 里带行号时，直接在编辑器里标出来
     editor.setErrorLine(extractErrorLine(result.err));
 
-    const question = currentQuestion();
-    const stdinNow = $('stdin').value;
+    const question = submittedQuestion;
+    const stdinNow = submittedStdin;
     const expected = expectedFor(question, stdinNow);
 
     /*
@@ -367,8 +389,8 @@ async function handleJudge() {
   area.replaceChildren();
 
   try {
-    const submittedCode=editor.getValue(),submittedLanguage=currentLang(),submittedUser=state.user?.id;
-    const result = await judgeQuestion(submittedCode, question, runner, progress => {
+    const submittedCode=editor.getValue(),submittedQuestion=question,submittedLanguage=currentLang(),submittedUser=state.user?.id;
+    const result = await judgeQuestion(submittedCode, submittedQuestion, runner, progress => {
       const stages = {
         waiting: '正在提交…',
         queued: '正在排队…',
@@ -379,42 +401,64 @@ async function handleJudge() {
       ui.setStatus(stages[progress.phase] || detail, 'busy');
     }, submittedLanguage, isExamLike(), currentAssignmentId(),controller.signal);
 
-    ui.renderJudgeResults(result, question);
+    if (state.mode === 'exam') examPresence?.touch?.();
+
+    /*
+     * 判题过程中学生可能切了题或换了语言（目录、收藏、专题卡仍可点击）。
+     * 结果始终属于提交时的题目与语言：成绩照常记录，但界面只在前台仍是
+     * 同一题、同一语言时才渲染，避免把上一题的结论、错误行或参考答案
+     * 写到当前题目上。
+     */
+    const sameTarget = currentQuestion()?.id === submittedQuestion.id && currentLang() === submittedLanguage;
+
+    // 面向对象 / 类设计题：服务端已附建模自检则直接使用；离线回退时用共享静态分析现算
+    const modeling = result.modeling || (!isExamLike() && modelingApplies(submittedQuestion)
+      ? checkModeling(submittedCode, submittedLanguage, {
+        description: submittedQuestion.description || '', topic: submittedQuestion.topic || submittedQuestion.chapter || '', questionId: submittedQuestion.id,
+      })
+      : null);
+    if (sameTarget) ui.renderJudgeResults(result, submittedQuestion, modeling);
     if(!isExamLike()&&submittedUser&&submittedUser===state.user?.id){
-      state.judgeReview={userId:submittedUser,questionId:question.id,code:submittedCode,language:submittedLanguage,result:{passed:result.passed,total:result.total,all:result.all,score:result.score,source:result.source,sampleOnly:!!result.sampleOnly,ms:result.ms,cases:(result.cases||[]).map(item=>({status:item.status,passed:!!item.passed,ms:item.ms})),error:String(result.compileError||result.firstRun?.err||'').slice(0,500)}};
-      const review=document.createElement('button');review.type='button';review.className='btn small judge-review-action';review.textContent='基于本次判题进行 AI 评审';
-      review.onclick=()=>{if(!allowPracticeAI())return;document.dispatchEvent(new CustomEvent('ai-studio:open',{detail:{task:'code-review',prefill:'请基于当前题目、编辑器代码与最近一次判题结果进行 AI 代码评审：指出问题、边界风险与改进建议。'}}));};
-      if(allowPracticeAI())area.append(review);
+      state.judgeReview={userId:submittedUser,questionId:submittedQuestion.id,code:submittedCode,language:submittedLanguage,result:{passed:result.passed,total:result.total,all:result.all,score:result.score,source:result.source,sampleOnly:!!result.sampleOnly,ms:result.ms,cases:(result.cases||[]).map(item=>({status:item.status,passed:!!item.passed,ms:item.ms})),error:String(result.compileError||result.firstRun?.err||'').slice(0,500)}};
+      if (sameTarget) {
+        const review=document.createElement('button');review.type='button';review.className='btn small judge-review-action';review.textContent='基于本次判题进行 AI 评审';
+        review.onclick=()=>{if(!allowPracticeAI())return;document.dispatchEvent(new CustomEvent('ai-studio:open',{detail:{task:'code-review',prefill:'请基于当前题目、编辑器代码与最近一次判题结果进行 AI 代码评审：指出问题、边界风险与改进建议。'}}));};
+        if(allowPracticeAI())area.append(review);
+      }
       document.dispatchEvent(new CustomEvent('practice-judged'));
     }
 
-
-    // 判完直接切到「结果」页签：桌面端两栏叠放，切过去就看得见，
-    // 又不像自动滚动那样把编辑器的视野带走。
-    // 窄屏没有页签（两个区块上下堆叠），退回滚动到结果区。
-    if (window.matchMedia('(min-width: 1080px)').matches) {
-      setWorkView('result');
-    } else {
-      const results = $('results');
-      if (results && results.getBoundingClientRect().top > window.innerHeight - 80) {
-        results.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-      }
-    }
-
-    ui.showJudgeSource(result.source, result.language || currentLang());
-    if (result.firstRun) ui.showOutput(result.firstRun);
-    // 全部通过就没有错误行；否则取第 1 个测试点的 traceback
-    editor.setErrorLine(result.all ? 0 : extractErrorLine(result.firstRun?.err));
     // 状态条只说结论，不再重复「通过」两个字：
     // 原来写 'Accepted · 全部通过'，下面还有一行「通过 4 / 4 组」，
     // 同一屏里「通过」出现三次。
     const head = result.sampleOnly
       ? (result.all ? '公开样例通过，完整判题需连接服务端' : '公开样例未通过')
       : result.all ? '全部通过' : `${result.passed} / ${result.total} 组通过`;
-    // 服务端会把「同题同码同结论」的重复判题合并进上一条，不新增记录。
-    // 这件事不需要告诉学生：他刚点了判题、也看到了结果，再补一句
-    // 「与最近一次相同，未重复记录」只会让人怀疑是不是没生效。
-    ui.setStatus(head, result.all ? 'ok' : 'bad');
+
+    if (sameTarget) {
+      // 判完直接切到「结果」页签：桌面端两栏叠放，切过去就看得见，
+      // 又不像自动滚动那样把编辑器的视野带走。
+      // 窄屏没有页签（两个区块上下堆叠），退回滚动到结果区。
+      if (window.matchMedia('(min-width: 1080px)').matches) {
+        setWorkView('result');
+      } else {
+        const results = $('results');
+        if (results && results.getBoundingClientRect().top > window.innerHeight - 80) {
+          results.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        }
+      }
+
+      ui.showJudgeSource(result.source, result.language || submittedLanguage);
+      if (result.firstRun) ui.showOutput(result.firstRun);
+      // 全部通过就没有错误行；否则取第 1 个测试点的 traceback
+      editor.setErrorLine(result.all ? 0 : extractErrorLine(result.firstRun?.err));
+      // 服务端会把「同题同码同结论」的重复判题合并进上一条，不新增记录。
+      // 这件事不需要告诉学生：他刚点了判题、也看到了结果，再补一句
+      // 「与最近一次相同，未重复记录」只会让人怀疑是不是没生效。
+      ui.setStatus(head, result.all ? 'ok' : 'bad');
+    } else {
+      ui.setStatus(`上一题（${questionCode(submittedQuestion.id)}）判题完成：${head}`, result.all ? 'ok' : 'bad');
+    }
 
     /*
      * 判题结果进通知。
@@ -434,8 +478,7 @@ async function handleJudge() {
      * 状态条是结论，这里补的是「哪道题、跑了多久」。
      */
     {
-      const q = currentQuestion();
-      const name = q ? `${questionCode(q.id)} ${q.title || ''}`.trim() : '判题完成';
+      const name = `${questionCode(submittedQuestion.id)} ${submittedQuestion.title || ''}`.trim();
       const ms = Number.isFinite(result.ms) ? ` · ${result.ms} ms` : '';
       const detail = result.sampleOnly ? head : result.all
         ? `${result.total} 组全过${ms}`
@@ -460,23 +503,25 @@ async function handleJudge() {
        * 而考试题的通过应该由交卷后的成绩来认定，不是答对一次就算。
        */
       if (isExamLike()) {
-        state.examSolved.add(question.id);
+        state.examSolved.add(submittedQuestion.id);
       } else {
-        state.solved.add(question.id);
+        state.solved.add(submittedQuestion.id);
       }
-      // 通过时服务端会顺带把参考答案带回来，缓存起来免得再请求一次
-      if (result.solution) state.solutions[solutionKey(question.id, currentLang())] = result.solution;
-      ui.refreshSolvedLabels(state.questions, solvedForUi());
-      ui.renderTopics(barTopics(), state.topic, topicStats(), next => loadTopic(next));
-      // 考试模式不给答案，也不该把答案框重新显示出来
-      if (state.mode !== 'exam') {
-        ui.renderSolution(question, state.solutions[solutionKey(question.id, currentLang())] || null);
+      // 通过时服务端会顺带把参考答案带回来，缓存起来免得再请求一次（按提交时的语言存）
+      if (result.solution) state.solutions[solutionKey(submittedQuestion.id, submittedLanguage)] = result.solution;
+      if (sameTarget) {
+        ui.refreshSolvedLabels(state.questions, solvedForUi());
+        ui.renderTopics(barTopics(), state.topic, topicStats(), next => loadTopic(next));
+        // 考试模式不给答案，也不该把答案框重新显示出来
+        if (state.mode !== 'exam') {
+          ui.renderSolution(submittedQuestion, state.solutions[solutionKey(submittedQuestion.id, submittedLanguage)] || null);
+        }
       }
       saveLocal();
     }
 
     // 判题会改变本题统计（通过人数、提交次数），顺手刷一下
-    loadQuestionStats(question);
+    loadQuestionStats(submittedQuestion);
     // 隔离方式也可能刚变过（比如用户中途启动了 Docker）
     refreshIsolation();
     // 考试期间历史接口整体关闭，不请求就不会在控制台留下 403
@@ -487,11 +532,13 @@ async function handleJudge() {
       : err?.name === 'AbortError'
       ? '等待判题结果超时，请检查网络后重试'
       : String(err?.message || err);
-    ui.setStatus(reason, controller.signal.aborted?'warn':'bad');
-    const p = document.createElement('p');
-    p.className = 'note';
-    p.textContent = reason;
-    area.append(p);
+    if (currentQuestion()?.id === question.id) {
+      ui.setStatus(reason, controller.signal.aborted?'warn':'bad');
+      const p = document.createElement('p');
+      p.className = 'note';
+      p.textContent = reason;
+      area.append(p);
+    }
   } finally {
     cancel.hidden=true;judgeController=null;
     setBusy(false);
@@ -969,6 +1016,13 @@ function showGate(reason = '') {
   mountBalance(null);
   $('authGate').hidden = false;
   const status = $('authStatus');
+  /* 被服务端强制下线（环境异常/会话失效）后刷新回来的提示 */
+  if (!reason) {
+    try {
+      reason = sessionStorage.getItem('pyexam:authNotice') || '';
+      sessionStorage.removeItem('pyexam:authNotice');
+    } catch { reason = ''; }
+  }
   if (reason) {
     status.hidden = false;
     status.className = 'status bad';
@@ -978,12 +1032,17 @@ function showGate(reason = '') {
     status.textContent = '';
     status.className = 'status';
   }
+  pendingChallenge = null;
+  if ($('authChallengeField')) $('authChallengeField').hidden = true;
+  if ($('authChallengeAnswer')) $('authChallengeAnswer').value = '';
   const userInput = $('authUser');
   if (userInput && !userInput.value) userInput.value = api.lastUsername ? api.lastUsername() : '';
   const rememberBox = $('authRemember');
   if (rememberBox) rememberBox.checked = api.rememberEnabled ? api.rememberEnabled() : true;
   userInput.focus();
 }
+
+let pendingChallenge = null;
 
 async function submitAuth(mode) {
   const username = $('authUser').value.trim();
@@ -1022,14 +1081,22 @@ async function submitAuth(mode) {
 
     const remember = $('authRemember') ? !!$('authRemember').checked : true;
     if (api.setRememberEnabled) api.setRememberEnabled(remember);
+    /* 异常登录反制：服务端要求安全验证时，把挑战令牌与答案一并提交 */
+    const challenge = pendingChallenge
+      ? { token: pendingChallenge, answer: ($('authChallengeAnswer')?.value || '').trim() }
+      : null;
+    const signals = collectSecuritySignals();
     const result = mode === 'register'
-      ? await api.register(username, password, nickname, remember)
-      : await api.login(username, password, $('authResetField').hidden ? undefined : $('authNewPassword').value, remember);
+      ? await api.register(username, password, nickname, remember, signals)
+      : await api.login(username, password, $('authResetField').hidden ? undefined : $('authNewPassword').value, remember, challenge, signals);
 
     if (!result || !result.user) {
       throw new Error('服务端返回的内容里没有用户信息');
     }
     if (api.rememberUsername) api.rememberUsername(username);
+    pendingChallenge = null;
+    if ($('authChallengeField')) $('authChallengeField').hidden = true;
+    if ($('authChallengeAnswer')) $('authChallengeAnswer').value = '';
 
     // 关键：先把界面切过去，再加载数据。
     // 之前是「等 boot() 全部跑完才算登录成功」，而 boot 里任何一步失败
@@ -1049,6 +1116,22 @@ async function submitAuth(mode) {
     } catch (err) {
       ui.setStatus('已登录，但初始化失败：' + (err && err.message || err), 'bad');
     }
+    /* 安全提醒：异地/新设备/代理网络/远程环境登录或刚通过安全验证时展示在状态栏 */
+    if (result.security && result.security.notice) {
+      ui.setStatus('安全提醒：' + result.security.notice, 'warn');
+    }
+    /* 登录后上报一次环境遥测：操控（自动化/合成事件）与远程/虚拟环境检测；高风险会被强制下线 */
+    try {
+      const telemetry = await api.securityTelemetry({ signals: collectSecuritySignals(), context: 'app' });
+      if (telemetry && telemetry.warning) ui.setStatus('安全提醒：' + telemetry.warning, 'warn');
+    } catch (telemetryError) {
+      if (telemetryError?.data?.code === 'AUTOMATION_DETECTED' || telemetryError?.data?.code === 'ENVIRONMENT_BLOCKED' || telemetryError?.status === 401) {
+        try { sessionStorage.setItem('pyexam:authNotice', telemetryError?.data?.error || '检测到异常环境，已强制下线，请重新登录'); } catch { /* 忽略 */ }
+        try { await api.logout(); } catch { /* 忽略 */ }
+        location.reload();
+        return;
+      }
+    }
   } catch (err) {
     /*
      * 前缀要跟着模式走。
@@ -1057,6 +1140,22 @@ async function submitAuth(mode) {
      * 屏幕上显示的是「登录失败：这个昵称已经有人在用了」，
      * 学生第一反应是「我密码错了？」。
      */
+    if (err?.data?.code === 'SECURITY_CHALLENGE') {
+      const challenge = err.data.challenge || {};
+      pendingChallenge = challenge.token || null;
+      const field = $('authChallengeField');
+      const question = $('authChallengeQuestion');
+      const answer = $('authChallengeAnswer');
+      if (field) field.hidden = !pendingChallenge;
+      if (question) {
+        question.textContent = (challenge.question || '请完成安全验证')
+          + (Array.isArray(err.data.reasons) && err.data.reasons.length
+            ? '（' + err.data.reasons.slice(0, 2).join('；') + '）' : '');
+      }
+      if (answer) { answer.value = ''; answer.focus(); }
+      step(err.message || '请完成安全验证', 'warn');
+      return;
+    }
     if (mode === 'login' && err?.data?.code === 'PASSWORD_RESET_REQUIRED') {
       $('authResetField').hidden = false;
       $('authNewPassword').required = true;
@@ -1084,6 +1183,9 @@ function bindAuth() {
    */
   function syncAuthMode(mode) {
     const isReg = mode === 'register';
+    pendingChallenge = null;
+    if ($('authChallengeField')) $('authChallengeField').hidden = true;
+    if ($('authChallengeAnswer')) $('authChallengeAnswer').value = '';
     $('authResetField').hidden = true;
     $('authNewPassword').required = false;
     $('authNewPassword').value = '';
@@ -1255,22 +1357,35 @@ async function boot({ user = null } = {}) {
     const remote = await api.getDrafts();
     if (remote && typeof remote === 'object') {
       let filled = 0;
+      let stdinFilled = 0;
       for (const [key, val] of Object.entries(remote)) {
         if (!val || typeof val !== 'object') continue;
+        /*
+         * 服务端草稿键是 `qid:lang`，而本地 stdin 按题号存
+         * （`state.stdinDrafts[qid]`，stdin 与语言无关）。
+         * 之前直接拿带语言后缀的 key 写 stdin，导致跨 origin / 换设备
+         * 恢复时输入框读不到服务端那份，还是显示样例输入。
+         */
+        const qid = key.includes(':') ? key.slice(0, key.lastIndexOf(':')) : key;
+        if (val.stdin && qid && !state.stdinDrafts[qid]) {
+          state.stdinDrafts[qid] = val.stdin;
+          stdinFilled++;
+        }
         if (state.drafts[key] !== undefined) continue;   // 本地已有，不动
         state.drafts[key] = typeof val.code === 'string' ? val.code : '';
         filled++;
-        if (val.stdin && !state.stdinDrafts[key]) {
-          state.stdinDrafts[key] = val.stdin;
-        }
       }
-      if (filled) {
+      if (filled || stdinFilled) {
         /* 补进来的立刻落回本地，下次不再依赖网络 */
         saveLocal();
         const q = currentQuestion();
         if (q) {
-          const d = getDraft(q.id, draftLang);
-          if (typeof d === 'string' && d) editor.setValue(d);
+          if (filled) {
+            const d = getDraft(q.id, draftLang);
+            if (typeof d === 'string' && d) editor.setValue(d);
+          }
+          const s = stdinFor(q.id);
+          if (s !== null) $('stdin').value = s;
         }
       }
     }
@@ -1420,7 +1535,11 @@ editor.onChange(() => {
 
 $('stdin').addEventListener('input', () => {
   const q = currentQuestion();
-  if (q) state.stdinDrafts[q.id] = $('stdin').value;
+  if (q) {
+    state.stdinDrafts[q.id] = $('stdin').value;
+    /* 自定义输入也要进服务端草稿，否则换设备/换地址后只剩代码没有输入 */
+    pushDraftSoon(q.id, draftLang, editor.getValue(), $('stdin').value);
+  }
   saveLocalSoon();
 });
 
@@ -1432,8 +1551,11 @@ $('stdin').addEventListener('input', () => {
  * 平时打字是防抖自动存的，这个按钮/快捷键解决的是「我要确定它存住了」——
  * 比如准备关页面、或者刚粘贴了一大段。
  */
-/* 服务端草稿的推送防抖：本地写是 0.6 秒，这里放宽到 3 秒 */
-let pushTimer = null;
+/* 服务端草稿的推送防抖：本地写是 0.6 秒，这里放宽到 3 秒。
+ * 定时器按「题目 + 语言」各自保存：切换题目或语言后再输入，不会把上一条待推送的草稿取消掉。 */
+const pushTimers = new Map();
+/* 还没发出去的草稿内容：页面隐藏/关闭时用 keepalive 立即补发，避免 3 秒内关页丢失 */
+const pendingDrafts = new Map();
 
 /**
  * 把当前草稿推一份到服务端。
@@ -1454,11 +1576,27 @@ function pushDraftSoon(qid, lang, code, stdin) {
    * 那次启动的定时器若没被后续输入重置，到点取到的仍是模板 ——
    * 服务端就存下了「用户没写过的代码」。
    */
-  if (pushTimer) clearTimeout(pushTimer);
-  pushTimer = setTimeout(() => {
-    pushTimer = null;
+  const key = qid + ':' + lang;
+  if (pushTimers.has(key)) clearTimeout(pushTimers.get(key));
+  pendingDrafts.set(key, { qid, lang, code, stdin: stdin || '' });
+  const timer = setTimeout(() => {
+    pushTimers.delete(key);
+    pendingDrafts.delete(key);
     api.putDraft(qid, lang, code, stdin || '').catch(() => null);
   }, 3000);
+  pushTimers.set(key, timer);
+}
+
+/** 把还在 3 秒防抖里等待的草稿立即发给服务端（切后台 / 关闭页面时调用）。 */
+function flushPendingDrafts() {
+  if (!pendingDrafts.size) return;
+  for (const [key, entry] of pendingDrafts) {
+    const timer = pushTimers.get(key);
+    if (timer) clearTimeout(timer);
+    pushTimers.delete(key);
+    try { api.putDraftKeepalive?.(entry.qid, entry.lang, entry.code, entry.stdin || ''); } catch { /* 忽略 */ }
+  }
+  pendingDrafts.clear();
 }
 
 let savedTimer = null;
@@ -1479,6 +1617,12 @@ function saveDraftNow() {
    * 才真正落到服务端，遇到「保存完就关页面」就白点了。
    */
   if (q) {
+    const key = q.id + ':' + draftLang;
+    if (pushTimers.has(key)) {
+      clearTimeout(pushTimers.get(key));
+      pushTimers.delete(key);
+    }
+    pendingDrafts.delete(key);
     api.putDraft(q.id, draftLang, editor.getValue(), state.stdinDrafts[q.id] || '')
       .catch(() => null);
   }
@@ -2849,34 +2993,74 @@ $('favBtn')?.addEventListener('click', async () => {
  * 如果不比对就会变成「一切题就保存一次」。
  */
 let noteTimer = null;
+/**
+ * 待保存的笔记快照。
+ *
+ * 必须把题号、笔记、题解在「输入时」就固定下来：之前只记题号，
+ * 800ms 定时器到点才去读输入框 —— 期间切到另一道题，就会把新题的
+ * 内容当成旧题的笔记写进服务端，旧题刚输入的文字反而丢掉。
+ */
+let pendingNote = null;
 
-function scheduleNoteSave(questionId) {
-  if (!questionId) return;
-  clearTimeout(noteTimer);
-
-  noteTimer = setTimeout(async () => {
-    if (!state.serverOnline) return;
-
-    const note = $('noteInput')?.value ?? '';
-    const solution = $('solutionInput')?.value ?? '';
-
-    const prev = state.notes[questionId] || {};
-    if ((prev.note || '') === note && (prev.solution || '') === solution) return;
-
-    try {
-      const saved = await api.saveNote({ questionId, note, solution });
+function saveNoteSnapshot(job, { keepalive = false } = {}) {
+  if (!job || !job.questionId || !state.serverOnline) return Promise.resolve();
+  const prev = state.notes[job.questionId] || {};
+  if ((prev.note || '') === job.note && (prev.solution || '') === job.solution) return Promise.resolve();
+  const questionId = job.questionId;
+  if (keepalive && typeof api.saveNoteKeepalive === 'function') {
+    /* 关页场景来不及等响应，先按本地内容记下，避免同一会话内再读回旧值 */
+    const sent = api.saveNoteKeepalive(questionId, job.note, job.solution);
+    if (sent) {
+      if (!job.note && !job.solution) delete state.notes[questionId];
+      else state.notes[questionId] = { note: job.note, solution: job.solution, updatedAt: Date.now() };
+      return Promise.resolve();
+    }
+  }
+  return api.saveNote({ questionId, note: job.note, solution: job.solution })
+    .then(saved => {
       if (saved && !saved.note && !saved.solution) delete state.notes[questionId];
-      else state.notes[questionId] = { note, solution, updatedAt: saved?.updatedAt || Date.now() };
-
+      else state.notes[questionId] = { note: job.note, solution: job.solution, updatedAt: saved?.updatedAt || Date.now() };
+      if (currentQuestion()?.id !== questionId) return;
       const hint = $('notesHint');
       if (hint) {
         hint.textContent = '已保存 ' + new Date().toLocaleTimeString();
         setTimeout(() => { hint.textContent = '切换题目会自动保存'; }, 2000);
       }
-    } catch {
+    })
+    .catch(() => {
+      if (currentQuestion()?.id !== questionId) return;
       const hint = $('notesHint');
       if (hint) hint.textContent = '保存失败，检查网络';
-    }
+    });
+}
+
+/** 立即落盘待保存的笔记（切题、隐藏页面或关闭前调用）。 */
+function flushNoteSave({ keepalive = false } = {}) {
+  if (noteTimer) { clearTimeout(noteTimer); noteTimer = null; }
+  const job = pendingNote;
+  pendingNote = null;
+  return saveNoteSnapshot(job, { keepalive });
+}
+
+function scheduleNoteSave(questionId) {
+  if (!questionId) return;
+  if (noteTimer) { clearTimeout(noteTimer); noteTimer = null; }
+  /* 换了题：上一条待保存内容先立即发出，不能被这次输入的防抖取消掉 */
+  if (pendingNote && pendingNote.questionId !== questionId) {
+    const prev = pendingNote;
+    pendingNote = null;
+    saveNoteSnapshot(prev);
+  }
+  const job = {
+    questionId,
+    note: $('noteInput')?.value ?? '',
+    solution: $('solutionInput')?.value ?? '',
+  };
+  pendingNote = job;
+  noteTimer = setTimeout(() => {
+    noteTimer = null;
+    if (pendingNote === job) pendingNote = null;
+    saveNoteSnapshot(job);
   }, 800);
 }
 
@@ -3701,6 +3885,7 @@ const guard = createExamGuard({
         title:result.forced ? '本场已自动交卷' : '监考提醒',body:message,key:'guard-'+examId+kind+result.strikes,
       });
       if (result.forced) {
+        stopExamPresence();
         guard.stop();
         await guard.exitFullscreen();
         await syncServerMode(await api.getMode());
@@ -3710,6 +3895,160 @@ const guard = createExamGuard({
     }
   },
 });
+
+/* ---------------- 考试在线心跳 ---------------- */
+
+/** 让监考端看到在线/进入/全屏/当前题与无操作时长；检测到多端同时进入会记入违规。 */
+let examPresence = null;
+let presenceExamId = '';
+
+let examScreen = null;
+let examScreenExamId = '';
+
+function updateExamScreenUi(next) {
+  const btn = $('examScreenBtn');
+  if (!btn) return;
+  btn.dataset.state = next;
+  if (next === 'live') {
+    btn.textContent = '投屏中';
+    btn.disabled = true;
+    btn.title = '界面正在实时投屏给监考端';
+  } else if (next === 'requesting') {
+    btn.textContent = '请求投屏…';
+    btn.disabled = true;
+    btn.title = '请在浏览器弹窗中允许共享屏幕';
+  } else {
+    btn.textContent = '开启投屏';
+    btn.disabled = false;
+    btn.title = '开启界面投屏（共享当前屏幕给监考端）';
+  }
+  if (state.mode !== 'exam') return;
+  if (next === 'blocked') ui.setStatus('未开启界面投屏，请点击状态条上的「开启投屏」并允许共享屏幕', 'bad');
+  else if (next === 'ended') ui.setStatus('界面投屏已停止，请点击「开启投屏」重新共享', 'bad');
+  else if (next === 'live') ui.setStatus('界面投屏已开启，请继续作答', 'ok');
+}
+
+function stopExamScreen() {
+  if (examScreen) {
+    try { examScreen.stop(); } catch { /* 页面卸载时忽略 */ }
+  }
+  examScreen = null;
+  examScreenExamId = '';
+  updateExamScreenUi('idle');
+}
+
+async function startExamScreen() {
+  if (state.mode !== 'exam' || !state.exam?.id) return false;
+  const examId = state.exam.id;
+  const sessionId = examPresence?.sessionId || '';
+  if (!sessionId) return false;
+  if (!examScreen || examScreenExamId !== examId) {
+    if (examScreen) { try { examScreen.stop(); } catch { /* ignore */ } }
+    examScreenExamId = examId;
+    examScreen = createExamScreen({
+      examId,
+      sessionId,
+      onState: next => {
+        if (state.mode === 'exam' && state.exam?.id === examId) updateExamScreenUi(next);
+      },
+    });
+  }
+  if (examScreen.sharing) return true;
+  // 屏幕共享选择器可能让浏览器暂时失焦或退出全屏，期间不记违规
+  guard.pause();
+  let ok = false;
+  try {
+    ok = await examScreen.start();
+  } finally {
+    guard.resume();
+    if (ok && state.mode === 'exam' && !document.fullscreenElement) {
+      // 共享开始后尝试自动回到全屏；浏览器若要求手势，下一次点击页面会自动补全屏
+      const restored = await guard.enterFullscreen().catch(() => false);
+      if (!restored && state.mode === 'exam') ui.setStatus('界面投屏已开启；点击页面任意处可恢复全屏', 'ok');
+    }
+  }
+  return ok;
+}
+
+function stopExamPresence() {
+  if (examPresence) {
+    try { examPresence.stop(); } catch { /* 页面卸载时忽略 */ }
+  }
+  examPresence = null;
+  presenceExamId = '';
+  stopExamScreen();
+}
+
+function startExamPresenceFor(examId) {
+  if (!examId) { stopExamPresence(); return; }
+  if (examPresence && presenceExamId === examId) return;
+  stopExamPresence();
+  presenceExamId = examId;
+  examPresence = startExamPresence({
+    examId,
+    userId: state.user?.id || '',
+    questionId: () => currentQuestion()?.id || '',
+    entered: () => $('examLock')?.dataset.entered === '1',
+    fullscreen: () => !!document.fullscreenElement,
+    hidden: () => !!document.hidden,
+    idleSeconds: () => guard.idleSeconds,
+    onUpdate: handlePresenceUpdate,
+  });
+}
+
+async function handlePresenceUpdate(res) {
+  if (!res || res.examId === undefined) return;
+  if (res.examId === null) { stopExamPresence(); return; }
+  if (state.mode !== 'exam' || !state.exam || res.examId !== state.exam.id) return;
+  if (res.submitted) {
+    stopExamPresence();
+    try { await syncServerMode(await api.getMode()); } catch { /* 下一次轮询恢复 */ }
+    return;
+  }
+  const prev = state.exam.myConduct || {};
+  const next = { ...prev, ...res };
+  state.exam.myConduct = next;
+
+  const policyChanged = !!(res.policy?.at && res.policy.at !== prev.policy?.at);
+  const changed = policyChanged || ['strikes', 'stage', 'limit', 'deduction', 'frozenUntil', 'forced']
+    .some(key => res[key] !== prev[key]);
+  if (changed) showStrikes(next);
+
+  if (policyChanged) {
+    notify('violation', {
+      title: '监考规则已调整',
+      body: $('guardPolicy').textContent,
+      key: 'policy-' + res.policy.at,
+    });
+  }
+  const warningAt = Number(res.warningAt) || 0;
+  if (warningAt > (Number(prev.warningAt) || 0)) {
+    notify('violation', {
+      title: '监考提醒',
+      body: '请遵守考试规则，如有异常请联系监考老师。',
+      key: 'teacher-' + warningAt,
+    });
+  }
+  /*
+   * 只在「刚出现多端冲突」时提醒一次。
+   * 心跳每 10 秒一次，冲突期间服务端每次都会返回 conflict:true；
+   * 若每拍都提醒，会变成每 10 秒弹一次提醒并抢走状态栏。
+   */
+  if (res.conflict && !prev.conflict) {
+    ui.setStatus('检测到同一账号在多个设备或窗口同时进入本场考试，监考端已记录。', res.counted ? 'bad' : '');
+    notify('violation', {
+      title: '监考提醒',
+      body: '检测到多端同时进入本场考试，已记录并提示监考老师。',
+      key: 'conflict-' + (res.at || Date.now()),
+    });
+  }
+  if (res.forced) {
+    stopExamPresence();
+    guard.stop();
+    await guard.exitFullscreen();
+    try { await syncServerMode(await api.getMode()); } catch { /* 下一次轮询恢复 */ }
+  }
+}
 
 /**
  * 按当前模式重排界面，并（考试时）启动倒计时。
@@ -3733,6 +4072,10 @@ const guard = createExamGuard({
  * @param {object|null} exam 已交卷且整场未结束时传入 exam，否则传 null
  */
 let waitTimer = null;
+/* 交卷进行中标记：防止自动交卷与手动确认交卷并发提交两次 */
+let finishingExam = false;
+/* 上次自动交卷尝试时间：失败后重试节流，避免时钟归零时每秒狂刷请求 */
+let lastAutoSubmitAt = 0;
 
 function syncSubmitWait(exam) {
   const box = $('submitWait');
@@ -3919,6 +4262,10 @@ function applyMode(mode, exam) {
 
   // 刚进考试（还没点「进入考试」）时，状态条按钮应该是「进入考试」而不是「交卷」
   updateExamCta();
+
+  // 考试期间持续上报在线心跳（未进入考试也上报，监考端可看到「未进入」）
+  if (effective === 'exam' && state.exam?.id && !state.exam.mySubmittedAt) startExamPresenceFor(state.exam.id);
+  else stopExamPresence();
 
   // 进入考试要隐藏初始代码开关；退出考试恢复成用户自己的偏好
   syncStarterUi();
@@ -4156,6 +4503,9 @@ function applyMode(mode, exam) {
       }
 
       if (left <= 0) {
+        /* 交卷请求失败后时钟会重启：5 秒内不再触发，避免每次 tick 都重复提交 */
+        if (Date.now() - lastAutoSubmitAt < 5000) return;
+        lastAutoSubmitAt = Date.now();
         clearInterval(clockTimer);
         clockTimer = null;
         finishExam(true);
@@ -4182,11 +4532,14 @@ function applyMode(mode, exam) {
 }
 
 async function finishExam(auto = false) {
-  if (state.mode !== 'exam') return;
+  if (state.mode !== 'exam' || finishingExam) return;
+  finishingExam = true;
 
   if (clockTimer) { clearInterval(clockTimer); clockTimer = null; }
+  stopExamPresence();
   guard.stop();
-  guard.exitFullscreen();
+  /* 先等退出全屏完成再继续：否则失败后立刻重启监考时，迟到的 fullscreenchange 会被误记为退全屏 */
+  await guard.exitFullscreen();
   try {
     // 学生交卷走 /exam/finish；/exam/end 是管理员提前收卷
     const result = await api.finishExam();
@@ -4309,8 +4662,29 @@ async function finishExam(auto = false) {
     await detectServer();
   } catch (err) {
     ui.setStatus('交卷失败：' + (err.message || err), 'bad');
+    if (err?.status === 409) {
+      /*
+       * 服务端已经不在考试中（老师收卷、时间到或已交过卷）：
+       * 直接按服务端最新模式恢复，不能把界面重新按考试态拉回来反复重试。
+       */
+      try { await syncServerMode(await api.getMode()); return; } catch { /* 模式也拿不到时按下方恢复界面 */ }
+    }
+    const wasEntered = $('examLock')?.dataset.entered === '1';
+    /*
+     * 交卷前已经停掉了监考拦截（粘贴/切屏检测），失败后要补回来，不能让学生借一次失败脱离监考。
+     * 必须在 applyMode 之前恢复：applyMode 里的 updateExamCta 会按 guard.active 判断
+     * 是否「已进入考试」，顺序反了按钮会退化成「进入考试」。
+     */
+    if (wasEntered && state.mode === 'exam' && state.exam && !guard.active) {
+      guard.start(state.exam.id + ':' + (state.user?.id || ''));
+    }
     // 交卷失败要把时钟恢复，否则界面停在"没有倒计时"的状态却仍是考试模式
     applyMode('exam', state.exam);
+    if (auto) {
+      ui.setStatus('自动交卷失败：' + (err.message || err) + '，5 秒后重试', 'bad');
+    }
+  } finally {
+    finishingExam = false;
   }
 }
 
@@ -4402,11 +4776,13 @@ async function enterExam() {
     lock.hidden = true;
   }
   updateExamCta();
+  examPresence?.push?.();
 
+  const screenText = examScreen?.sharing ? '界面投屏已开启' : '请点击「开启投屏」共享屏幕，监考端才能看到你的界面';
   ui.setStatus(
-    full
+    (full
       ? '考试已开始，请勿切换窗口或退出全屏'
-      : '考试已开始（浏览器未允许全屏，切屏检测仍生效）',
+      : '考试已开始（浏览器未允许全屏，切屏检测仍生效）') + '；' + screenText,
     full ? 'ok' : ''
   );
 }
@@ -4424,6 +4800,9 @@ function openSubmitModal() {
   const modal = $('submitModal');
   const list = $('submitList');
   if (!modal || !list) return;
+  /* 上一次交卷失败后按钮可能被禁用，重新打开必须恢复可点，否则无法重试交卷 */
+  const submitBtn = $('submitNow');
+  if (submitBtn) submitBtn.disabled = false;
 
   const total = state.questions.length;
   const passed = state.questions.filter(q => state.examSolved.has(q.id)).length;
@@ -4520,7 +4899,12 @@ $('submitNow')?.addEventListener('click', async () => {
   if (btn) btn.disabled = true;
 
   closeSubmitModal();
-  await finishExam(false);
+  try {
+    await finishExam(false);
+  } finally {
+    /* 交卷失败要恢复按钮，否则网络抖动一次就再也点不了「确认交卷」 */
+    if (btn) btn.disabled = false;
+  }
 });
 
 /*
@@ -4558,6 +4942,11 @@ function armFullscreenRetry() {
 }
 
 armFullscreenRetry();
+
+$('examScreenBtn')?.addEventListener('click', () => {
+  if (!isExamLike() || state.mode !== 'exam') return;
+  startExamScreen().catch(() => null);
+});
 
 $('examEndBtn').addEventListener('click', () => {
   // 同一个按钮两种职责：还没进考试时负责「进入」，进去之后才是「交卷」
@@ -5393,8 +5782,14 @@ document.addEventListener('keydown', e => {
 });
 
 // 页面隐藏或关闭前落盘，避免草稿丢失
-document.addEventListener('visibilitychange', () => { if (document.hidden) flushLocal(); });
-window.addEventListener('beforeunload', flushLocal);
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) return;
+  flushLocal();
+  flushPendingDrafts();
+  flushNoteSave();
+});
+window.addEventListener('beforeunload', () => { flushLocal(); flushPendingDrafts(); flushNoteSave({ keepalive: true }); });
+window.addEventListener('pagehide', () => { flushLocal(); flushPendingDrafts(); flushNoteSave({ keepalive: true }); });
 
 /**
  * 定时询问服务端「现在有没有考试」。
@@ -5840,9 +6235,12 @@ async function checkAssignmentReminders() {
     if (left <= DAY && left > HOUR) stages.push({ key: '1d', text: '还剩不到 1 天' });
     if (left <= HOUR) stages.push({ key: '1h', text: '还剩不到 1 小时' });
 
+    /* 服务端已经推送过（或之前在本站补发过）的档位不再重复提醒 */
+    const serverReminded = a.reminded && typeof a.reminded === 'object' ? a.reminded : {};
+
     for (const s of stages) {
       const mark = a.id + ':' + s.key;
-      if (reminded[mark]) continue;
+      if (reminded[mark] || serverReminded[s.key]) continue;
 
       const done = a.progress.solved;
       const total = a.progress.total;
@@ -5850,14 +6248,16 @@ async function checkAssignmentReminders() {
       notify('assignment.due', {
         title: `${a.title} ${s.text}`,
         body: total ? `还有 ${total - done} 道题没做` : '',
+        /* 与实时推送（realtime.js）同一个键：服务端推送恰好同时到达时只显示一条 */
         key: 'asg-' + mark,
-        /* 已落盘，这里不需要短窗口去重 */
-        dedupeMs: 0,
+        dedupeMs: 60000,
         tone: 'alarm',
       });
 
       reminded[mark] = now;
       dirty = true;
+      /* 回写服务端标记：否则每分钟的定时扫描会在同一档位再推一次 WebSocket */
+      api.markAssignmentReminded?.(a.id, s.key)?.catch?.(() => null);
     }
   }
 
@@ -6298,3 +6698,43 @@ startExamPolling();
 // 先拉语言列表再启动：编辑器栏的默认语言、判题时带哪个 language 都取决于它。
 // 拿不到时 initLanguages 内部会静默退回「只有 Python」，不影响登录与判题。
 initLanguages().finally(() => boot());
+
+/* ---------------- 会话中途失效 / 多标签页退出同步 ---------------- */
+
+let authLeaving = false;
+
+function leaveForAuth(message) {
+  if (authLeaving) return;
+  authLeaving = true;
+  try { sessionStorage.setItem('pyexam:authNotice', message); } catch { /* 忽略 */ }
+  try { stopRealtime(); } catch { /* 忽略 */ }
+  try { stopExamPresence(); } catch { /* 忽略 */ }
+  try { guard.stop(); } catch { /* 忽略 */ }
+  try { guard.exitFullscreen(); } catch { /* 忽略 */ }
+  try { if (api.clearAuth) api.clearAuth(); } catch { /* 忽略 */ }
+  setTimeout(() => location.reload(), 60);
+}
+
+/*
+ * 会话在页面使用中途失效（被管理员下线、改密、会话漂移或过期）：
+ * api.request 收到带令牌的 401 时派发该事件；统一回到登录页并展示原因，
+ * 而不是让每个操作各自弹出「请先登录」。
+ */
+window.addEventListener('pyexam:unauthorized', event => {
+  if (authLeaving || !api.getToken()) return;
+  leaveForAuth(event?.detail?.message || '登录状态已失效，请重新登录。');
+});
+
+/*
+ * 其他标签页退出登录：本标签页若仍持有同一份「记住我」令牌，一并退出。
+ * 每个标签页的普通登录令牌在 sessionStorage 中互不影响，只有共享的
+ * localStorage 令牌被清除时才需要联动。
+ */
+window.addEventListener('storage', event => {
+  if (event.key !== 'pyexam_remember') return;
+  if (event.newValue !== null || !event.oldValue) return;
+  let live = '';
+  try { live = sessionStorage.getItem('pyexam_token') || ''; } catch { /* 忽略 */ }
+  if (!live || live !== event.oldValue) return;
+  leaveForAuth('已在其他标签页退出登录。');
+});

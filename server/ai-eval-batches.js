@@ -347,7 +347,9 @@ export async function batchesExport({ ids = [], format = 'json' } = {}) {
     : state.batches.slice();
   batches.sort((a, b) => (Date.parse(b.at) || 0) - (Date.parse(a.at) || 0) || (b.createdAt || 0) - (a.createdAt || 0));
   const rows = exportBatchRows(batches);
-  const stamp = new Date().toISOString().slice(0, 10).replace(/-/g, '');
+  /* 文件名日期按本地时区取：toISOString 是 UTC，凌晨 0–8 点会落成前一天 */
+  const today = new Date();
+  const stamp = `${today.getFullYear()}${String(today.getMonth() + 1).padStart(2, '0')}${String(today.getDate()).padStart(2, '0')}`;
   if (format === 'csv') {
     const header = BATCH_EXPORT_COLUMNS.map(column => column.label).join(',');
     const lines = rows.map(row => BATCH_EXPORT_COLUMNS.map(column => {

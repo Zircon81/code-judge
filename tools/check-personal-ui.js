@@ -140,6 +140,27 @@ try {
   });
   await sleep(1000);
 
+  /* ③a 防抖期间切题：Q1 输入后立即切到 Q2，旧内容必须仍保存到 Q1，不能写到 Q2 或丢失 */
+  out.noteCross = await page.evaluate(async () => {
+    const sel = document.getElementById('qSelect');
+    const note = document.getElementById('noteInput');
+    if (!sel || !note || sel.options.length < 2) return null;
+    const firstIdx = sel.options[0].value;
+    const secondIdx = sel.options[1].value;
+    note.value = 'CROSS-Q1';
+    note.dispatchEvent(new Event('input', { bubbles: true }));
+    /* 不等待 800ms 防抖，立即切题 */
+    sel.value = secondIdx;
+    sel.dispatchEvent(new Event('change', { bubbles: true }));
+    await new Promise(r => setTimeout(r, 1300));
+    const q2Note = (document.getElementById('noteInput')?.value || '').trim();
+    sel.value = firstIdx;
+    sel.dispatchEvent(new Event('change', { bubbles: true }));
+    await new Promise(r => setTimeout(r, 800));
+    const q1Note = (document.getElementById('noteInput')?.value || '').trim();
+    return { q2Note, q1Note, moved: sel.value === firstIdx && firstIdx !== secondIdx };
+  });
+
   await page.evaluate(() => document.getElementById('profileBtn').click());
   await sleep(12000);
 
@@ -210,6 +231,9 @@ try {
     noteSavedOnSameQuestion: out.noteAfterReload.qid === qidBefore,
 
     noteNotShared: out.noteOtherQuestion === '',
+    /* 防抖期间切题：旧题内容应保存到旧题，不能串到新题，也不能被取消 */
+    noteCrossQuestionKept: out.noteCross?.moved === true
+      && out.noteCross?.q1Note === 'CROSS-Q1' && out.noteCross?.q2Note === '',
 
     profileRenders: out.profile.hidden === false && out.profile.bars >= 2,
   };

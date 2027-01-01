@@ -125,6 +125,10 @@ try {
   out.rightOld = { status: rightOld.status };
   out.revokedByChange = (await api(newTok, '/api/questions')).status;
   out.rotatedSession = (await api(rightOld.data?.token, '/api/questions')).status;
+  /* 改密重签的会话也要记下设备信息，否则「在线设备」显示成未知设备 */
+  const rotatedSessions = await api(rightOld.data?.token, '/api/auth/sessions');
+  const rotatedCurrent = (rotatedSessions.data?.rows || []).find(row => row.current);
+  out.rotatedDevice = { status: rotatedSessions.status, ua: rotatedCurrent?.ua || '', ip: rotatedCurrent?.ip || '' };
 
   /* 新密码能登录，旧的不能 */
   const loginNew = await api(null, '/api/auth/login', {
@@ -164,6 +168,8 @@ out.verdict = {
   resetRevokesSessions: out.revokedByReset === 401,
   changeRevokesSessions: out.revokedByChange === 401,
   newSessionWorks: out.rotatedSession === 200,
+  changeKeepsDevice: out.rotatedDevice?.status === 200
+    && (out.rotatedDevice?.ua || '').length > 0 && (out.rotatedDevice?.ip || '').length > 0,
 
   /* 重置后初始密码能登录 */
   canLoginWithReset: out.loginAfterReset?.ok === true,

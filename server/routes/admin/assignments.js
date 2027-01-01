@@ -4,6 +4,11 @@
  */
 export function createAdminAssignmentsRoutes($ctx) {
   const { loadQuestions, listAssignments, getAssignment, createAssignment, updateAssignment, removeAssignment, markSubmitted, progressOf, isOverdue, settleAssignment, settlementOf, assigneesOf, listClasses, toCsv, listUsers, sendJson, sendCsv, readBody, classMemberMap, audit } = $ctx;
+  /* 文件名日期按服务器本地时区取：toISOString 是 UTC，凌晨导出会差一天 */
+  const localStamp = (d = new Date()) => {
+    const p = n => String(n).padStart(2, '0');
+    return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+  };
   return async function adminAssignmentsRoutes(req, res, url, parts, route, method, action) {
     {
 
@@ -146,7 +151,7 @@ export function createAdminAssignmentsRoutes($ctx) {
         const d = new Date();
         const p2 = n => String(n).padStart(2, '0');
         const stamp = `${d.getFullYear()}${p2(d.getMonth() + 1)}${p2(d.getDate())}`;
-        const suffix = snapshot ? `_结算${new Date(snapshot.at).toISOString().slice(0, 10)}` : '';
+        const suffix = snapshot ? `_结算${localStamp(new Date(snapshot.at))}` : '';
 
         return sendCsv(res, `成绩_按班级_${a.title}${suffix}_${stamp}.csv`, toCsv(header, rows));
       }
@@ -249,7 +254,34 @@ export function createAdminAssignmentsRoutes($ctx) {
       if (method === 'PATCH' && parts[2]) {
         const body = await readBody(req);
         try {
-          const a = await updateAssignment(parts[2], body);
+          /*
+           * 改名单（assignees / classIds）时与发布同一套校验：
+           * 过滤掉已删除的账号或班级。全部失效时不能静默落成空数组 ——
+           * 空 assignees + 空 classIds 在展开时等于「布置给全体」，
+           * 会把原本限定给一个班的作业悄悄发给全校。
+           */
+          const patch = { ...body };
+          if (Array.isArray(body.assignees)) {
+            const students = (await listUsers()).filter(u => u.role !== 'admin');
+            const alive = new Set(students.map(u => u.id));
+            patch.assignees = body.assignees.map(String).filter(Boolean).filter(id => alive.has(id));
+            if (body.assignees.length && !patch.assignees.length) {
+              return sendJson(res, 400, {
+                error: '选中的人或班级都不存在了（可能刚被删除），请刷新后重选',
+              });
+            }
+          }
+          if (Array.isArray(body.classIds)) {
+            const alive = new Set((await listClasses()).map(c => c.id));
+            patch.classIds = body.classIds.map(String).filter(Boolean).filter(id => alive.has(id));
+            if (body.classIds.length && !patch.classIds.length) {
+              return sendJson(res, 400, {
+                error: '选中的人或班级都不存在了（可能刚被删除），请刷新后重选',
+              });
+            }
+          }
+
+          const a = await updateAssignment(parts[2], patch);
           audit(req, 'assignment.update', a.title || parts[2],
             `字段：${Object.keys(body || {}).join(', ') || '无'}`);
           return sendJson(res, 200, a);

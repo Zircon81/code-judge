@@ -30,7 +30,11 @@
 .bank-metric strong {font-size:24px;line-height:1.15;font-variant-numeric:tabular-nums}
 .bank-shell {display:grid;grid-template-columns:190px minmax(0,1fr);gap:20px;align-items:start}
 .bank-nav {position:sticky;top:82px;padding-right:14px;border-right:1px solid var(--line);min-width:0}
-.bank-nav strong {display:flex;justify-content:space-between;font-size:14px;align-items:center;padding:8px}
+.bank-nav strong {display:flex;justify-content:space-between;gap:6px;font-size:14px;align-items:center;padding:8px}
+.bank-nav-label {display:inline-flex;align-items:baseline;gap:5px;min-width:0}
+.bank-topics-toggle {border:0;background:none;padding:3px 5px;margin:-3px -5px -3px 0;border-radius:6px;color:var(--fg-dim);font:inherit;font-size:11.5px;font-weight:600;cursor:pointer;white-space:nowrap}
+.bank-topics-toggle:hover {color:var(--brand);background:var(--bg-chip)}
+.bank-topics-toggle:focus-visible {outline:2px solid var(--brand);outline-offset:1px}
 #bankTopics {max-height:calc(100vh - 146px);overflow:auto;scrollbar-width:thin;padding:3px}
 .bank-topic {display:flex;align-items:center;text-align:left;font-size:13px;width:100%;padding:10px 8px;gap:4px;
   margin-bottom:2px;border-radius:7px;line-height:1.35}
@@ -38,6 +42,41 @@
 .bank-topic:hover,.bank-switch button:hover {background:var(--bg-chip)}
 .bank-topic[aria-pressed=true] {background:var(--brand-soft);color:var(--brand);font-weight:700;box-shadow:inset 3px 0 var(--brand)}
 .bank-topic[aria-pressed=true] span {color:inherit}
+
+/* 专题目录：领域分组（可折叠）→ 专题 */
+.bank-topic-all {margin-bottom:5px}
+.bank-topic-group {margin-top:2px}
+.bank-group-head {display:flex;align-items:center;gap:5px;width:100%;padding:7px 6px;border:0;border-radius:7px;background:none;
+  color:var(--fg);font:inherit;font-size:12px;font-weight:700;text-align:left;cursor:pointer;line-height:1.4}
+.bank-group-head:hover {background:var(--bg-chip)}
+.bank-group-head:focus-visible {outline:2px solid var(--brand);outline-offset:-2px}
+.bank-group-head .bg-chevron {flex:0 0 auto;width:7px;height:7px;margin:0 3px 0 1px;border-right:1.6px solid var(--fg-dim);border-bottom:1.6px solid var(--fg-dim);transform:rotate(-45deg);transition:transform .15s ease,border-color .15s ease}
+.bank-group-head[aria-expanded="true"] .bg-chevron {transform:rotate(45deg);border-color:var(--brand)}
+.bank-group-head .bg-icon {font-size:12px;line-height:1}
+.bank-group-head .bg-name {flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.bank-group-head .bg-count {flex:0 0 auto;font-size:11px;font-weight:600;color:var(--fg-dim);font-variant-numeric:tabular-nums}
+.bank-group-items {display:grid;gap:2px;margin:2px 0 6px 8px;padding-left:8px;border-left:1px solid var(--line-soft)}
+.bank-group-items .bank-topic {font-size:12.5px;padding:8px;margin-bottom:0}
+.bank-group-items[hidden] {display:none}
+
+/* 题库领域筛选：领域 → 专题 → 题目 的第一层 */
+.bank-domains {display:flex;flex-wrap:wrap;gap:6px;margin:-8px 0 16px}
+.bank-domain {display:inline-flex;align-items:center;gap:5px;border:1px solid var(--line);border-radius:999px;padding:4px 10px;
+  background:var(--bg);color:var(--fg);font:inherit;font-size:12px;font-weight:650;line-height:1.5;cursor:pointer;
+  transition:border-color .15s,background .15s,color .15s}
+.bank-domain:hover {border-color:var(--brand);color:var(--brand)}
+.bank-domain:focus-visible {outline:2px solid var(--brand);outline-offset:2px}
+.bank-domain .bd-icon {font-size:12px;line-height:1}
+.bank-domain .bd-name {white-space:nowrap}
+.bank-domain .bd-count {font-size:11px;font-weight:600;color:var(--fg-dim);font-variant-numeric:tabular-nums}
+.bank-domain[aria-pressed="true"] {border-color:var(--brand);background:var(--brand-soft);color:var(--brand);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--brand) 30%,transparent)}
+.bank-domain[aria-pressed="true"] .bd-count {color:color-mix(in srgb,var(--brand) 78%,var(--fg))}
+.bank-topic-group[hidden] {display:none}
+@container bank (max-width: 650px){
+  .bank-domains {flex-wrap:nowrap;overflow-x:auto;margin:-4px 0 12px;padding-bottom:2px;scrollbar-width:none}
+  .bank-domains::-webkit-scrollbar {display:none}
+  .bank-domain {flex:0 0 auto}
+}
 .bank-content {min-width:0;container: results / inline-size}
 .bank-switch {margin-left:auto;gap:2px;border:1px solid var(--line);border-radius:9px;padding:3px;background:var(--bg)}
 .bank-switch button {font-size:12px;padding:5px 10px;border-radius:6px;color:var(--fg-dim);gap:5px}

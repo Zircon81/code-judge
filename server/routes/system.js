@@ -89,38 +89,102 @@ export function createSystemRoutes($ctx) {
   }
 
 
+  /*
+   * 会话环境遥测：登录后上报浏览器环境与行为信号（操控/远程检测）。
+   * 命中硬操控信号或高风险时撤销当前会话并锁定账号，返回 403 与 logout 提示。
+   */
+  if (route === 'security' && parts[1] === 'telemetry' && method === 'POST') {
+    if (!req.user) return sendJson(res, 401, { error: '请先登录', needLogin: true });
+    const body = await readBody(req);
+    try {
+      const { handleTelemetry } = await import('../security.js');
+      const result = await handleTelemetry({
+        userId: req.user.id,
+        username: req.user.nickname || req.user.username,
+        ip: clientIp(req),
+        ua: String(req.headers['user-agent'] || ''),
+        headers: req.headers,
+        signals: body.clientSignals ?? body.signals ?? null,
+        trustProxy: process.env.TRUST_PROXY === '1',
+        context: typeof body.context === 'string' ? body.context.slice(0, 30) : 'app',
+      });
+      if (result.blocked) {
+        await revokeSession(req.user.id, req.sessionId);
+        return sendJson(res, 403, {
+          error: result.message,
+          code: result.code || 'AUTOMATION_DETECTED',
+          logout: true,
+          flags: result.flags,
+          until: result.until,
+        });
+      }
+      return sendJson(res, 200, result);
+    } catch (err) {
+      return sendJson(res, err.status || 400, { error: err.message });
+    }
+  }
+
   if (route === 'auth') {
     const action = parts[1];
 
     if (action === 'register' && method === 'POST') {
       const body = await readBody(req);
-      const session = await register({
-        username: body.username,
-        password: body.password,
-        // 留空就自动用用户名，注册表单里不是必填
-        nickname: body.nickname,
-        /*
-         * 注册也会建会话。不传设备信息的话，这条会话在「在线设备」里
-         * 显示成「未知设备」—— 用户看不出那是自己刚注册的那一台。
-         */
-        device: { ip: clientIp(req), ua: String(req.headers['user-agent'] || '') },
-        remember: body.remember === true,
-      });
-      return sendJson(res, 200, session, { 'Set-Cookie': clearSessionCookie() });
+      try {
+        const session = await register({
+          username: body.username,
+          password: body.password,
+          // 留空就自动用用户名，注册表单里不是必填
+          nickname: body.nickname,
+          /*
+           * 注册也会建会话。不传设备信息的话，这条会话在「在线设备」里
+           * 显示成「未知设备」—— 用户看不出那是自己刚注册的那一台。
+           */
+          device: { ip: clientIp(req), ua: String(req.headers['user-agent'] || '') },
+          ip: clientIp(req),
+          ua: String(req.headers['user-agent'] || ''),
+          headers: req.headers,
+          signals: body.clientSignals ?? body.signals ?? null,
+          remember: body.remember === true,
+        });
+        return sendJson(res, 200, session, { 'Set-Cookie': clearSessionCookie() });
+      } catch (err) {
+        return sendJson(res, err.status || 400, {
+          error: err.message,
+          ...(err.code ? { code: err.code } : {}),
+          ...(err.retryAfterMs ? { retryAfterMs: err.retryAfterMs } : {}),
+        });
+      }
     }
 
     if (action === 'login' && method === 'POST') {
       const body = await readBody(req);
-      const session = await login({
-        username: body.username,
-        password: body.password,
-        newPassword: body.newPassword,
-        ip: clientIp(req),
-        /* 设备标识：只用于会话列表显示和超限踢人 */
-        ua: String(req.headers['user-agent'] || ''),
-        remember: body.remember === true,
-      });
-      return sendJson(res, 200, session, { 'Set-Cookie': clearSessionCookie() });
+      try {
+        const session = await login({
+          username: body.username,
+          password: body.password,
+          newPassword: body.newPassword,
+          ip: clientIp(req),
+          /* 设备标识：用于会话列表显示、异常登录检测与会话漂移校验 */
+          ua: String(req.headers['user-agent'] || ''),
+          remember: body.remember === true,
+          /* 异常登录反制：中等风险时要求提交一次性安全验证答案 */
+          challengeToken: typeof body.challengeToken === 'string' ? body.challengeToken : '',
+          challengeAnswer: body.challengeAnswer == null ? '' : String(body.challengeAnswer),
+          /* 代理头检测、精确地址与客户端环境信号（操控/远程检测） */
+          headers: req.headers,
+          signals: body.clientSignals ?? body.signals ?? null,
+          trustProxy: process.env.TRUST_PROXY === '1',
+        });
+        return sendJson(res, 200, session, { 'Set-Cookie': clearSessionCookie() });
+      } catch (err) {
+        return sendJson(res, err.status || 400, {
+          error: err.message,
+          ...(err.code ? { code: err.code } : {}),
+          ...(err.retryAfterMs ? { retryAfterMs: err.retryAfterMs } : {}),
+          ...(err.challenge ? { challenge: err.challenge } : {}),
+          ...(Array.isArray(err.reasons) && err.reasons.length ? { reasons: err.reasons } : {}),
+        });
+      }
     }
 
     if (action === 'logout' && method === 'POST') {

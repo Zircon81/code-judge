@@ -455,7 +455,7 @@ export function mountAdminKnowledge() {
     const maxRaw = ($('kbAMax')?.value || '').trim();
     if (maxRaw !== '') {
       const value = Number(maxRaw);
-      if (!Number.isFinite(value) || !Number.isInteger(value) || value < 128 || value > 3000) throw Error('最大 Token 需为 128～3000 之间的整数');
+      if (!Number.isFinite(value) || !Number.isInteger(value) || value < 128 || value > 8192) throw Error('最大 Token 需为 128～8192 之间的整数');
       params.maxTokens = value;
     }
     return params;

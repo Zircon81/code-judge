@@ -1248,6 +1248,7 @@ async fn connect(
             .inner_size(1280., 860.)
             .data_directory(file.parent().unwrap().join("webview").join(&pair.id))
             .fullscreen(true)
+            .initialization_script(include_str!("../ui/desktop-chrome.js"))
             .additional_browser_args(&args)
             .build()
             .map_err(|e| e.to_string())?;
@@ -1387,6 +1388,7 @@ pub(crate) fn open_offline_window(app: &tauri::AppHandle) {
     .inner_size(1440., 900.)
     .min_inner_size(720., 600.)
     .fullscreen(true)
+    .initialization_script(include_str!("../ui/desktop-chrome.js"))
     .build();
 }
 

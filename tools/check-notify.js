@@ -73,7 +73,8 @@ try {
   await page.evaluate(() => {
     localStorage.setItem('pyexam:terms', JSON.stringify({ version: '1.4', at: Date.now() }));
   });
-  await page.evaluate(async () => {
+  let token = '';
+  token = await page.evaluate(async () => {
     const r = await fetch('/api/auth/register', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -81,9 +82,31 @@ try {
     });
     const d = await r.json().catch(() => null);
     if (d?.token) sessionStorage.setItem('pyexam_token', d.token);
+    return d?.token || '';
   });
   await page.goto(BASE + '/', { waitUntil: 'domcontentloaded' });
   await sleep(3200);
+
+  /* 账号级通知历史：服务端已有记录，登录同步后应载入内存并可在通知中心看到 */
+  const seedAt = Date.now();
+  const seeded = await fetch(BASE + '/api/user/settings', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
+    body: JSON.stringify({ patch: { notifyLog: [
+      { id: 'nseed', kind: 'system', level: 1, title: '服务器历史通知', body: '来自账号设置', icon: '·', at: seedAt, read: true },
+    ] } }),
+  });
+  out.seedSaved = seeded.ok;
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await sleep(3200);
+  out.logReload = await page.evaluate(async () => {
+    const mod = await import('/js/notify.js');
+    const log = mod.getState().log;
+    return {
+      hasSeed: log.some(x => x.id === 'nseed' && x.title === '服务器历史通知'),
+      count: log.length,
+    };
+  });
 
   out.pageErrors = errors;
 
@@ -191,6 +214,10 @@ const C = out.center || {};
 
 const verdict = {
   noPageErrors: (out.pageErrors || []).length === 0,
+
+  /* 账号级通知历史：登录后应从服务端同步进内存，而不是停在 anon 的空记录 */
+  seedSavedOnServer: out.seedSaved === true,
+  accountLogReloaded: out.logReload?.hasSeed === true,
 
   silentStaysQuiet: L.silentNoToast === true,
   silentStillRecorded: L.silentInLog === true,

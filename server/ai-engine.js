@@ -21,8 +21,8 @@ const configFile=pathModule.join(process.env.PYEXAM_DATA_DIR||fileURLToPath(new 
 const builtinTextModels=[
   {id:'deepseek-coder-v2',label:'DeepSeek-Coder-V2-Lite-Instruct',file:'DeepSeek-Coder-V2-Lite-Instruct-Q4_K_M.gguf'},
 ];
-const defaults={strategy:'balanced',context:6144,temperature:.1,maxTokens:2200,thinking:'auto',threads:4,reserve:768,cache:256,gpuIdle:600,cpuIdle:180,ragIdle:300,warm:true,systemPrompt:'',primaryTextModel:'advanced',speedTextModel:'',codingModel:'deepseek-coder-v2',codingTasks:['complete','refactor','translate'],textKV:'auto',modelContexts:{},customModels:builtinTextModels,externalProviders:[],promptOverrides:{},promptHistory:[],access:{studentModels:['auto','advanced'],allowUserKeys:true,fiveHourRequests:40,fiveHourTokens:60000,weeklyRequests:300,weeklyTokens:450000}};
-const ranges={context:[4096,16384],temperature:[0,1],maxTokens:[512,3000],threads:[2,8],reserve:[512,2048],cache:[128,1024],gpuIdle:[60,1800],cpuIdle:[60,900],ragIdle:[60,900]};
+const defaults={strategy:'balanced',context:8192,temperature:.1,maxTokens:4096,thinking:'auto',threads:4,reserve:768,cache:256,gpuIdle:600,cpuIdle:180,ragIdle:300,warm:true,systemPrompt:'',primaryTextModel:'advanced',speedTextModel:'',codingModel:'deepseek-coder-v2',codingTasks:['complete','refactor','translate'],textKV:'auto',modelContexts:{},customModels:builtinTextModels,externalProviders:[],promptOverrides:{},promptHistory:[],searchRounds:2,searchDeepRounds:3,searchSources:5,searchDeepSources:8,searchReadPages:3,searchDeepReadPages:5,searchMedia:true,searchVerify:true,searchHint:'',thinkingLow:25,thinkingMedium:40,thinkingHigh:60,access:{studentModels:['auto','advanced'],allowUserKeys:true,fiveHourRequests:40,fiveHourTokens:60000,weeklyRequests:300,weeklyTokens:450000}};
+const ranges={context:[4096,16384],temperature:[0,1],maxTokens:[512,8192],threads:[2,8],reserve:[512,2048],cache:[128,1024],gpuIdle:[60,1800],cpuIdle:[60,900],ragIdle:[60,900],searchRounds:[1,5],searchDeepRounds:[1,6],searchSources:[3,12],searchDeepSources:[3,16],searchReadPages:[1,8],searchDeepReadPages:[1,10],thinkingLow:[10,80],thinkingMedium:[15,85],thinkingHigh:[20,90]};
 function validExternalProviders(input,previous){
   const prev=Array.isArray(previous)?previous:[];
   if(input===undefined)return prev.map(provider=>({...provider,models:(provider.models||[]).map(model=>({...model}))}));
@@ -52,6 +52,14 @@ function validated(input,previous=null){
     if(typeof input.systemPrompt!=='string'||input.systemPrompt.length>2000)throw Error('自定义系统提示词需为不超过 2000 字的文本');
     next.systemPrompt=input.systemPrompt.trim();
   }else next.systemPrompt='';
+  for(const key of ['searchMedia','searchVerify']){
+    if(input[key]!==undefined&&typeof input[key]!=='boolean')throw Error('搜索设置无效：'+key);
+    if(input[key]!==undefined)next[key]=input[key];
+  }
+  if(input.searchHint!==undefined){
+    if(typeof input.searchHint!=='string'||input.searchHint.length>600)throw Error('检索要求需为不超过 600 字的文本');
+    next.searchHint=input.searchHint.trim();
+  }
   next.customModels=validatedModels(input.customModels);
   next.externalProviders=validExternalProviders(input.externalProviders,previous?.externalProviders);
   const externalIds=externalIdsOf(next.externalProviders);
@@ -112,7 +120,7 @@ function validAccess(input,models,externalIds=[]){
     if(!Number.isInteger(value)||value<0||value>max)throw Error('AI 配额必须为 0～'+max+' 的整数：'+key);
     limits[key]=value;
   }
-  return {studentModels:[...new Set(list)],allowUserKeys,...limits};
+  return {studentModels:[...new Set(list)],allowUserKeys,allowTrace:raw.allowTrace===true,allowDeep:raw.allowDeep!==false,allowSearch:raw.allowSearch===true,allowWeb:raw.allowSearch===true&&raw.allowWeb===true,...limits};
 }
 export function promptOverrides(){return config.promptOverrides||{};}
 export function modelAllowed(role,model,user=null){
@@ -126,7 +134,20 @@ export function modelAllowed(role,model,user=null){
   if(role==='admin')return true;
   return (config.access?.studentModels||[]).includes(model);
 }
+export function traceLevel(body,admin){
+  return (admin||config.access?.allowTrace===true)&&['brief','full'].includes(body.trace)?body.trace:null;
+}
 export function accessRules(){return {...(config.access||{studentModels:['auto','advanced'],allowUserKeys:true,fiveHourRequests:40,fiveHourTokens:60000,weeklyRequests:300,weeklyTokens:450000}),allowUserKeys:config.access?.allowUserKeys!==false};}
+/** 联网检索与深度思考的可配置参数（管理员在 AI 管理 → 深度思考与联网搜索中调整）。 */
+export function searchSettings(){
+  return {
+    rounds:config.searchRounds??2,deepRounds:config.searchDeepRounds??3,
+    maxSources:config.searchSources??5,deepMaxSources:config.searchDeepSources??8,
+    readPages:config.searchReadPages??3,deepReadPages:config.searchDeepReadPages??5,
+    media:config.searchMedia!==false,verify:config.searchVerify!==false,
+    hint:typeof config.searchHint==='string'?config.searchHint:'',
+  };
+}
 export const THINKING_LEVELS=['auto','off','low','medium','high'];
 export function validThinking(value){return value===undefined||value===null||THINKING_LEVELS.includes(value);}
 export const CONTEXT_OPTIONS=[4096,6144,8192,12288,16384];
@@ -329,6 +350,8 @@ export function routeDecision(kind,data={},resources={resident:gpu.kind,memoryFr
   const task=data.task||'';
   const size=String(data.material??data.prompt??'').length+(Array.isArray(data.history)?data.history.reduce((sum,item)=>sum+String(item?.content||'').length,0):0);
   const deep=!!data.reasoning||['medium','high'].includes(data.thinking??config.thinking)||data.strength==='deep'||data.json||size>1800;
+  if(data.thinking==='high'&&available('advanced')&&modelAllowed(user?.role||'admin','advanced',user))
+    return {model:'advanced',reason:'深度思考优先使用原生推理模型'};
   if(config.strategy==='quality'||deep)return {model:primary,reason:deep?'复杂任务或结构化输出':'质量优先'};
   if(specialistTasks.has(task)&&config.codingTasks.includes(task)){
     const resident=resources.resident;
@@ -366,7 +389,7 @@ export const aiStatus=(role='admin',user=null)=>({...health,active:gpu.kind||nul
   metrics:{requests:stats.requests,success:stats.success,meanMs:stats.success?Math.round(stats.ms/stats.success):0,switches:stats.switches,cacheHits:stats.cacheHits},
   models:{assistant:routedKind('assistant'),coder:routedKind('coder'),vision:routedKind('vision'),preferredText:preferredText(),codingSpecialist:available(config.codingModel)?config.codingModel:null,speedText:available(config.speedTextModel)?config.speedTextModel:null},
   catalog:role==='admin'?catalogOf(user):catalogOf(user).filter(m=>m.id==='auto'||m.personal||(config.access?.studentModels||[]).includes(m.id)),
-  access:role==='admin'?{...(config.access||{}),allowUserKeys:config.access?.allowUserKeys!==false}:{studentModels:[...(config.access?.studentModels||['auto','advanced'])],allowUserKeys:config.access?.allowUserKeys!==false},
+  access:role==='admin'?{...(config.access||{}),allowTrace:true,allowDeep:true,allowSearch:true,allowWeb:true,allowUserKeys:config.access?.allowUserKeys!==false} :{allowTrace:config.access?.allowTrace===true,allowDeep:config.access?.allowDeep!==false,allowSearch:config.access?.allowSearch===true,allowWeb:config.access?.allowSearch===true&&config.access?.allowWeb===true,studentModels:[...(config.access?.studentModels||['auto','advanced'])],allowUserKeys:config.access?.allowUserKeys!==false},
   personal:personalInfo(user)});
 /** 供 /api/ai-providers 测试连接与获取模型列表时解析已有服务商凭据。 */
 export function adminProviderCredentials(body={}){
@@ -482,18 +505,56 @@ async function start(slot,kind,context=config.context){
     throw Error('model startup');
   }else throw Error('unsupported inference worker');
 }
+/** 从 OpenAI 兼容消息/增量中提取正文与思考内容（llama-server 与 DeepSeek 等使用 reasoning_content，部分实现用 reasoning/thinking）。 */
+export function reasoningOf(value){
+  const raw=value?.reasoning_content??value?.reasoning??value?.thinking;
+  if(typeof raw==='string')return raw;
+  if(Array.isArray(raw))return raw.map(part=>typeof part==='string'?part:(part?.text||'')).join('');
+  return '';
+}
+export function streamDelta(delta){
+  const content=delta?.content;
+  const text=typeof content==='string'?content:Array.isArray(content)?content.map(part=>typeof part==='string'?part:(part?.text||'')).join(''):'';
+  return {content:text,reasoning:reasoningOf(delta)};
+}
 async function generate(slot,kind,data){
-  await start(slot,kind,contextFor(kind,data.context));
+  const context=contextFor(kind,data.context);
+  await start(slot,kind,context);
   const p=slot.child;
   if(isHttp(kind)){
-    const response=await fetch(slot.base+'/v1/chat/completions',{
-      method:'POST',headers:{Authorization:'Bearer '+slot.key,'Content-Type':'application/json'},
-      body:JSON.stringify({messages:llmMessages(data,kind),...llmFlags(data,kind)}),
-      signal:AbortSignal.timeout(145000)
-    });
-    if(!response.ok)throw Error('vision request '+response.status);
-    const result=(await response.json()).choices[0].message.content;
-    return data.warm?'ready':result;
+    const fitted=fitPromptForContext(data,context,kind);
+    const messages=llmMessages(fitted,kind);
+    const ask=async(list,flags)=>{
+      const response=await fetch(slot.base+'/v1/chat/completions',{
+        method:'POST',headers:{Authorization:'Bearer '+slot.key,'Content-Type':'application/json'},
+        body:JSON.stringify({messages:list,...flags}),
+        signal:AbortSignal.timeout(145000)
+      });
+      if(!response.ok)throw Error('vision request '+response.status);
+      const json=await response.json().catch(()=>null);
+      const choice=json?.choices?.[0]||{};
+      const message=choice.message||{};
+      const content=typeof message.content==='string'?message.content:Array.isArray(message.content)?message.content.map(part=>typeof part==='string'?part:(part?.text||'')).join(''):'';
+      return {content,reasoning:reasoningOf(message),finishReason:String(choice.finish_reason||'')};
+    };
+    const first=await ask(messages,llmFlags(fitted,kind));
+    if(data.warm)return 'ready';
+    let content=first.content,reasoning=first.reasoning,finishReason=first.finishReason;
+    const inputTokens=fitted._fitted?.inputTokens||0;
+    for(let round=0;round<2&&content.trim()&&finishReason==='length';round+=1){
+      const remaining=context-inputTokens-textTokens(content)-160;
+      if(remaining<128)break;
+      const contData={...fitted,thinking:'off',reasoning:false,maxTokens:Math.min(2048,Math.max(128,remaining))};
+      const contFlags=llmFlags(contData,kind);
+      delete contFlags.reasoning_budget_tokens;contFlags.chat_template_kwargs={enable_thinking:false};
+      let more;
+      try{more=await ask([...messages,{role:'assistant',content},{role:'user',content:CONTINUE_PROMPT}],contFlags);}
+      catch(error){if(error?.name==='AbortError')throw error;break;}
+      if(!more.content.trim())break;
+      content+=more.content;
+      finishReason=more.finishReason;
+    }
+    return {content,reasoning,...(finishReason?{finishReason}:{})};
   }
   return new Promise((resolve,reject)=>{
     const timer=setTimeout(fail,150000);
@@ -512,16 +573,146 @@ async function generate(slot,kind,data){
   });
 }
 const nativeThinkingModels=new Set(['advanced']);
+/* 深度思考任务画像：按任务与问题内容给出可执行的思考检查清单，原生与非原生思考模型都能受益。 */
+const THINKING_PROFILES = [
+  { id: 'code', label: '代码调试', pattern: /报错|错误|异常|bug|调试|代码|程序|函数|编译|运行|下标|越界|溢出|递归|wa|re|tle|mle|ce|debug|traceback|exception|segfault/i,
+    checklist: '复现步骤与最小输入 → 定位输入/边界/下标/溢出/终止条件 → 做最小修改 → 用反例与极端数据自查。' },
+  { id: 'algorithm', label: '算法推导', pattern: /算法|动态规划|贪心|图论|树|搜索|排序|二分|最短路|背包|并查集|复杂度|状态转移|dp|bfs|dfs|greedy|binary search/i,
+    checklist: '明确目标与数据范围 → 找不变量/状态/贪心依据 → 从朴素解到优化 → 估复杂度 → 用最小、最大与退化样例验证。' },
+  { id: 'proof', label: '命题与校对', pattern: /命题|题面|样例|校对|评分|rubric|歧义|判题|输入格式|输出格式/i,
+    checklist: '目标唯一 → 术语/范围/格式完整且不矛盾 → 样例逐组复算 → 表述无歧义 → 删除过程性文字并核对输出结构。' },
+  { id: 'teaching', label: '教学与学情', pattern: /教案|课堂|教学|作业|学情|评分|班级|学生|教师|课程/i,
+    checklist: '先明确教学目标与对象 → 对齐活动、时间与评价 → 兼顾分层与可操作性 → 检查数据依据与结论边界。' },
+  { id: 'research', label: '资料研究', pattern: /检索|搜索|来源|资料|文献|对比|区别|最新|趋势|网页|视频|图片|音频|source|search|compare/i,
+    checklist: '拆解问题与关键词 → 判断来源权威性与时效 → 多源印证并记录分歧 → 标注证据不足与不确定处。' },
+];
+const TASK_PROFILE = {
+  debug: 'code', 'code-review': 'code', complete: 'code', refactor: 'code', translate: 'code', test: 'code',
+  cost: 'algorithm', hint: 'algorithm', explain: 'algorithm',
+  proof: 'proof', draft: 'proof', lesson: 'teaching', assignment: 'teaching', rubric: 'teaching', report: 'teaching',
+  knowledge: 'research', photo: 'code', handwriting: 'code', screenshot: 'code',
+};
+export function thinkingProfile(data = {}) {
+  const task = typeof data.task === 'string' ? data.task.split(':')[0] : '';
+  const mapped = TASK_PROFILE[task] || '';
+  const byTask = mapped && THINKING_PROFILES.find(item => item.id === mapped);
+  const question = String(data.question ?? '').trim();
+  const material = String(data.material ?? '').trim();
+  // 优先使用本轮问题；其次材料；都没有时才参考提示词，避免系统规则里的“代码/算法”等词把画像固定成代码调试。
+  const focus = question || material;
+  const byText = focus ? THINKING_PROFILES.find(item => item.pattern.test(focus)) : null;
+  const byPrompt = !focus ? THINKING_PROFILES.find(item => item.pattern.test(String(data.prompt ?? ''))) : null;
+  const profile = byTask || byText || byPrompt || { id: 'general', label: '通用推理', checklist: '重述目标与约束 → 拆解条件与子问题 → 推理并检查反例/边界 → 核对结论与输出格式。' };
+  return { id: profile.id, label: profile.label, checklist: profile.checklist };
+}
 export function thinkingPolicy(data,model){
   const level=data.thinking??config.thinking??'auto';
   const limit=Math.max(64,Math.min(data.maxTokens||config.maxTokens,config.maxTokens));
   const native=nativeThinkingModels.has(model),restricted=data.warm||data.json||data.image||(level==='auto'&&specialistTasks.has(data.task));
   if(restricted)return {level:'off',native,enabled:false,budget:0,guide:''};
   const effective=level==='auto'?(data.reasoning?'medium':'off'):level;
-  const budgets={low:.2,medium:.35,high:.55};
-  const budget=effective==='off'?0:Math.max(0,Math.min(Math.floor(limit*budgets[effective]),limit-128));
-  const guides={off:'直接给出答案，保持任务所需输出格式。',low:'回答前简要核查关键条件。',medium:'回答前仔细核查边界条件和推理步骤。',high:'回答前充分检查不同方案、边界和反例；最终答案遵循任务格式。'};
-  return {level:effective,native,enabled:native&&budget>0,budget:native?budget:null,guide:level!=='auto'&&!native?guides[effective]:''};
+  const ratio=value=>Math.min(0.9,Math.max(0.05,(Number(value)||0)/100));
+  const budgets={low:ratio(config.thinkingLow??25),medium:ratio(config.thinkingMedium??40),high:ratio(config.thinkingHigh??60)};
+  // 为正文保留至少 30% 的输出预算（上限 1280 Token）：思考占比再高也不能把回答挤到只剩一两句话。
+  const answerFloor=Math.min(1280,Math.floor(limit*0.3));
+  const budget=effective==='off'?0:Math.max(0,Math.min(Math.floor(limit*budgets[effective]),limit-Math.max(128,answerFloor)));
+  const profile = thinkingProfile(data);
+  const guides={
+    off:'直接给出答案，保持任务所需输出格式。',
+    low:'先确认问题目标与关键条件，再简洁作答；保持任务所需输出格式。',
+    medium:'作答前先梳理问题意图、已知条件与关键推理步骤，检查边界与反例；最终只输出符合任务格式的答案。',
+    high:'作答前进行充分的分步思考：明确目标与约束 → 拆解关键子问题 → 结合检索/资料辨别来源与多角度验证（反例、边界、替代方案）→ 汇总不确定之处，再输出符合任务格式的答案。'
+  };
+  const guide = level !== 'auto' && !native
+    ? guides[effective] + (effective !== 'off' ? '\n【' + profile.label + '思考清单】' + profile.checklist : '')
+    : '';
+  return {level:effective,native,enabled:native&&budget>0,budget:native?budget:null,guide,checklist:profile.checklist,profile:profile.id,profileLabel:profile.label};
+}
+function textTokens(value){const text=String(value||'');if(!text)return 0;const cjk=(text.match(/[\u2E80-\u9FFF\uF900-\uFAFF\uFF00-\uFFEF\u3000-\u303F]/g)||[]).length;return Math.ceil(cjk+(text.length-cjk)/4);}
+const CONTINUE_PROMPT='上一条回复因长度限制被截断。请紧接着已输出内容的最后一个字继续写，不要重复已输出内容，不要重新开头，也不要解释。';
+/**
+ * 发送前按模型上下文窗口规划输入与输出预算：
+ *   · 先为目标输出保留尽量多的 Token（最高到请求的 maxTokens，至少约窗口的 50%），不再把剩余空间压到 200 多 Token；
+ *   · 历史消息只保留最近且在预算内的部分，优先保证提示词（规则+检索+问题）与正文输出；
+ *   · 提示词过长时保留开头规则与结尾内容，压缩中段；思考清单与系统消息也计入预算。
+ */
+export function fitPromptForContext(data,context=config.context,model=''){
+  const windowSize=Math.max(1024,Number(context)||config.context);
+  const requestedMax=Math.max(64,Math.min(Number(data?.maxTokens)||config.maxTokens,config.maxTokens));
+  const policy=thinkingPolicy(data,model);
+  const hint=policy.guide||(policy.enabled?'【'+policy.profileLabel+'思考清单】'+policy.checklist:'');
+  const hintTokens=hint?textTokens(hint)+2:0;
+  const systemText=typeof data?.system==='string'?data.system.trim().slice(0,2000):'';
+  const systemTokens=systemText?textTokens(systemText)+4:0;
+  const imageTokens=data?.image?900:0;
+  const margin=96;
+  const desiredOut=Math.min(requestedMax,Math.max(320,Math.floor(windowSize*0.5)));
+  const inputBudget=Math.max(320,windowSize-imageTokens-systemTokens-hintTokens-margin-desiredOut);
+  const rawHistory=Array.isArray(data?.history)?data.history.filter(item=>item&&(item.role==='user'||item.role==='assistant')&&typeof item.content==='string'&&item.content.trim()).map(item=>({role:item.role,content:item.content.slice(0,4000)})):[];
+  const historyCap=Math.floor(inputBudget*0.22);
+  const history=[];
+  let historyTokens=0;
+  for(let i=rawHistory.length-1;i>=0;i-=1){
+    const cost=textTokens(rawHistory[i].content)+6;
+    if(historyTokens+cost>historyCap)break;
+    history.unshift(rawHistory[i]);
+    historyTokens+=cost;
+  }
+  const rawPrompt=String(data?.prompt||'回答好');
+  let prompt=rawPrompt;
+  let tokens=textTokens(prompt);
+  const promptLimit=Math.max(360,inputBudget-historyTokens);
+  const trimMiddle=(value,limit)=>{
+    let out=value;
+    let count=textTokens(out);
+    for(let round=0;count>limit&&round<4;round+=1){
+      const ratio=limit/count;
+      const target=Math.max(360,Math.floor(out.length*ratio*0.96));
+      const head=Math.max(120,Math.floor(target*0.34));
+      const tail=Math.max(160,target-head-22);
+      out=out.slice(0,head)+'\n…（输入过长，已省略中间部分；请围绕保留内容作答）…\n'+out.slice(-tail);
+      count=textTokens(out);
+    }
+    return {text:out,tokens:count};
+  };
+  const trimHead=(value,limit)=>{
+    const note='\n…（其余检索材料已省略，请基于已有来源作答）…';
+    let out=value;
+    let count=textTokens(out);
+    for(let round=0;count>limit&&round<6;round+=1){
+      const ratio=Math.max(0.05,limit/count);
+      const target=Math.max(80,Math.floor(out.length*ratio*0.9));
+      out=out.slice(0,target)+note;
+      count=textTokens(out);
+    }
+    return out;
+  };
+  if(tokens>promptLimit){
+    // 优先只压缩末尾的检索材料：完整保留角色/规则/任务/问题，避免截断系统提示词中段。
+    const markers=['\n\n以下资料来自本地知识库与联网检索','\n未检索到相关资料'].map(m=>rawPrompt.lastIndexOf(m)).filter(i=>i>0).sort((a,b)=>a-b);
+    if(markers.length){
+      const prefix=rawPrompt.slice(0,markers[0]);
+      const contextBlock=rawPrompt.slice(markers[0]);
+      const prefixTokens=textTokens(prefix);
+      const room=promptLimit-prefixTokens;
+      if(room>=160){
+        prompt=prefix+trimHead(contextBlock,room);
+        tokens=textTokens(prompt);
+      }else{
+        prompt=prefix;
+        tokens=prefixTokens;
+      }
+    }
+    if(tokens>promptLimit){
+      const fittedPrompt=trimMiddle(prompt,promptLimit);
+      prompt=fittedPrompt.text;
+      tokens=fittedPrompt.tokens;
+    }
+  }
+  const inputTokens=imageTokens+systemTokens+hintTokens+historyTokens+tokens;
+  const available=Math.max(64,windowSize-inputTokens-margin);
+  const maxTokens=Math.max(64,Math.min(requestedMax,available));
+  return {...data,history,prompt,maxTokens,_fitted:{promptTokens:tokens,context:windowSize,trimmed:prompt!==rawPrompt,maxTokens,inputTokens,history:history.length}};
 }
 function llmMessages(data,model){
   const messages=[];
@@ -531,7 +722,8 @@ function llmMessages(data,model){
     messages.push({role:item.role,content:item.content.slice(0,4000)});
   }
   const policy=thinkingPolicy(data,model);
-  const content=[{type:'text',text:(data.prompt||'回答好')+(policy.guide?'\n\n'+policy.guide:'')}];
+  const thinkingHint = policy.guide || (policy.enabled ? '【' + policy.profileLabel + '思考清单】' + policy.checklist : '');
+  const content=[{type:'text',text:(data.prompt||'回答好')+(thinkingHint?'\n\n'+thinkingHint:'')}];
   if(data.image)content.push({type:'image_url',image_url:{url:'data:image/jpeg;base64,'+data.image}});
   messages.push({role:'user',content});
   return messages;
@@ -569,13 +761,28 @@ async function inferExternal(kind,data,decision){
   if(target.error)return [target.status,{error:target.error,model,routeReason:decision.reason}];
   try{
     const flags=llmFlags(data,model);
-    const result=await externalChat({
+    const messages=llmMessages(data,model);
+    let result=await externalChat({
       baseUrl:target.baseUrl,apiKey:target.apiKey,model:target.model,
-      messages:llmMessages(data,model),
+      messages,
       temperature:flags.temperature,maxTokens:flags.max_tokens,json:!!data.json,admin:target.admin,
     });
+    let answer=result.answer,finishReason=result.finishReason||'';
+    for(let round=0;round<2&&answer.trim()&&finishReason==='length';round+=1){
+      let more;
+      try{
+        more=await externalChat({
+          baseUrl:target.baseUrl,apiKey:target.apiKey,model:target.model,
+          messages:[...messages,{role:'assistant',content:answer},{role:'user',content:CONTINUE_PROMPT}],
+          temperature:flags.temperature,maxTokens:Math.min(2048,flags.max_tokens),json:false,admin:target.admin,
+        });
+      }catch(error){if(error?.name==='AbortError')throw error;break;}
+      if(!more.answer?.trim())break;
+      answer+=more.answer;
+      finishReason=more.finishReason||'';
+    }
     health[model]='就绪';
-    return [200,{answer:result.answer,model,routeReason:decision.reason}];
+    return [200,{answer,model,routeReason:decision.reason,...(result.reasoning?{reasoning:result.reasoning}:{})}];
   }catch(error){
     console.warn('[AI] 外部 API 调用失败',model,error.message);
     markFailed(model,data.user);
@@ -587,7 +794,7 @@ async function inferExternal(kind,data,decision){
     return [status,{...result,routeReason:'外部 API 与本地模型均不可用'}];
   }
 }
-async function streamExternal(kind,data,decision,onDelta,signal){
+async function streamExternal(kind,data,decision,onDelta,signal,hooks={}){
   const model=decision.model;
   const target=externalTargetFor(model,data.user);
   if(target.error)return [target.status,{error:target.error,model,routeReason:decision.reason}];
@@ -595,14 +802,30 @@ async function streamExternal(kind,data,decision,onDelta,signal){
   const delta=text=>{emitted=true;onDelta?.(text);};
   try{
     const flags=llmFlags(data,model);
+    const messages=llmMessages(data,model);
     const result=await externalChatStream({
       baseUrl:target.baseUrl,apiKey:target.apiKey,model:target.model,
-      messages:llmMessages(data,model),
+      messages,
       temperature:flags.temperature,maxTokens:flags.max_tokens,json:!!data.json,admin:target.admin,
-      signal,onDelta:delta,
+      signal,onDelta:delta,onReasoning:hooks.onReasoning,
     });
+    let answer=result.answer,finishReason=result.finishReason||'';
+    for(let round=0;round<2&&answer.trim()&&finishReason==='length';round+=1){
+      let more;
+      try{
+        more=await externalChatStream({
+          baseUrl:target.baseUrl,apiKey:target.apiKey,model:target.model,
+          messages:[...messages,{role:'assistant',content:answer},{role:'user',content:CONTINUE_PROMPT}],
+          temperature:flags.temperature,maxTokens:Math.min(2048,flags.max_tokens),json:false,admin:target.admin,
+          signal,onDelta:delta,
+        });
+      }catch(error){if(signal?.aborted||error?.name==='AbortError')throw error;break;}
+      if(!more.answer?.trim())break;
+      answer+=more.answer;
+      finishReason=more.finishReason||'';
+    }
     health[model]='就绪';
-    return [200,{answer:result.answer,model,routeReason:decision.reason}];
+    return [200,{answer,model,routeReason:decision.reason,...(result.reasoning?{reasoning:result.reasoning}:{})}];
   }catch(error){
     if(signal?.aborted||error?.name==='AbortError'){
       const stop=Error('stopped');stop.name='AbortError';throw stop;
@@ -613,23 +836,23 @@ async function streamExternal(kind,data,decision,onDelta,signal){
     if(target.personal)return [502,{error:'个人 API 调用失败：'+error.message,model,routeReason:decision.reason}];
     if(emitted)return [503,{error:'外部 API 流式输出中断：'+error.message,model,routeReason:decision.reason}];
     const fallback=localPreferredText();
-    const [status,result]=await inferStream(kind,{...data,model:fallback,_noExternal:true},onDelta,signal);
+    const [status,result]=await inferStream(kind,{...data,model:fallback,_noExternal:true},onDelta,signal,hooks);
     if(status===200)return [200,{...result,routeReason:'外部 API 调用失败，已回退本地模型'}];
     return [status,{...result,routeReason:'外部 API 与本地模型均不可用'}];
   }
 }
 /**
- * 流式生成（文本类 http 模型）：逐段回调 onDelta；signal 中止时抛 AbortError（已生成片段由回调累积）。
- * 返回 [200,{answer,model}]。
+ * 流式生成（文本类 http 模型）：逐段回调 onDelta；hooks.onReasoning 接收思考过程增量；
+ * signal 中止时抛 AbortError（已生成片段由回调累积）。返回 [200,{answer,model,reasoning?}]。
  */
-export async function inferStream(kind,data,onDelta,signal){
+export async function inferStream(kind,data,onDelta,signal,hooks={}){
   const began=Date.now();
   stats.requests++;
   let activeModel='',reason='',status=503;
   try{
     const ext=externalTarget(kind,data);
     if(ext){
-      const result=await streamExternal(kind,data,ext,onDelta,signal);
+      const result=await streamExternal(kind,data,ext,onDelta,signal,hooks);
       status=result[0];
       if(status===200){stats.success++;stats.ms+=Date.now()-began;}
       activeModel=result[1]?.model||ext.model;reason=result[1]?.routeReason||ext.reason;
@@ -642,39 +865,77 @@ export async function inferStream(kind,data,onDelta,signal){
         const decision=routeDecision(kind,data);
         const requested=decision.model;
         activeModel=requested;reason=decision.reason;
-        await start(gpu,requested,contextFor(requested,data.context));
-        const response=await fetch(gpu.base+'/v1/chat/completions',{
-          method:'POST',headers:{Authorization:'Bearer '+gpu.key,'Content-Type':'application/json'},
-          body:JSON.stringify({messages:llmMessages(data,requested),...llmFlags(data,requested),stream:true}),
-          signal,
-        });
-        if(!response.ok)throw Error('stream request '+response.status);
-        signal?.throwIfAborted();
-        const reader=response.body.getReader();
-        const decoder=new TextDecoder();
-        let buffer='',answer='',finished=false;
-        for(;;){
-          const {value,done}=await reader.read();
-          if(done)break;
-          buffer+=decoder.decode(value,{stream:true});
-          let idx;
-          while((idx=buffer.indexOf('\n'))>=0){
-            const line=buffer.slice(0,idx).trim();
-            buffer=buffer.slice(idx+1);
-            if(!line.startsWith('data:'))continue;
-            const payload=line.slice(5).trim();
-            if(payload==='[DONE]'){finished=true;continue;}
-            try{
-              const json=JSON.parse(payload);
-              const delta=json.choices?.[0]?.delta?.content;
-              if(typeof delta==='string'&&delta){answer+=delta;onDelta?.(delta);}
-            }catch{/* 非 JSON 行忽略 */}
+        const streamContext=contextFor(requested,data.context);
+        await start(gpu,requested,streamContext);
+        const fitted=fitPromptForContext(data,streamContext,requested);
+        const baseMessages=llmMessages(fitted,requested);
+        let allowReasoning=true;
+        const streamOnce=async(messages,flags)=>{
+          const response=await fetch(gpu.base+'/v1/chat/completions',{
+            method:'POST',headers:{Authorization:'Bearer '+gpu.key,'Content-Type':'application/json'},
+            body:JSON.stringify({messages,...flags,stream:true}),
+            signal,
+          });
+          if(!response.ok)throw Error('stream request '+response.status);
+          signal?.throwIfAborted();
+          const reader=response.body.getReader();
+          const decoder=new TextDecoder();
+          let buffer='',answer='',reasoning='',finished=false,finishReason='';
+          for(;;){
+            const {value,done}=await reader.read();
+            if(done)break;
+            buffer+=decoder.decode(value,{stream:true});
+            let idx;
+            while((idx=buffer.indexOf('\n'))>=0){
+              const line=buffer.slice(0,idx).trim();
+              buffer=buffer.slice(idx+1);
+              if(!line.startsWith('data:'))continue;
+              const payload=line.slice(5).trim();
+              if(payload==='[DONE]'){finished=true;continue;}
+              try{
+                const json=JSON.parse(payload);
+                const choice=json.choices?.[0];
+                const delta=streamDelta(choice?.delta);
+                if(delta.reasoning){reasoning+=delta.reasoning;if(allowReasoning)hooks.onReasoning?.(delta.reasoning);}
+                if(delta.content){answer+=delta.content;onDelta?.(delta.content);}
+                if(choice?.finish_reason)finishReason=String(choice.finish_reason);
+              }catch{/* 非 JSON 行忽略 */}
+            }
           }
+          return {answer,reasoning,finished,finishReason};
+        };
+        const first=await streamOnce(baseMessages,llmFlags(fitted,requested));
+        if(!first.finished)throw Error('推理流未完整结束或内容为空');
+        let answer=first.answer,reasoning=first.reasoning,finishReason=first.finishReason;
+        const inputTokens=fitted._fitted?.inputTokens||0;
+        // 极端情况下思考耗尽全部 Token、答案为空：关闭思考直接重答一次。
+        if(!answer.trim()&&finishReason==='length'){
+          allowReasoning=false;
+          const retryData={...fitted,thinking:'off',reasoning:false,maxTokens:Math.max(256,Math.min(fitted.maxTokens,1024))};
+          const retryFlags=llmFlags(retryData,requested);
+          delete retryFlags.reasoning_budget_tokens;retryFlags.chat_template_kwargs={enable_thinking:false};
+          const retry=await streamOnce([...baseMessages,{role:'user',content:'请直接输出最终答案，不要展示思考过程。'}],retryFlags);
+          if(retry.answer.trim()){answer=retry.answer;finishReason=retry.finishReason;}
         }
-        if(!finished||!answer.trim())throw Error('推理流未完整结束或内容为空');
+        // 输出因 max_tokens 被截断（finish_reason=length）时自动续写，最多两轮，关闭思考避免再次挤占正文预算。
+        for(let round=0;round<2&&answer.trim()&&finishReason==='length';round+=1){
+          const remaining=streamContext-inputTokens-textTokens(answer)-160;
+          if(remaining<160)break;
+          allowReasoning=false;
+          const contData={...fitted,thinking:'off',reasoning:false,maxTokens:Math.min(2048,Math.max(160,remaining))};
+          const contFlags=llmFlags(contData,requested);
+          delete contFlags.reasoning_budget_tokens;contFlags.chat_template_kwargs={enable_thinking:false};
+          let more;
+          try{more=await streamOnce([...baseMessages,{role:'assistant',content:answer},{role:'user',content:CONTINUE_PROMPT}],contFlags);}
+          catch(error){if(signal?.aborted||error?.name==='AbortError')throw error;break;}
+          if(!more.answer.trim())break;
+          answer+=more.answer;
+          finishReason=more.finishReason;
+        }
+        if(!answer.trim())throw Error('推理流未完整结束或内容为空');
         health[kind]='就绪';
         stats.success++;stats.ms+=Date.now()-began;
-        return [200,{answer,model:activeModel,context:gpu.context,thinking:thinkingPolicy(data,activeModel)}];
+        return [200,{answer,model:activeModel,context:gpu.context,thinking:thinkingPolicy(fitted,activeModel),...(reasoning?{reasoning}:{})}];
       }catch(error){
         const aborted=signal?.aborted||error?.name==='AbortError';
         if(aborted){
@@ -773,9 +1034,9 @@ async function inferWithinSlot(slot,kind,data){
     const decision=routeDecision(kind,data);
     const actual=kind==='rag'?'rag':p1Kinds.has(kind)?'p1':kind==='ocr'?'ocr':decision.model;
     activeModel=actual;reason=decision.reason;
-    let answer;
+    let generated;
     try{
-      answer=await generate(slot,actual,{...data,kind});
+      generated=await generate(slot,actual,{...data,kind});
     }catch(error){
       if(!selectableModel(actual))throw error;
       health[actual]='推理失败';
@@ -785,12 +1046,14 @@ async function inferWithinSlot(slot,kind,data){
       console.warn('[AI] 模型调用失败，尝试可用的替代模型',actual,error.message);
       activeModel=fallback;reason='备用模型';
       if(!available(fallback))throw error;
-      answer=await generate(slot,fallback,{...data,kind});
+      generated=await generate(slot,fallback,{...data,kind});
     }
+    const answer=typeof generated==='string'?generated:Array.isArray(generated)?generated:String(generated?.content??'');
+    const reasoning=typeof generated==='string'||Array.isArray(generated)?'':String(generated?.reasoning??'');
     if(activeModel===actual&&actual!==kind&&!p1Kinds.has(kind))health[actual]='就绪';
     health[kind]='就绪';
     if(!answer&&!kind.startsWith('speech'))return [422,{error:'未识别到有效内容，请裁剪图片或精简材料',model:p1Kinds.has(kind)?kind:activeModel,routeReason:reason}];
-    return [200,{answer,model:p1Kinds.has(kind)?kind:activeModel,...(isHttp(activeModel)?{context:slot.context,thinking:thinkingPolicy(data,activeModel)}:{}),routeReason:activeModel===actual?decision.reason:'备用模型'}];
+    return [200,{answer,model:p1Kinds.has(kind)?kind:activeModel,...(isHttp(activeModel)?{context:slot.context,thinking:thinkingPolicy(data,activeModel)}:{}),...(reasoning?{reasoning}:{}),routeReason:activeModel===actual?decision.reason:'备用模型'}];
   }catch(e){
     if(e.status===400){health[kind]='就绪';return [400,{error:e.message,model:p1Kinds.has(kind)?kind:activeModel,routeReason:reason}];}
     console.warn('[AI]',kind,e.message);

@@ -11,6 +11,10 @@ import { mkdir, readFile, writeFile, rename } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { onReload } from './recovery.js';
+import { createGate } from './gate.js';
+
+/* 同一用户的快速连点/多标签页并发会同时读改写同一个文件，串行化避免丢收藏或写坏临时文件。 */
+const writeGate = createGate(1);
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -74,26 +78,28 @@ export async function toggleFavorite(userId, questionId) {
   if (!userId) throw Object.assign(new Error('未登录'), { status: 401 });
   if (!questionId) throw Object.assign(new Error('缺少题号'), { status: 400 });
 
-  const all = await readAll();
-  const arr = Array.isArray(all[userId]) ? all[userId].slice() : [];
+  return writeGate.run(async () => {
+    const all = await readAll();
+    const arr = Array.isArray(all[userId]) ? all[userId].slice() : [];
 
-  const i = arr.indexOf(questionId);
-  let favorited;
-  if (i >= 0) {
-    arr.splice(i, 1);
-    favorited = false;
-  } else {
-    if (arr.length >= MAX_PER_USER) {
-      throw Object.assign(
-        new Error(`最多收藏 ${MAX_PER_USER} 道，请先取消一些`),
-        { status: 409 },
-      );
+    const i = arr.indexOf(questionId);
+    let favorited;
+    if (i >= 0) {
+      arr.splice(i, 1);
+      favorited = false;
+    } else {
+      if (arr.length >= MAX_PER_USER) {
+        throw Object.assign(
+          new Error(`最多收藏 ${MAX_PER_USER} 道，请先取消一些`),
+          { status: 409 },
+        );
+      }
+      arr.unshift(questionId);   // 最近收藏的排前面
+      favorited = true;
     }
-    arr.unshift(questionId);   // 最近收藏的排前面
-    favorited = true;
-  }
 
-  all[userId] = arr;
-  await writeAll(all);
-  return { favorited, count: arr.length };
+    all[userId] = arr;
+    await writeAll(all);
+    return { favorited, count: arr.length };
+  });
 }

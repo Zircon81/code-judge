@@ -33,31 +33,89 @@ function message(text, tone = '') {
   statusBar.textContent = text;
   statusBar.dataset.state = tone;
 }
+function setActionState(id, disabled, title) {
+  const el = $(id);
+  if (!el) return;
+  el.disabled = !!disabled;
+  if (title !== undefined) el.title = title;
+}
 function syncActionButtons() {
+  const busy = !!state.busy;
   const hasServers = state.history.length > 0;
-  const localId = state.config?.local?.id;
-  $('testAll').disabled = state.busy || !hasServers;
-  $('exportServers').disabled = state.busy || !hasServers;
-  $('clearHistory').disabled = state.busy || !hasServers;
-  $('diagCopy').disabled = state.busy || !state.diagText;
-  $('saveQr').disabled = state.busy || !state.pairCode;
-  $('copy').disabled = state.busy || !state.pairCode;
-  $('copyId').disabled = state.busy || !localId;
-  $('local').disabled = state.busy;
-  $('local').hidden = !state.config?.host || !state.config?.local;
-  $('autostartToggle').disabled = state.busy;
-  $('signaturePill').disabled = state.busy;
-  $('recheckSignature').disabled = state.busy;
-  $('trustPublisherBtn').disabled = state.busy || !state.signature?.cert_bundled || state.signature?.state === 'trusted';
-  $('savePublisher').disabled = state.busy || !state.signature?.cert_bundled;
-  $('closePlatform').disabled = state.busy;
-  $('switchPlatform').disabled = state.busy;
-  $('revealInstall').disabled = state.busy;
-  $('topQuickStart').disabled = state.busy;
-  $('quickStart').disabled = state.busy;
-  $('copyLink').disabled = state.busy || !state.pairUrl;
-  $('qrModeLink').disabled = state.busy;
-  $('qrModeCode').disabled = state.busy;
+  const host = !!state.config?.host;
+  const local = state.config?.local || null;
+  const localId = local?.id || '';
+  const service = !!state.status?.service;
+  const platformOpen = !!state.status?.platform;
+  const identity = ($('identity')?.value || '').trim();
+  const address = ($('address')?.value || '').trim();
+  const localFilled = !!local && identity.toLowerCase() === String(local.id || '').toLowerCase()
+    && address === String(local.ip || '').trim();
+  const hostHint = '仅服务器端可托管本机服务';
+  const platformBusyHint = '判题平台窗口已打开，请先关闭后再操作';
+
+  // 服务器档案与导出类
+  setActionState('testAll', busy || !hasServers, hasServers ? '并行检测全部已保存服务器的连通性与证书' : '还没有保存的服务器');
+  setActionState('exportServers', busy || !hasServers, hasServers ? '导出服务器档案 JSON 到下载目录' : '还没有保存的服务器');
+  setActionState('clearHistory', busy || !hasServers, hasServers ? '清空服务器档案（不影响当前连接）' : '还没有保存的服务器');
+
+  // 二维码与复制类
+  setActionState('saveQr', busy || !state.pairCode, state.pairCode ? '保存二维码 PNG' : '尚未生成配对二维码');
+  setActionState('copy', busy || !state.pairCode, state.pairCode ? '复制配对码' : '尚未生成配对码');
+  setActionState('copyId', busy || !localId, localId ? '复制本机服务器标识' : '当前设备没有本机服务器标识');
+  setActionState('copyLink', busy || !state.pairUrl, state.pairUrl ? '复制手机扫码链接' : '未启用手机扫码下载链接');
+
+  // 连接表单
+  setActionState('local', busy || !host || !local || platformOpen || localFilled,
+    !host ? hostHint : !local ? '当前设备没有可用的本机服务器标识' : platformOpen ? platformBusyHint : localFilled ? '当前已是本机服务器' : '切换到本机服务器并连接');
+  $('local').hidden = !host || !local;
+  setActionState('connect', busy || platformOpen, platformOpen ? '判题平台窗口已打开，请先关闭后再切换服务器' : '连接并打开判题平台');
+  setActionState('clearForm', busy || (!identity && !address), (!identity && !address) ? '输入框已为空' : '清空服务器标识与地址');
+  setActionState('import', busy || platformOpen, platformOpen ? '请先关闭判题平台窗口，再导入新的二维码' : '导入二维码图片');
+  setActionState('probe', busy, '测试服务器连通性与证书');
+
+  // 本机服务控制
+  setActionState('quickStart', busy || !host || !local || platformOpen,
+    !host ? hostHint : !local ? '当前设备没有可用的本机服务器标识' : platformOpen ? platformBusyHint : '启动（或复用）本机服务、启用手机扫码下载并打开判题平台');
+  setActionState('topQuickStart', busy || !host || !local || platformOpen,
+    !host ? hostHint : !local ? '当前设备没有可用的本机服务器标识' : platformOpen ? platformBusyHint : '启动（或复用）本机服务、启用手机扫码下载并打开判题平台');
+  setActionState('start', busy || !host || service, !host ? hostHint : service ? '本机服务已在运行' : '启动本机服务');
+  setActionState('restart', busy || !host || !service || platformOpen,
+    !host ? hostHint : !service ? '本机服务未启动，无需重启' : platformOpen ? '请先关闭判题平台窗口，保存工作后再重启服务' : '重启本机服务');
+  setActionState('stop', busy || !host || !service || platformOpen,
+    !host ? hostHint : !service ? '本机服务未运行，无需停止' : platformOpen ? '请先关闭判题平台窗口，保存工作后再停止服务' : '停止本机服务');
+  setActionState('refreshStatus', busy, '刷新本机服务状态');
+
+  // 账号、偏好与发布者信任
+  setActionState('autostartToggle', busy, '登录 Windows 后自动在托盘运行');
+  setActionState('signaturePill', busy, '查看发布者签名与信任状态');
+  setActionState('recheckSignature', busy, '重新检测程序签名');
+  setActionState('trustPublisherBtn', busy || !state.signature?.cert_bundled || state.signature?.state === 'trusted',
+    state.signature?.state === 'trusted' ? '发布者证书已受本机信任' : !state.signature?.cert_bundled ? '当前构建未内置发布者证书' : '把内嵌的发布者证书导入本机受信任存储');
+  setActionState('savePublisher', busy || !state.signature?.cert_bundled,
+    state.signature?.cert_bundled ? '导出发布者证书' : '当前构建未内置发布者证书');
+
+  // 平台窗口与其他入口
+  setActionState('switchPlatform', busy || !platformOpen, platformOpen ? '切换到判题平台窗口' : '当前没有打开的平台窗口');
+  setActionState('closePlatform', busy || !platformOpen, platformOpen ? '关闭判题平台窗口（连接器保持打开）' : '当前没有打开的平台窗口');
+  setActionState('clearWebview', busy || platformOpen, platformOpen ? platformBusyHint : '清理网页缓存（各服务器登录状态与页面缓存）');
+  setActionState('revealData', busy, '打开应用数据目录');
+  setActionState('revealInstall', busy, '打开客户端程序目录');
+  setActionState('saveCa', busy, '导出 CA 证书到下载目录');
+  setActionState('forgetPair', busy, '清除当前连接记录');
+  setActionState('offline', busy, '打开离线工作台');
+  setActionState('pastePair', busy, '从剪贴板读取配对码或服务器标识');
+
+  // 二维码模式
+  setActionState('qrModeLink', busy || !host || (platformOpen && !state.pairUrl),
+    !host ? hostHint : (platformOpen && !state.pairUrl) ? platformBusyHint : '扫码下载并配对（手机相机扫码打开下载页）');
+  setActionState('qrModeCode', busy, '仅配对码二维码');
+
+  // 服务器列表条目：平台窗口打开时不允许直接连接切换服务器
+  for (const el of document.querySelectorAll('.history-main')) {
+    el.disabled = busy || platformOpen;
+    el.title = platformOpen ? platformBusyHint : '点击连接此服务器';
+  }
 }
 function setBusy(value, label = '') {
   state.busy = value;
@@ -110,6 +168,7 @@ function fill(pair) {
   if (!pair) return;
   $('identity').value = pair.id || '';
   $('address').value = pair.ip || '';
+  if (!state.busy) syncActionButtons();
 }
 function rememberDraft() {
   try {
@@ -130,11 +189,18 @@ function restoreDraft() {
 }
 
 /* ---------------- 全屏与开机自启 ---------------- */
+function fullscreenIcon(fullscreen) {
+  const paths = fullscreen
+    ? '<path d="M9 4v5H4"/><path d="M15 4v5h5"/><path d="M15 20v-5h5"/><path d="M9 20v-5H4"/>'
+    : '<path d="M4 9h5V4"/><path d="M20 9h-5V4"/><path d="M20 15h-5v5"/><path d="M4 15h5v5"/>';
+  return '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + paths + '</svg>';
+}
 function updateFullscreenLabel() {
   const button = $('fullscreenToggle');
   if (!button) return;
-  button.textContent = state.fullscreen ? '退出全屏' : '进入全屏';
+  button.innerHTML = fullscreenIcon(state.fullscreen);
   button.title = (state.fullscreen ? '退出全屏' : '进入全屏') + '（F11）';
+  button.setAttribute('aria-label', button.title);
   button.setAttribute('aria-pressed', state.fullscreen ? 'true' : 'false');
 }
 async function refreshWindowState() {
@@ -519,6 +585,7 @@ function paintStatus(info) {
   stateEl.classList.toggle('is-ok', service);
   stateEl.classList.toggle('is-bad', !!host && !service);
   $('serviceStateText').textContent = service ? '运行中' : '未启动';
+  if (!state.busy) syncActionButtons();
 }
 async function refreshStatus() {
   try { paintStatus(await invoke('runtime_status')); }
@@ -905,14 +972,19 @@ function bind() {
   $('identity').addEventListener('input', event => {
     parseCode(event.target.value);
     rememberDraft();
+    if (!state.busy) syncActionButtons();
   });
-  $('address').addEventListener('input', rememberDraft);
+  $('address').addEventListener('input', () => {
+    rememberDraft();
+    if (!state.busy) syncActionButtons();
+  });
   $('clearForm').addEventListener('click', () => {
     $('identity').value = '';
     $('address').value = '';
     try { localStorage.removeItem(DRAFT_KEY); } catch { /* ignore */ }
     $('identity').focus();
     message('已清空输入内容。');
+    if (!state.busy) syncActionButtons();
   });
   $('local').addEventListener('click', () => {
     if (!state.config?.local) return;

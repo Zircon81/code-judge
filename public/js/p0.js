@@ -1,6 +1,7 @@
 import {askTutor,validateTutor,tutorStatus,streamTutorRequest} from './api.js';
 import {draft} from './scan-draft.js';
 import {state} from './state.js';
+import {checkModeling,extractModelingRequirement,formatModelingForPrompt} from './oop-analyze.js';
 
 export {draft};
 
@@ -61,7 +62,7 @@ export function alignPythonRefactor(answer,source,start){
   if(before&&lines[0].startsWith(before))lines[0]=lines[0].slice(before.length);
   return lines.join('\n');
 }
-export function reviewMaterial({language,title,code,userId,questionId,judgement,maxLength=4000}){
+export function reviewMaterial({language,title,code,userId,questionId,judgement,description='',maxLength=4000}){
   const evidence=judgement&&judgement.userId===userId&&judgement.questionId===questionId&&judgement.language===language&&judgement.code===code?judgement.result:null;
   let context='暂无与当前代码完全匹配的判题记录，仅进行静态评审。';
   if(evidence){
@@ -70,7 +71,13 @@ export function reviewMaterial({language,title,code,userId,questionId,judgement,
     for(const item of evidence.cases||[]){const key=labels[item.status]||item.status||'未记录';counts[key]=(counts[key]||0)+1;}
     context=(evidence.sampleOnly?'浏览器公开样例':'本次实际判题')+'：'+evidence.passed+'/'+evidence.total+' 组通过；'+Object.entries(counts).map(([k,v])=>k+' '+v).join('、')+(evidence.error?'；错误摘要：'+evidence.error:'');
   }
-  const header='语言：'+language+'\n题目：'+title+'\n判题依据：'+context+'\n代码：\n';
+  const requirement=description?extractModelingRequirement(description):'';
+  const modeling=description?checkModeling(code,language,{description,questionId}):null;
+  const modelingText=modeling&&modeling.applicable?formatModelingForPrompt(modeling,{compact:true}):'';
+  const parts=['语言：'+language,'题目：'+title,'判题依据：'+context];
+  if(requirement)parts.push('建模要求：'+requirement.slice(0,360));
+  if(modelingText)parts.push(modelingText);
+  const header=parts.join('\n')+'\n代码：\n';
   return header+code.slice(0,Math.max(0,maxLength-header.length));
 }
 export function installP0(teacher,box,allowed,getEditor){
@@ -172,7 +179,7 @@ export function installP0(teacher,box,allowed,getEditor){
       input.focus();
     };
     const review=document.createElement('button');review.type='button';review.className='tiny';review.id='reviewCodeBtn';review.textContent='评审';review.title='AI 代码评审（匹配时附带实际判题结果）';
-    review.onclick=()=>{if(!allowed())return;open('code-review');write('tutorText',reviewMaterial({language:$('langSelect').value,title:$('qTitle')?.textContent||'',code:getEditor().getValue(),userId:state.user?.id,questionId:state.questions[state.current]?.id,judgement:state.judgeReview}));input.focus();};
+    review.onclick=()=>{if(!allowed())return;open('code-review');write('tutorText',reviewMaterial({language:$('langSelect').value,title:$('qTitle')?.textContent||'',code:getEditor().getValue(),userId:state.user?.id,questionId:state.questions[state.current]?.id,judgement:state.judgeReview,description:state.questions[state.current]?.description||''}));input.focus();};
     b.after(diagnose,complexity,review);
     const syncVisibility=()=>{b.hidden=diagnose.hidden=complexity.hidden=review.hidden=true;};
     syncVisibility();
@@ -270,9 +277,9 @@ export function installP0(teacher,box,allowed,getEditor){
     if(mode==='generate'&&$('editReferenceLanguage').value!=='python')throw Error('请先切换到 Python 参考解，避免覆盖其他语言的代码。');
     let result;
     if(opts.stream&&mode!=='generate'){
-      result=await streamTutorRequest(mode,material,{onDelta:opts.onDelta,signal:opts.signal,strength:opts.strength,model:opts.model,temperature:opts.temperature,maxTokens:opts.maxTokens,context:opts.context,thinking:opts.thinking});
+      result=await streamTutorRequest(mode,material,{onDelta:opts.onDelta,onReasoning:opts.onReasoning,signal:opts.signal,strength:opts.strength,model:opts.model,temperature:opts.temperature,maxTokens:opts.maxTokens,context:opts.context,thinking:opts.thinking,trace:opts.trace,deep:opts.deep,search:opts.search,onProgress:opts.onProgress});
     }else{
-      result=await askTutor(mode,material,undefined,{strength:opts.strength,model:opts.model,temperature:opts.temperature,maxTokens:opts.maxTokens,context:opts.context,thinking:opts.thinking});
+      result=await askTutor(mode,material,undefined,{strength:opts.strength,model:opts.model,temperature:opts.temperature,maxTokens:opts.maxTokens,context:opts.context,thinking:opts.thinking,trace:opts.trace,deep:opts.deep,search:opts.search,onProgress:opts.onProgress});
     }
     if(!valid())return;
     if(['complete','refactor','translate'].includes(mode)){

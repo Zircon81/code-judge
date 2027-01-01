@@ -89,6 +89,9 @@ export function askTutor(task,material,image,extra){
   if(Number.isFinite(extra?.maxTokens))body.maxTokens=extra.maxTokens;
   if(Number.isFinite(extra?.context))body.context=extra.context;
   if(extra?.thinking)body.thinking=extra.thinking;
+  if(extra?.trace)body.trace=extra.trace;
+  if(extra?.deep)body.deep=true;
+  if(extra?.search){body.search=extra.search;}
   return request('/tutor',{method:'POST',body,timeoutMs:220000});
 }
 export const validateTutor=body=>request('/tutor-validate',{method:'POST',body,timeoutMs:180000});
@@ -106,6 +109,7 @@ export const knowledgeRequest=body=>request('/knowledge',{method:'POST',body,tim
 
 export const chatRequest=body=>request('/chat',{method:'POST',body,timeoutMs:220000});
 export const aiPrompts=body=>request('/ai-prompts',{method:'POST',body,timeoutMs:180000});
+export const aiSkills=()=>request('/ai-skills',{timeoutMs:30000});
 export const adminAIUsage=()=>request('/admin/ai-usage',{timeoutMs:60000});
 export const adminAIDashboard=()=>request('/admin/ai-dashboard',{timeoutMs:30000});
 export const adminAIEvalBatches=(params={})=>{
@@ -148,6 +152,16 @@ async function readEventStream(res,onEvent){
   }
   return {fallback:null};
 }
+/** 带令牌的请求收到 401：通知界面会话失效（登录/注册与安全遥测除外）。 */
+function notifyUnauthorized(pathname, data) {
+  try {
+    if (typeof window === 'undefined') return;
+    window.dispatchEvent(new CustomEvent('pyexam:unauthorized', {
+      detail: { message: data?.error || '', pathname },
+    }));
+  } catch { /* 非浏览器环境忽略 */ }
+}
+
 /* 弱网与离线：所有请求共用的状态判断与慢请求事件。 */
 const isOffline = () => typeof navigator !== 'undefined' && navigator.onLine === false;
 function offlineError() {
@@ -167,7 +181,7 @@ if (typeof window !== 'undefined' && typeof navigator !== 'undefined') {
   window.addEventListener('online', notify);
   window.addEventListener('offline', notify);
 }
-async function streamFetch(pathname,body,{onDelta,onStart,onProgress,signal}={}){
+async function streamFetch(pathname,body,{onDelta,onReasoning,onStart,onProgress,signal}={}){
   if (isOffline()) { document.dispatchEvent(new Event('ai-usage-change')); throw offlineError(); }
   let slowTimer = announceSlow(pathname, 'POST');
   const clearSlow = () => { if (slowTimer) { slowTimer(); slowTimer = null; } };
@@ -181,12 +195,17 @@ async function streamFetch(pathname,body,{onDelta,onStart,onProgress,signal}={})
       if (isOffline()) throw offlineError();
       throw Object.assign(new Error('无法连接服务器，请检查网络或服务状态后重试'), { status: 0, offline: false, data: null });
     }
-    if(!res.ok){const data=await res.json().catch(()=>null);throw Error(data?.error||('HTTP '+res.status));}
+    if(!res.ok){
+      const data=await res.json().catch(()=>null);
+      if(res.status===401&&token)notifyUnauthorized(pathname,data);
+      throw Object.assign(Error(data?.error||('HTTP '+res.status)),{status:res.status,data});
+    }
     let final=null,error='';
     const {fallback}=await readEventStream(res,event=>{
       if(event.type==='start')onStart?.(event);
       else if(event.type==='progress')onProgress?.(event);
       else if(event.type==='delta'){clearSlow();onDelta?.(event.text||'');}
+      else if(event.type==='reasoning'){clearSlow();onReasoning?.(event.text||'');}
       else if(event.type==='done'){clearSlow();final=event;}
       else if(event.type==='error'){clearSlow();error=event.error||'生成失败';}
     });
@@ -199,15 +218,15 @@ async function streamFetch(pathname,body,{onDelta,onStart,onProgress,signal}={})
 /** 流式多轮对话：返回 done 事件数据（含 chat / answer / model）。 */
 export const streamChatRequest=(body,handlers)=>streamFetch('/chat-stream',body,handlers);
 /** 流式助教单次生成：返回 done 事件数据（含 answer / model）。 */
-export const streamTutorRequest=(task,material,{strength,model,temperature,maxTokens,context,thinking,onDelta,signal}={})=>streamFetch('/tutor',{
+export const streamTutorRequest=(task,material,{strength,model,temperature,maxTokens,context,thinking,trace,deep,search,onProgress,onDelta,onReasoning,signal}={})=>streamFetch('/tutor',{
   task,material,stream:true,
   ...(strength?{strength}:{}),
   ...(model&&model!=='auto'?{model}:{}),
   ...(Number.isFinite(temperature)?{temperature}:{}),
   ...(Number.isFinite(maxTokens)?{maxTokens}:{}),
   ...(Number.isFinite(context)?{context}:{}),
-  ...(thinking?{thinking}:{}),
-},{onDelta,signal});
+  ...(thinking?{thinking}:{}),trace,deep,search,
+},{onDelta,onReasoning,onProgress,signal});
 
 async function request(pathname, { method = 'GET', body, headers, signal, timeoutMs = 15000 } = {}) {
   if (isOffline() && pathname !== '/health') throw offlineError();
@@ -308,6 +327,14 @@ async function request(pathname, { method = 'GET', body, headers, signal, timeou
       const msg = [data?.error || 'HTTP ' + res.status, data?.hint]
         .filter(Boolean)
         .join(' · ');
+      /*
+       * 会话在使用中途失效（被管理员下线、改密、会话漂移或过期）：
+       * 统一通知界面回到登录页说明原因，而不是让每个操作各自报「请先登录」。
+       * 登录/注册本身以及安全遥测的 401 属于业务结果，交给调用方处理。
+       */
+      if (res.status === 401 && token && !pathname.startsWith('/auth/') && pathname !== '/security/telemetry') {
+        notifyUnauthorized(pathname, data);
+      }
       throw Object.assign(new Error(msg), { status: res.status, data });
     }
     return data;
@@ -419,6 +446,26 @@ export function getNotes() {
  */
 export function saveNote(opts = {}) {
   return request('/notes', { method: 'POST', body: opts, timeoutMs: 5000 });
+}
+
+/**
+ * 页面关闭/隐藏时把待保存的笔记立即发出。
+ * 走原生 fetch 的 keepalive，页面卸载后请求仍会被浏览器送出；
+ * 不带信封加密（服务端兼容明文 JSON），避免关页时异步握手来不及完成。
+ */
+export function saveNoteKeepalive(questionId, note, solution = '') {
+  try {
+    if (typeof fetch !== 'function') return false;
+    const token = getToken();
+    if (!token) return false;
+    fetch(CONFIG.apiBase + '/notes', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
+      body: JSON.stringify({ questionId, note, solution }),
+      keepalive: true,
+    }).catch(() => null);
+    return true;
+  } catch { return false; }
 }
 
 /** 收藏的题号列表。 */
@@ -579,6 +626,26 @@ export function putDraft(questionId, lang, code, stdin = '') {
   });
 }
 
+/**
+ * 页面隐藏或关闭时把待推送的草稿立刻发出去。
+ * 走原生 fetch 的 keepalive，页面卸载后请求仍会被浏览器送出；
+ * 不带信封加密（服务端兼容明文 JSON），避免关页时异步握手来不及完成。
+ */
+export function putDraftKeepalive(questionId, lang, code, stdin = '') {
+  try {
+    if (typeof fetch !== 'function') return false;
+    const token = getToken();
+    if (!token) return false;
+    fetch(CONFIG.apiBase + '/drafts', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
+      body: JSON.stringify({ questionId, lang, code, stdin }),
+      keepalive: true,
+    }).catch(() => null);
+    return true;
+  } catch { return false; }
+}
+
 /** 单条记录，含源码。列表接口不带源码，避免一次拉几百 KB。 */
 export function getSubmission(id) {
   return request('/submissions/' + encodeURIComponent(id), { timeoutMs: 5000 });
@@ -617,9 +684,15 @@ export function getMe() {
   return request('/auth/me', { timeoutMs: 4000 });
 }
 
-export async function login(username, password, newPassword, remember = false) {
+export async function login(username, password, newPassword, remember = false, challenge = null, signals = null) {
   const body = { username, password, newPassword };
   if (remember) body.remember = true;
+  if (challenge && challenge.token) {
+    body.challengeToken = challenge.token;
+    body.challengeAnswer = challenge.answer == null ? '' : String(challenge.answer);
+  }
+  /* 客户端环境信号：服务端用于操控检测（自动化/合成事件）与远程环境检测 */
+  if (signals) body.clientSignals = signals;
   const result = await request('/auth/login', {
     method: 'POST',
     body,
@@ -636,9 +709,10 @@ export async function login(username, password, newPassword, remember = false) {
  * @param {string} password
  * @param {string} [nickname] 展示名；留空则由服务端回退成用户名
  */
-export async function register(username, password, nickname = '', remember = false) {
+export async function register(username, password, nickname = '', remember = false, signals = null) {
   const body = { username, password, nickname };
   if (remember) body.remember = true;
+  if (signals) body.clientSignals = signals;
   const result = await request('/auth/register', {
     method: 'POST',
     body,
@@ -646,6 +720,11 @@ export async function register(username, password, nickname = '', remember = fal
   });
   if (result && result.token) setToken(result.token, remember === true);
   return result;
+}
+
+/** 登录后环境遥测：上报操控/远程检测信号，命中高风险时服务端会撤销会话并返回 403。 */
+export function securityTelemetry(body) {
+  return request('/security/telemetry', { method: 'POST', body, timeoutMs: 8000 });
 }
 
 export async function logout() {
@@ -897,7 +976,11 @@ async function downloadCsv(pathname, filename, timeoutMs = 15000) {
     });
     if (!res.ok) {
       const text = await res.text().catch(() => '');
-      throw new Error(text || 'HTTP ' + res.status);
+      let data = null;
+      try { data = text ? JSON.parse(text) : null; } catch { data = null; }
+      if (res.status === 401 && token) notifyUnauthorized(pathname, data);
+      /* 服务端错误是 JSON，直接把整段 JSON 丢给学生看不懂，优先取 error 字段 */
+      throw new Error(data?.error || data?.message || text || 'HTTP ' + res.status);
     }
     const blob = await res.blob();
     const url = URL.createObjectURL(blob);
@@ -941,6 +1024,26 @@ export function adminLeaderboard(classId = '') {
 /** 某场考试的全体成绩（管理员）。 */
 export function adminExamResults(examId) {
   return request('/admin/exams/' + encodeURIComponent(examId) + '/results', { timeoutMs: 8000 });
+}
+
+/** 管理员拉取某位考生的最近一帧界面投屏（返回 Blob；无画面时返回 null）。 */
+export async function adminExamScreen(examId, uid, stamp = 0) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 8000);
+  try {
+    const token = getToken();
+    const res = await fetch(CONFIG.apiBase + '/admin/exams/' + encodeURIComponent(examId) + '/screen?'
+      + new URLSearchParams({ uid: String(uid || ''), t: String(stamp || 0) }), {
+      headers: token ? { Authorization: 'Bearer ' + token } : undefined,
+      signal: controller.signal,
+      cache: 'no-store',
+    });
+    if (res.status === 404) return null;
+    if (!res.ok) throw new Error('读取投屏画面失败（HTTP ' + res.status + '）');
+    return await res.blob();
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 /**
@@ -1155,6 +1258,15 @@ export function submitAssignment(id) {
   });
 }
 
+/** 回写「这条截止提醒已经提示过」，让服务端定时推送不再重复发同一档位。 */
+export function markAssignmentReminded(id, stage) {
+  return request('/assignments/' + encodeURIComponent(id) + '/reminded', {
+    method: 'POST',
+    body: { stage },
+    timeoutMs: 8000,
+  });
+}
+
 /* 管理端 */
 
 export function adminAssignments() {
@@ -1182,6 +1294,22 @@ export function adminDeleteAssignment(id) {
     method: 'DELETE',
     timeoutMs: 15000,
   });
+}
+
+/**
+ * 安全中心（管理员）：封禁 IP、锁定账号、白名单、近期安全事件与统计。
+ */
+export function adminSecurity() {
+  return request('/admin/security', { timeoutMs: 8000 });
+}
+
+export function adminSecurityAction(body) {
+  return request('/admin/security', { method: 'POST', body, timeoutMs: 8000 });
+}
+
+/** 查询任意 IP 的精确归属、网络类型与代理迹象（管理员）。 */
+export function adminSecurityLookup(ip) {
+  return request('/admin/security/lookup?ip=' + encodeURIComponent(ip), { timeoutMs: 8000 });
 }
 
 /**
@@ -1321,6 +1449,39 @@ export function reportViolation(questionId, kind, examId) {
     body: { questionId, kind, examId },
     timeoutMs: 5000,
   });
+}
+/** 考试在线心跳：只上报在线/进入/全屏/当前题/无操作时长，不上报输入内容。 */
+export function reportPresence(body) {
+  return request('/exam/presence', { method: 'POST', body, timeoutMs: 5000 });
+}
+
+/** 学生端上传一帧界面投屏（JPEG 二进制直传，不走 JSON 信封/Base64）。 */
+export async function uploadExamScreen({ examId, sessionId, blob, width = 0, height = 0 }) {
+  if (!blob || !blob.size) return null;
+  const token = getToken();
+  if (!token) return null;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 6000);
+  try {
+    const query = new URLSearchParams({
+      examId: String(examId || ''),
+      sessionId: String(sessionId || ''),
+      w: String(width || 0),
+      h: String(height || 0),
+    });
+    const res = await fetch(CONFIG.apiBase + '/exam/screen?' + query, {
+      method: 'POST',
+      headers: { 'Content-Type': 'image/jpeg', Authorization: 'Bearer ' + token },
+      body: blob,
+      signal: controller.signal,
+    });
+    if (!res.ok) return null;
+    return await res.json().catch(() => ({ ok: true }));
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 /**

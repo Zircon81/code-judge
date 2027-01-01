@@ -96,15 +96,19 @@ export function normalize(text) {
 }
 
 /**
- * 从 Python traceback 里取出出错行号，用于在编辑器里标红。
+ * 从报错信息里取出出错行号，用于在编辑器里标红。
  *
- * 服务端把代码写到临时目录再执行，traceback 里的文件名是
- * `/tmp/pyexam-xxxx/main.py` 这样的绝对路径；浏览器内 Pyodide 用的则是 `main.py`。
- * 所以中间部分必须允许任意前缀，只锚定结尾的 main.py。
+ * Python：traceback 里的 `/tmp/pyexam-xxxx/main.py` 或 `main.py`，
+ * 中间部分必须允许任意前缀，只锚定结尾的 main.py。
+ * C/C++：gcc / clang 的 `main.cpp:12:5: error: ...`（可有目录前缀，Windows 盘符也带冒号）。
+ * 只匹配 `error:`，`warning:` 不标红。取不到返回 0。
  */
 export function extractErrorLine(stderr) {
-  const m = /File "[^"]*main\.py", line (\d+)/.exec(String(stderr || ''));
-  return m ? Number(m[1]) : 0;
+  const text = String(stderr || '');
+  const py = /File "[^"]*main\.py", line (\d+)/.exec(text);
+  if (py) return Number(py[1]);
+  const cc = /(?:^|[\r\n])[^\r\n]*\bmain\.(?:c|cc|cpp|cxx):(\d+)(?::\d+)?:\s*(?:fatal\s+)?error:/.exec(text);
+  return cc ? Number(cc[1]) : 0;
 }
 
 /**
@@ -121,7 +125,6 @@ export async function runOnce(code, stdin, runner, language = 'python', examMode
       console.warn('[judge] 服务端试运行失败，回退浏览器内执行：', err.message);
     }
   }
-  signal?.throwIfAborted();
   if (examMode) throw new Error('考试模式下必须连接判题服务');
   // C/C++ 换 Clang 的 wasm 版；Python 用原来的 Pyodide
   const activeRunner = language === 'python' ? runner : getClangRunner();

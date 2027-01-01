@@ -78,7 +78,7 @@ for (const target of targets) {
 
 /* ---------------- 3. 桌面端 ---------------- */
 const tauri = JSON.parse(read('desktop/tauri.conf.json'));
-check('桌面端版本 0.10.8', tauri.version === '0.10.8' && read('desktop/Cargo.toml').includes('version = "0.10.8"'));
+check('桌面端版本 0.10.10', tauri.version === '0.10.10' && read('desktop/Cargo.toml').includes('version = "0.10.10"'));
 check('桌面主窗口默认全屏启动', tauri.app?.windows?.[0]?.fullscreen === true);
 check('NSIS 安装器禁止降级覆盖（allowDowngrades=false）', tauri.bundle?.windows?.allowDowngrades === false);
 check('桌面程序与安装器使用发布者证书自动签名（signCommand + signtool）',
@@ -362,6 +362,26 @@ const deskMain = read('desktop/src/main.rs');
 const deskBuild = read('desktop/build.rs');
 const deskTray = read('desktop/src/tray.rs');
 const deskAutostart = read('desktop/src/autostart.rs');
+const deskChrome = read('desktop/ui/desktop-chrome.js');
+const capsRemote = JSON.parse(read('desktop/capabilities/platform-remote.json'));
+check('桌面平台/离线窗口注入全屏悬浮按钮与 F11 快捷键（Shadow DOM 隔离）',
+  ['cj-desktop-fullscreen', '退出全屏', '进入全屏', 'isFullscreen', 'setFullscreen', 'F11', 'attachShadow', 'getCurrentWindow'].every(token => deskChrome.includes(token))
+  && (deskMain.match(/initialization_script\(include_str!\("\.\.\/ui\/desktop-chrome\.js"\)\)/g) || []).length >= 2
+  && caps.permissions.includes('core:window:allow-is-fullscreen')
+  && capsRemote.windows.includes('platform')
+  && capsRemote.permissions.includes('core:window:allow-set-fullscreen')
+  && capsRemote.permissions.includes('core:window:allow-is-fullscreen')
+  && capsRemote.remote && Array.isArray(capsRemote.remote.urls)
+  && capsRemote.remote.urls.some(url => url.startsWith('https://code-judge.com')));
+check('连接器全屏按钮为紧凑图标按钮，悬浮控件为图标按钮并保留无障碍提示',
+  deskHtml.includes('icon-only-btn') && deskHtml.includes('id="fullscreenToggle"') && deskJs.includes('function fullscreenIcon')
+  && deskChrome.includes('width: 38px') && deskChrome.includes('aria-label') && !deskChrome.includes('进入全屏</span>')
+  && deskHtml.includes('右下角的悬浮图标按钮') && deskHtml.includes('F11'));
+check('连接器按钮按服务/平台状态智能禁用（启动/重启/停止/一键启动/清理缓存/连接等）',
+  deskJs.includes('function setActionState') && deskJs.includes('platformOpen')
+  && ['quickStart', 'start', 'restart', 'stop', 'refreshStatus', 'clearWebview', 'connect', 'clearForm'].every(id => deskJs.includes("'" + id + "'"))
+  && deskJs.includes('本机服务已在运行') && deskJs.includes('本机服务未启动，无需重启') && deskJs.includes('本机服务未运行，无需停止')
+  && deskJs.includes('请先关闭判题平台窗口，保存工作后再停止服务'));
 check('桌面 UI 包含离线工作台与 CA 导出入口',
   deskHtml.includes('id="offline"') && deskHtml.includes('id="saveCa"')
   && deskJs.includes("invoke('open_offline')") && deskJs.includes("invoke('save_ca')"));
@@ -470,23 +490,23 @@ check('二维码内容按钮始终可点击（缺少下载端口时自动重启�
   && deskJs.includes("await restartForDownload()") && deskCss.includes('grid-template-columns: repeat(2, minmax(0, 1fr))'));
 check('桌面构建产物包含内置 CA 证书（DER）',
   existsSync(join(ROOT, 'desktop/ui/judge_ca.cer')) && size('desktop/ui/judge_ca.cer') > 64 && readBuf('desktop/ui/judge_ca.cer')[0] === 0x30);
-check('桌面客户端可执行文件存在（v0.10.8 构建产物）',
+check('桌面客户端可执行文件存在（v0.10.10 构建产物）',
   existsSync(join(ROOT, 'desktop/target/release/code-judge-desktop.exe')) && size('desktop/target/release/code-judge-desktop.exe') > 1_000_000);
-const setupRel = 'desktop/target/release/bundle/nsis/Code Judge_0.10.8_x64-setup.exe';
+const setupRel = 'desktop/target/release/bundle/nsis/Code Judge_0.10.10_x64-setup.exe';
 check('桌面可执行文件与安装包已嵌入 Authenticode 发布者签名（Zircon81 Code Judge）',
   readBuf('desktop/target/release/code-judge-desktop.exe').includes(Buffer.from('Zircon81 Code Judge', 'latin1'))
   && existsSync(join(ROOT, setupRel)) && readBuf(setupRel).includes(Buffer.from('Zircon81 Code Judge', 'latin1'))
   && existsSync(join(ROOT, 'desktop/target/release/bundle/nsis/SHA256SUMS.txt'))
   && read('desktop/target/release/bundle/nsis/SHA256SUMS.txt').includes('code-judge-desktop.exe')
-  && read('desktop/target/release/bundle/nsis/SHA256SUMS.txt').includes('Code Judge_0.10.8_x64-setup.exe')
+  && read('desktop/target/release/bundle/nsis/SHA256SUMS.txt').includes('Code Judge_0.10.10_x64-setup.exe')
   && (() => {
     const release = JSON.parse(read('desktop/target/release/bundle/nsis/RELEASE.json'));
-    return release.version === '0.10.8'
+    return release.version === '0.10.10'
       && Array.isArray(release.artifacts) && release.artifacts.length >= 2
       && release.artifacts.every(item => item.bytes > 0 && /^[0-9a-f]{64}$/.test(item.sha256) && item.authenticode === 'Valid')
       && release.branding?.header?.includes('600x228') && release.branding?.sidebar?.includes('656x1256');
   })()
-  && readBuf('快捷方式/桌面安装包.lnk').includes(Buffer.from('Code Judge_0.10.8_x64-setup.exe', 'utf16le')));
+  && readBuf('快捷方式/桌面安装包.lnk').includes(Buffer.from('Code Judge_0.10.10_x64-setup.exe', 'utf16le')));
 
 /* ---------------- 4. Android ---------------- */
 const manifest = read('mobile/android/app/src/main/AndroidManifest.xml');

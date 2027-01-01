@@ -95,6 +95,18 @@ try {
   /* ② 权限与题库 / 判题 / 学习域 */
   await expect('/api/admin/overview', { token: S }, 403, { error: '需要管理员权限' });
   await expect('/api/admin/unknown', { token: A }, 404, { error: '未知的管理接口' });
+  await expect('/api/admin/security', {}, 401, { error: '请先登录' });
+  await expect('/api/admin/security', { token: S }, 403, { error: '需要管理员权限' });
+  await expect('/api/admin/security', { token: A }, 200, { test: res => res.data && Array.isArray(res.data.blockedIps) && Array.isArray(res.data.lockedAccounts) && Array.isArray(res.data.events) && typeof res.data.stats?.events24h === 'number' });
+  await expect('/api/admin/security', { method: 'POST', body: { action: 'ban-ip', ip: 'not-an-ip' }, token: A }, 400, { error: 'IP 地址格式不正确' });
+  await expect('/api/admin/security', { method: 'POST', body: { action: 'ban-ip', ip: '127.0.0.1', minutes: 5 }, token: A }, 400, { error: '本机回环地址不参与 IP 封禁' });
+  await expect('/api/admin/security', { method: 'POST', body: { action: 'clear-events' }, token: A }, 200, { test: res => res.data?.ok === true && Array.isArray(res.data?.snapshot?.events) });
+  await expect('/api/admin/security/lookup?ip=8.8.8.8', { token: A }, 200, { test: res => res.data?.ip === '8.8.8.8' && res.data?.network?.type === 'datacenter' });
+  await expect('/api/admin/security/lookup?ip=not-an-ip', { token: A }, 400, { error: 'IP 地址格式不正确' });
+  await expect('/api/admin/security', { method: 'POST', body: { action: 'set-policy', strictness: 'strict' }, token: A }, 200, { test: res => res.data?.policy?.strictness === 'strict' && res.data?.snapshot?.policy?.effective?.challengeScore === 30 });
+  await expect('/api/admin/security', { method: 'POST', body: { action: 'set-policy', strictness: 'standard' }, token: A }, 200, { test: res => res.data?.snapshot?.policy?.strictness === 'standard' && res.data?.snapshot?.policy?.effective?.challengeScore === 45 });
+  await expect('/api/security/telemetry', { method: 'POST', body: {} }, 401, { error: '请先登录' });
+  await expect('/api/security/telemetry', { method: 'POST', body: { signals: { webdriver: false } }, token: S }, 200, { test: res => res.data?.ok === true });
   const questions = await expect('/api/questions', { token: S }, 200, { test: r => Array.isArray(r.data) && r.data.length > 0 });
   await expect('/api/questions', { method: 'HEAD', token: S }, 200);
   const qid = questions.data[0].id;

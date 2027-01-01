@@ -6,7 +6,7 @@
  * 用法：node tools/check-ai-studio.js
  */
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
@@ -165,5 +165,56 @@ assert.equal(migrated.items[0].text, '旧版学习偏好：喜欢图示讲解');
 assert.equal(migrated.items[0].source, 'legacy');
 assert.ok((await memoryBlock({ id: 'u-legacy', role: 'student' })).text.includes('图示讲解'));
 
+const studioSource = readFileSync('public/js/ai-studio.js', 'utf8');
+assert.ok(studioSource.includes('studioSkillsBtn') && studioSource.includes('showSkillsPanel') && studioSource.includes('aiSkills()'), 'AI 工作台应提供技能库入口与面板');
+const apiSource = readFileSync('public/js/api.js', 'utf8');
+assert.ok(apiSource.includes('export const aiSkills=') && apiSource.includes("'/ai-skills'"), '应封装技能库目录接口');
+const aiRouteSource = readFileSync('server/routes/ai.js', 'utf8');
+assert.ok(aiRouteSource.includes("route==='ai-skills'") && aiRouteSource.includes('skillCatalog'), '应提供只读技能库目录接口');
+const studioCss = readFileSync('public/css/ai-studio.css', 'utf8');
+assert.ok(studioCss.includes('.studio-skill-group') && studioCss.includes('.studio-skill-kind'), '技能库面板应有对应样式');
+
+/* ⑨ 学情画像：派生统计、注入门控与面板/上下文接线 */
+const { insightsFor, insightBlock, invalidateInsights } = await import('../server/ai-insight.js');
+const nowTs = Date.now();
+fsAtTop.writeFileSync(path.join(dir, 'submissions.json'), JSON.stringify([
+  { id: 'i1', ts: nowTs - 1000, userId: 'u-studio', questionId: 'b01', passed: 10, total: 10, all: true, score: 100, ms: 100, code: '', codeLength: 0, codeTruncated: false, codeHash: '', scope: 'practice' },
+  { id: 'i2', ts: nowTs - 2000, userId: 'u-studio', questionId: 'dp01', passed: 3, total: 10, all: false, score: 30, ms: 120, code: '', codeLength: 0, codeTruncated: false, codeHash: '', scope: 'practice' },
+  { id: 'i3', ts: nowTs - 3000, userId: 'u-studio', questionId: 'dp02', passed: 4, total: 10, all: false, score: 40, ms: 130, code: '', codeLength: 0, codeTruncated: false, codeHash: '', scope: 'practice' },
+  { id: 'i4', ts: nowTs - 4000, userId: 'u-studio', questionId: 'dp01', passed: 6, total: 10, all: false, score: 60, ms: 140, code: '', codeLength: 0, codeTruncated: false, codeHash: '', scope: 'practice' },
+]), 'utf8');
+invalidateInsights('u-studio');
+const insights = await insightsFor(student);
+assert.equal(insights.enabled, true, '学情画像应默认启用');
+assert.ok(insights.items.some(item => item.key === 'overall'), '学情画像应包含累计练习量');
+assert.ok(insights.items.some(item => item.key === 'weak' && item.text.includes('动态规划')), '学情画像应识别出薄弱专题（动态规划）');
+assert.ok(insights.items.some(item => item.key === 'recent'), '学情画像应包含近期活跃度');
+const cachedInsights = await insightsFor(student);
+assert.equal(cachedInsights.computedAt, insights.computedAt, '重复读取学情画像应命中缓存');
+await new Promise(resolve => setTimeout(resolve, 10));
+const refreshedInsights = await insightsFor(student, { refresh: true });
+assert.ok(refreshedInsights.computedAt > insights.computedAt, 'refresh=true 应绕过缓存重新统计');
+const storeText = readFileSync('server/store.js', 'utf8');
+const reviewText = readFileSync('server/review.js', 'utf8');
+assert.ok(storeText.includes('dropInsightsCache') && reviewText.includes('invalidateInsights'), '提交/删除提交/修改错因后应使学情画像缓存失效');
+const insightText = await insightBlock(student);
+assert.ok(insightText.text.includes('学情画像') && insightText.text.includes('薄弱专题'), '注入块应包含画像标题与薄弱专题');
+assert.ok(insightText.count >= 3, '画像应包含至少三条结论');
+const studioCtx = await collectContext(student, { include: ['memory', 'mastery'], task: 'free', questionText: '讲解BFS' });
+assert.ok(studioCtx.text.includes('学情画像') && studioCtx.blocks.some(text => text.includes('薄弱专题')), '上下文包应注入学情画像文本');
+assert.ok(studioCtx.items.some(item => item.key === 'insight' && item.included), '上下文标签应包含学情画像');
+await saveMemory(student, { enabled: false });
+invalidateInsights('u-studio');
+assert.equal((await insightBlock(student)).text, '', '关闭记忆与偏好后不应注入学情画像');
+assert.equal((await insightsFor(student)).enabled, false, '关闭后画像查询应返回停用态');
+await saveMemory(student, { enabled: true });
+invalidateInsights('u-studio');
+const aiRouteText = readFileSync('server/routes/ai.js', 'utf8');
+assert.ok(aiRouteText.includes("action==='insights'") && aiRouteText.includes('insightsFor'), 'ai-memory 路由应提供学情画像查询');
+const packText = readFileSync('server/ai-context-pack.js', 'utf8');
+assert.ok(packText.includes('insightBlock') && packText.includes("key: 'insight'"), '上下文包应接入学情画像注入');
+assert.ok(studioSource.includes("action: 'insights'") && studioSource.includes("refresh: true") && studioSource.includes('学情画像'), '学习记忆面板应展示学情画像并支持强制重新统计');
+assert.ok(aiRouteText.includes('refresh:body?.refresh===true'), 'ai-memory 路由应传递 refresh 参数');
+
 rmSync(dir, { recursive: true, force: true });
-console.log('AI 工作台回归通过：页面清洗 7 项、上下文预览 7 项、裁剪与白名单 4 项、任务校验 7 项、配额回合 2 项、模型路由与默认配置、记忆与偏好 18 项');
+console.log('AI 工作台回归通过：页面清洗 7 项、上下文预览 7 项、裁剪与白名单 4 项、任务校验 7 项、配额回合 2 项、模型路由与默认配置、记忆与偏好 18 项、技能库接线 4 项、学情画像 13 项');

@@ -103,7 +103,12 @@ try {
   await page2.goto(BASE + '/', { waitUntil: 'domcontentloaded' });
   await sleep(600);
   // 先退出当前会话（cookie 是共享的），再用新账号
-  await page.evaluate(async () => { await fetch('/api/auth/logout', { method: 'POST' }); });
+  /* 服务端以 Authorization 令牌鉴权：退出时带上当前令牌，并清掉共享的「记住我」令牌 */
+  await page.evaluate(async () => {
+    const token = sessionStorage.getItem('pyexam_token') || localStorage.getItem('pyexam_remember') || '';
+    await fetch('/api/auth/logout', { method: 'POST', headers: token ? { Authorization: 'Bearer ' + token } : {} });
+    try { sessionStorage.removeItem('pyexam_token'); localStorage.removeItem('pyexam_remember'); } catch { /* ignore */ }
+  });
   await page2.goto(BASE + '/', { waitUntil: 'domcontentloaded' });
   await sleep(900);
 

@@ -28,7 +28,7 @@ export function createRunner({ onStatus } = {}) {
     if (ready && worker) return;
     if (loading) return loading;
 
-    loading = new Promise((resolve, reject) => {
+    const task = new Promise((resolve, reject) => {
       let settled = false;
       const fail = message => {
         if (settled) return;
@@ -72,7 +72,15 @@ export function createRunner({ onStatus } = {}) {
       }
     });
 
-    return loading;
+    loading = task;
+    /*
+     * 失败后必须复位 loading，否则会永远停在 rejected Promise 上 ——
+     * 后续每次运行都直接复用这次失败，必须刷新页面才能重试。
+     * 与 C/C++ 加载器同样在 then 里按引用清理，兼容构造 Worker 时同步抛错的情形。
+     */
+    const clear = () => { if (loading === task) loading = null; };
+    task.then(clear, clear);
+    return task;
   }
 
   async function run(code, stdin) {
@@ -148,41 +156,53 @@ export function createClangRunner({ onStatus, onProgress } = {}) {
     if (ready && worker) return;
     if (loading) return loading;
 
-    loading = new Promise((resolve, reject) => {
+    const loadTask = new Promise((resolve, reject) => {
       let settled = false;
+      let timer = null;
 
-      const finish = (fn, arg) => {
+      /*
+       * 加载失败（下载中断、超时、worker 起不来）必须复位状态并终止旧 worker。
+       * 之前 loading 永远停在 rejected Promise 上：之后每次运行都直接复用同一失败结果，
+       * 必须刷新整个页面才能重试。
+       */
+      const abortLoad = error => {
         if (settled) return;
         settled = true;
-        fn(arg);
+        if (timer) clearTimeout(timer);
+        const dead = worker;
+        worker = null;
+        ready = false;
+        try { dead?.terminate(); } catch { /* 忽略 */ }
+        reject(error);
       };
 
       try {
         // module 类型：worker 里要用 import()，普通 worker 不支持
         worker = new Worker('worker/clang-worker.js', { type: 'module' });
       } catch (err) {
-        finish(reject, err);
+        abortLoad(err);
         return;
       }
 
-      const timer = setTimeout(() => {
-        finish(reject, new Error('C/C++ 工具链加载超时（首次需要下载约 100 MB）'));
+      timer = setTimeout(() => {
+        abortLoad(new Error('C/C++ 工具链加载超时（首次需要下载约 100 MB）'));
       }, 180000);
 
       worker.onmessage = event => {
+        if (settled) return;
         const data = event.data || {};
 
         if (data.type === 'ready') {
+          settled = true;
           clearTimeout(timer);
           ready = true;
           notify('C/C++ 工具链已就绪', 'ok');
-          finish(resolve);
+          resolve();
           return;
         }
 
         if (data.type === 'error') {
-          clearTimeout(timer);
-          finish(reject, new Error(data.message || '工具链加载失败'));
+          abortLoad(new Error(data.message || '工具链加载失败'));
           return;
         }
 
@@ -201,15 +221,17 @@ export function createClangRunner({ onStatus, onProgress } = {}) {
       };
 
       worker.onerror = err => {
-        clearTimeout(timer);
-        finish(reject, new Error('C/C++ 执行线程出错：' + (err.message || '未知')));
+        abortLoad(new Error('C/C++ 执行线程出错：' + ((err && err.message) || '未知')));
       };
 
       notify('正在加载 C/C++ 工具链（首次约 100 MB）…', 'busy');
-      worker.postMessage({ action: 'init' });
+      try { worker.postMessage({ action: 'init' }); } catch (err) { abortLoad(err); }
     });
 
-    return loading;
+    loading = loadTask;
+    const clear = () => { if (loading === loadTask) loading = null; };
+    loadTask.then(clear, clear);
+    return loadTask;
   }
 
   /**

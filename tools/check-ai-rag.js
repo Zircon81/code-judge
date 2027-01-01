@@ -89,7 +89,7 @@ try {
   const mine = (list.data?.documents || []).filter(d => !d.seed);
   const seeds = (list.data?.documents || []).filter(d => d.seed);
   check('管理员资料列表', list.status === 200 && mine.length === 2, `自建 ${mine.length} 份`);
-  check('知识库预置资料自动写入', seeds.length === 7 && seeds.some(d => /平台使用/.test(d.title)) && seeds.every(d => d.shared), `预置 ${seeds.length} 份`);
+  check('知识库预置资料自动写入', seeds.length === 42 && seeds.some(d => /平台使用/.test(d.title)) && seeds.every(d => d.shared), `预置 ${seeds.length} 份`);
 
   // ② 仅检索：向量 + 词项 + 重排
   const search = await admin('/api/knowledge', { method: 'POST', body: { task: 'ask', query: '二分查找第一个大于等于目标的位置怎么写', searchOnly: true, scope: 'all' } });
@@ -107,7 +107,7 @@ try {
   const slist = await student('/api/knowledge', { method: 'POST', body: { task: 'list' } });
   const studentMine = (slist.data?.documents || []).filter(d => !d.seed);
   const studentSeeds = (slist.data?.documents || []).filter(d => d.seed);
-  check('学生看不到管理员私人资料', slist.status === 200 && studentMine.length === 1 && studentSeeds.length === 7, `自建 ${studentMine.length} 份 · 预置 ${studentSeeds.length} 份`);
+  check('学生看不到管理员私人资料', slist.status === 200 && studentMine.length === 1 && studentSeeds.length === 42, `自建 ${studentMine.length} 份 · 预置 ${studentSeeds.length} 份`);
   const seedAsk = await student('/api/knowledge', { method: 'POST', body: { task: 'ask', query: '判题结果 TLE 和 RE 分别是什么意思', searchOnly: true, scope: 'all' } });
   check('可检索预置资料', seedAsk.status === 200 && (seedAsk.data?.sources || []).some(source => /判题结果/.test(source.title || '')), `来源 ${seedAsk.data?.sources?.length} 条`);
   const sask = await student('/api/knowledge', { method: 'POST', body: { task: 'ask', query: '差分约束和负环怎么判定', searchOnly: true, scope: 'all' } });
@@ -127,7 +127,7 @@ try {
   const delSeed = await admin('/api/knowledge', { method: 'POST', body: { task: 'remove', id: 'seed-oop-design' } });
   const listAfter = await admin('/api/knowledge', { method: 'POST', body: { task: 'list' } });
   const seedsAfter = (listAfter.data?.documents || []).filter(d => d.seed);
-  check('删除预置资料后不会自动恢复', delSeed.status === 200 && seedsAfter.length === 6 && !seedsAfter.some(d => /面向对象/.test(d.title)), `剩余 ${seedsAfter.length} 份`);
+  check('删除预置资料后不会自动恢复', delSeed.status === 200 && seedsAfter.length === 41 && !seedsAfter.some(d => /面向对象/.test(d.title)), `剩余 ${seeds.length} 份`);
 
   // ⑥ AI 调度管理
   const mg = await admin('/api/ai-management');

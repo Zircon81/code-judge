@@ -158,12 +158,14 @@ try {
   out.goodToken = await handshake(stu.data?.token);
 
   /*
-   * ④ 定时任务写标记。
+   * ④ 扫描与标记语义。
    *
-   * 服务端 `startReminderLoop` 在 listen 回调里先跑一轮 ——
-   * 但那时作业还没创建（测试是后建的），所以这一轮扫不到。
-   * 等 60 秒又太慢，所以这里直接看「扫描逻辑本身」是否把标记写出来了：
-   * 触发一次服务重启，让启动那一轮扫到刚建的作业。
+   * 之前的实现不管有没有送达都写标记 —— 学生不在线时标记也被写成
+   * 「发过了」，之后上线既收不到推送，前端看到服务端标记也会跳过补发，
+   * 提醒直接丢失。现在只在推送实际送达（返回送达连接数 > 0）时落盘。
+   *
+   * 先在服务端启动后确认「连接数为 0 时启动扫描不落标记」，
+   * 再直接调 scanOnce 用 mock push 验证「送达才写、且只写一次」。
    */
   child.kill('SIGKILL');
   await sleep(700);
@@ -182,16 +184,53 @@ try {
     await sleep(300);
     try { if ((await fetch(BASE + '/api/health')).ok) break; } catch { /* 等 */ }
   }
-  /* 启动扫一轮需要一点时间写文件 */
+  /* 启动扫一轮需要一点时间 */
   await sleep(1500);
 
   const marksFile = path.join(DATA_TEST, 'reminders.json');
-  out.marksWritten = fs.existsSync(marksFile);
-  out.marks = out.marksWritten
+  out.marksAfterStartup = fs.existsSync(marksFile)
     ? JSON.parse(fs.readFileSync(marksFile, 'utf8'))
     : {};
 
   child2.kill('SIGKILL');
+  await sleep(400);
+
+  process.env.PYEXAM_DATA_DIR = DATA_TEST;
+  const { scanOnce, marksForUser, markReminded } = await import('../server/reminder.js');
+
+  const local = { id: 'asg_local_1', title: '本地扫描测试', dueAt: Date.now() + 2 * HOUR, questionIds: ['b01', 'b02'], answers: {} };
+  const deps = (push) => ({
+    listAssignments: async () => [local],
+    listStudents: async () => [{ id: 'stu_local' }],
+    classMembers: async () => new Map(),
+    push,
+  });
+
+  const offline = await scanOnce(deps(() => 0));
+  const afterOffline = fs.existsSync(marksFile)
+    ? JSON.parse(fs.readFileSync(marksFile, 'utf8'))
+    : {};
+  let pushedCount = 0;
+  const online = await scanOnce(deps(() => { pushedCount += 1; return 1; }));
+  const afterOnline = fs.existsSync(marksFile)
+    ? JSON.parse(fs.readFileSync(marksFile, 'utf8'))
+    : {};
+  const repeat = await scanOnce(deps(() => { pushedCount += 1; return 1; }));
+  const seenByUser = await marksForUser('stu_local');
+  const idempotent = await markReminded('asg_local_1', 'stu_local', '1d');
+
+  out.scan = {
+    offlineSent: offline.sent,
+    offlineMarked: Object.keys(afterOffline).some(k => k.startsWith('asg_local_1:')),
+    onlineSent: online.sent,
+    pushedCount,
+    onlineMarked: Object.keys(afterOnline).some(k => k.startsWith('asg_local_1:stu_local:1d')),
+    repeatSent: repeat.sent,
+    seenByUser,
+    idempotent,
+  };
+  out.marks = afterOnline;
+  out.markKeys = Object.keys(afterOnline);
 } catch (e) {
   out.fatal = e.message;
 } finally {
@@ -199,8 +238,6 @@ try {
   await sleep(300);
   try { fs.rmSync(DATA_TEST, { recursive: true, force: true }); } catch { /* 占用 */ }
 }
-
-const markKeys = Object.keys(out.marks || {});
 
 const verdict = {
   createsAssignment: out.created === 200,
@@ -214,13 +251,18 @@ const verdict = {
   sendsReady: out.goodToken?.gotReady === true,
   acceptHeaderValid: /^[A-Za-z0-9+/=]{20,}$/.test(out.goodToken?.accept || ''),
 
-  /* 定时任务落盘 */
-  marksPersisted: out.marksWritten === true,
+  /* 定时任务语义：未送达不落标记，送达才落，重复扫描不再发 */
+  offlineScanDoesNotMark: (out.marksAfterStartup && Object.keys(out.marksAfterStartup).length === 0)
+    && out.scan?.offlineSent === 0 && out.scan?.offlineMarked === false,
+  onlineScanPushes: out.scan?.onlineSent === 1 && out.scan?.pushedCount === 1,
+  onlineScanMarks: out.scan?.onlineMarked === true,
+  repeatScanSkips: out.scan?.repeatSent === 0 && out.scan?.pushedCount === 1,
+  marksVisibleToUser: out.scan?.seenByUser?.asg_local_1?.['1d'] > 0,
+  markWriteIsIdempotent: out.scan?.idempotent === false,
   /* 键形如 `asgId:userId:1d` */
-  markKeyShaped: markKeys.length > 0 && markKeys.every(k => k.split(':').length === 3),
-  markForThisAssignment: markKeys.some(k => k.startsWith(out.asgId + ':')),
+  markKeyShaped: (out.markKeys || []).length > 0 && (out.markKeys || []).every(k => k.split(':').length === 3),
 };
 
 const allOk = Object.values(verdict).every(Boolean);
-console.log(JSON.stringify({ ...out, markKeys, verdict, allOk }, null, 1));
+console.log(JSON.stringify({ ...out, verdict, allOk }, null, 1));
 if (!allOk) process.exitCode = 1;

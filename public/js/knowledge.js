@@ -21,7 +21,7 @@ export function mountKnowledge(teacher,allowed,jump){
         <label>模型<select id="kbModel" class="filter-input"><option value="auto">自动调度</option></select></label>
         <label>回答强度<em id="kbStrengthHint">默认 1200 Token</em><select id="kbStrength" class="filter-input"><option value="light">简洁 · 只给要点</option><option value="standard" selected>标准 · 引用与结论</option><option value="deep">深入 · 推导与扩展</option></select></label>
         <label>温度（0～1）<input id="kbTemp" class="filter-input" type="number" min="0" max="1" step="0.05" inputmode="decimal" placeholder="默认"></label>
-        <label>最大 Token（128～3000）<input id="kbMax" class="filter-input" type="number" min="128" max="3000" step="64" inputmode="numeric" placeholder="默认 1200"></label>
+        <label>最大 Token（128～8192）<input id="kbMax" class="filter-input" type="number" min="128" max="8192" step="64" inputmode="numeric" placeholder="默认 1200"></label>
       </div>
       <p class="note kb-param-note">强度同时影响提示词与默认长度；模型、温度与最大 Token 仅作用于本次知识问答。</p>
       <label>问题<textarea id="kbQuery" class="stdin" rows="3" maxlength="1000" placeholder="例如：教材中二分查找的边界如何处理？"></textarea></label>
@@ -87,7 +87,7 @@ export function mountKnowledge(teacher,allowed,jump){
     const maxRaw=($('kbMax')?.value||'').trim();
     if(maxRaw!==''){
       const maxTokens=Number(maxRaw);
-      if(!Number.isFinite(maxTokens)||!Number.isInteger(maxTokens)||maxTokens<128||maxTokens>3000)throw Error('最大 Token 需为 128～3000 之间的整数');
+      if(!Number.isFinite(maxTokens)||!Number.isInteger(maxTokens)||maxTokens<128||maxTokens>8192)throw Error('最大 Token 需为 128～8192 之间的整数');
       params.maxTokens=maxTokens;
     }
     return params;

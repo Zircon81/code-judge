@@ -131,7 +131,7 @@ try {
   await page.click('#bankMetrics [data-quick="hard"]');
   out.hardCount = await page.$eval('#qCount', el => parseInt(el.textContent, 10));
   await page.click('#bankMetrics [data-quick=""]');
-  await page.click('#bankTopics button:nth-child(2)');
+  await page.click('#bankTopics .bank-topic[data-topic]:not(.bank-topic-all)');
   out.sidebar = await page.$eval('#qTopic', el => el.value);
   await page.click('#qReset');
   await page.click('#bankPageCheck');

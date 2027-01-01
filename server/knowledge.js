@@ -12,6 +12,7 @@ import {strengthOf} from './ai-context.js';
 import {recordUsage} from './ai-usage.js';
 import {classesOfUser,listClasses} from './class.js';
 import {SEEDS,SEED_VERSION} from './knowledge-seed.js';
+import {skillPrompt} from './ai-skills.js';
 
 const directory=process.env.PYEXAM_DATA_DIR?path.resolve(process.env.PYEXAM_DATA_DIR):fileURLToPath(new URL('../data',import.meta.url));
 const file=path.join(directory,'knowledge.json');
@@ -125,56 +126,129 @@ async function writeSeedMarker(marker){
   await writeFile(seedMarker+'.tmp',JSON.stringify(marker,null,2),'utf8');
   await rename(seedMarker+'.tmp',seedMarker);
 }
-async function buildSeedRow(seed,existing){
-  const pieces=chunksOf(seed.text);
-  let vectors=[];
-  try{
-    const [status,result]=await infer('rag',{action:'embed',texts:pieces.map(piece=>seed.title+'\n'+piece)});
-    if(status===200&&Array.isArray(result?.answer))vectors=result.answer;
-  }catch{/* 向量缺失时检索会即时计算 */}
-  const now=Date.now();
+function buildSeedRow(seed, existing, vectors = []) {
+  const now = Date.now();
+  const pieces = chunksOf(seed.text);
   return {
-    ...(existing||{}),
-    id:seed.id,owner:'system',title:sealText(seed.title),shared:true,
-    createdAt:existing?.createdAt||now,updatedAt:now,embedding:EMBEDDING,
-    content:sealText(seed.text),seedHash:seedHashOf(seed.text),
-    chunks:pieces.map((piece,i)=>({text:sealText(piece),vector:vectors[i]?sealText(vectors[i]):''})),
+    ...(existing || {}),
+    id: seed.id, owner: 'system', title: sealText(seed.title), shared: true,
+    category: existing?.category || seed.category || '内置知识库',
+    term: existing?.term || seed.term || '',
+    createdAt: existing?.createdAt || now, updatedAt: now, embedding: EMBEDDING,
+    content: sealText(seed.text), seedHash: seedHashOf(seed.text),
+    chunks: pieces.map((piece, i) => ({ text: sealText(piece), vector: vectors[i] ? sealText(vectors[i]) : '' })),
   };
 }
-async function ensureSeeds(){
-  if(seeding)return seeding;
-  seeding=(async()=>{
-    const marker=await readSeedMarker();
-    const rows=await readAll();
-    const byId=new Map(rows.map(row=>[row.id,row]));
-    const upgrade=marker.version<SEED_VERSION;
-    const additions=[];const replacements=new Map();
-    for(const seed of SEEDS){
-      if(marker.removed.includes(seed.id))continue;
-      const existing=byId.get(seed.id);
-      if(!existing){additions.push(await buildSeedRow(seed,null));continue;}
-      if(!upgrade)continue;
-      const currentText=openText(existing.content);
-      const currentHash=seedHashOf(currentText);
-      const unedited=existing.seedHash===undefined||existing.seedHash===currentHash;
-      if(unedited&&seedHashOf(seed.text)!==currentHash){
-        replacements.set(seed.id,await buildSeedRow(seed,existing));
-      }else if(existing.seedHash===undefined){
-        // 老数据补种子哈希；已被人工修改过的内容不覆盖
-        replacements.set(seed.id,{...existing,seedHash:currentHash,updatedAt:Date.now()});
+/** 批量生成预置资料向量（每批 12 段，失败时留空由检索即时补算），避免逐篇调用拖慢首次访问。 */
+async function embedSeedChunks(piecesList, titles) {
+  const texts = piecesList.flatMap((pieces, i) => pieces.map(piece => titles[i] + '\n' + piece));
+  const vectors = new Array(texts.length).fill(null);
+  for (let start = 0; start < texts.length; start += 12) {
+    const batch = texts.slice(start, start + 12);
+    try {
+      const [status, result] = await infer('rag', { action: 'embed', texts: batch });
+      if (status === 200 && Array.isArray(result?.answer) && result.answer.length === batch.length) {
+        for (let j = 0; j < batch.length; j += 1) vectors[start + j] = result.answer[j];
+      }
+    } catch { /* 向量缺失时检索会即时计算 */ }
+  }
+  let offset = 0;
+  return piecesList.map(pieces => {
+    const slice = vectors.slice(offset, offset + pieces.length);
+    offset += pieces.length;
+    return slice;
+  });
+}
+async function ensureSeeds() {
+  if (seeding) return seeding;
+  seeding = (async () => {
+    const marker = await readSeedMarker();
+    const rows = await readAll();
+    const byId = new Map(rows.map(row => [row.id, row]));
+    const upgrade = marker.version < SEED_VERSION;
+    const builds = [];
+    const additions = [];
+    const replacements = new Map();
+    for (const seed of SEEDS) {
+      if (marker.removed.includes(seed.id)) continue;
+      const existing = byId.get(seed.id);
+      if (!existing) { builds.push({ seed, existing: null, add: true }); continue; }
+      const currentText = openText(existing.content);
+      const currentHash = seedHashOf(currentText);
+      const unedited = existing.seedHash === undefined || existing.seedHash === currentHash;
+      if (upgrade && unedited && seedHashOf(seed.text) !== currentHash) {
+        builds.push({ seed, existing, add: false });
+        continue;
+      }
+      let patch = null;
+      if (upgrade && existing.seedHash === undefined) patch = { ...existing, seedHash: currentHash, updatedAt: Date.now() };
+      const needsMeta = upgrade && (seed.category || seed.term) && (!existing.category || !existing.term);
+      if (needsMeta) {
+        const base = patch || replacements.get(seed.id) || existing;
+        patch = { ...base, category: base.category || seed.category || '内置知识库', term: base.term || seed.term || '' };
+      }
+      if (patch) replacements.set(seed.id, patch);
+    }
+    if (builds.length) {
+      // 先以纯文本写入，向量在后台补齐（缺失时 RAG 排序会即时计算），避免首次打开知识库被嵌入模型阻塞。
+      for (const item of builds) {
+        const row = buildSeedRow(item.seed, item.existing, []);
+        if (item.add) additions.push(row);
+        else replacements.set(row.id, row);
       }
     }
-    if(additions.length||replacements.size){
-      await writes.run(async()=>{
-        const current=await readAll();
-        const ids=new Set(current.map(row=>row.id));
-        const next=current.map(row=>replacements.get(row.id)||row).concat(additions.filter(row=>!ids.has(row.id)));
+    const touched = new Set();
+    if (additions.length || replacements.size) {
+      await writes.run(async () => {
+        const current = await readAll();
+        const ids = new Set(current.map(row => row.id));
+        const next = current.map(row => replacements.get(row.id) || row).concat(additions.filter(row => !ids.has(row.id)));
         await saveAll(next);
       });
+      for (const row of additions) touched.add(row.id);
+      for (const id of replacements.keys()) touched.add(id);
     }
-    if(marker.version!==SEED_VERSION)await writeSeedMarker({version:SEED_VERSION,removed:marker.removed});
-  })().catch(()=>{}).finally(()=>{seeding=null;});
+    if (marker.version !== SEED_VERSION) await writeSeedMarker({ version: SEED_VERSION, removed: marker.removed });
+    if (touched.size && process.env.PYEXAM_TEST_MODE !== '1') scheduleSeedWarm(touched);
+  })().catch(() => {}).finally(() => { seeding = null; });
   return seeding;
+}
+let seedWarmTimer = null;
+/** 启动后延迟补预置向量；多次触发合并为一次，避免与用户检索争抢 RAG 推理通道。 */
+function scheduleSeedWarm(ids) {
+  const pending = new Set([...(seedWarmTimer?.ids || []), ...ids]);
+  if (seedWarmTimer) clearTimeout(seedWarmTimer.timer);
+  const timer = setTimeout(() => {
+    const target = seedWarmTimer?.ids || pending;
+    seedWarmTimer = null;
+    void warmSeedVectors(target);
+  }, 12000);
+  timer.unref?.();
+  seedWarmTimer = { ids: pending, timer };
+}
+/** 后台为预置资料补齐向量并写回；期间若管理员已编辑该资料则跳过，避免覆盖。 */
+async function warmSeedVectors(ids) {
+  try {
+    const rows = (await readAll()).filter(row => ids.has(row.id) && Array.isArray(row.chunks) && row.chunks.some(chunk => !chunk.vector));
+    if (!rows.length) return;
+    const piecesList = rows.map(row => row.chunks.map(chunk => openText(chunk.text)));
+    const titles = rows.map(row => openText(row.title));
+    const vectorsList = await embedSeedChunks(piecesList, titles);
+    await writes.run(async () => {
+      const current = await readAll();
+      const byId = new Map(current.map(row => [row.id, row]));
+      let changed = false;
+      rows.forEach((row, index) => {
+        const target = byId.get(row.id);
+        if (!target || !Array.isArray(target.chunks)) return;
+        const currentPieces = target.chunks.map(chunk => openText(chunk.text));
+        if (currentPieces.length !== piecesList[index].length || currentPieces.some((piece, i) => piece !== piecesList[index][i])) return;
+        target.chunks = target.chunks.map((chunk, i) => ({ ...chunk, vector: vectorsList[index][i] ? sealText(vectorsList[index][i]) : chunk.vector }));
+        changed = true;
+      });
+      if (changed) await saveAll(current);
+    });
+  } catch { /* 后台补向量失败时由检索即时计算 */ }
 }
 async function markSeedRemoved(id){
   const marker=await readSeedMarker();
@@ -376,6 +450,27 @@ async function rollback(user,body){
   if(status===200)result.rolledBackTo=version;
   return [status,result];
 }
+const SCORE_TERMS = query => {
+  const text = String(query || '').toLowerCase();
+  const terms = new Set();
+  for (const token of text.match(/[a-z0-9_+#]+/g) || []) if (token.length >= 2) terms.add(token);
+  for (const run of text.match(/[\u3400-\u9fff]+/g) || []) {
+    if (run.length >= 2) terms.add(run);
+    for (let i = 0; i + 1 < run.length; i += 1) terms.add(run.slice(i, i + 2));
+  }
+  return [...terms].slice(0, 48);
+};
+const SCORE_CANDIDATE = (terms, title, text) => {
+  const head = String(title || '').toLowerCase();
+  const body = String(text || '').toLowerCase();
+  let score = 0;
+  for (const term of terms) {
+    if (head.includes(term)) score += 2.5;
+    let at = body.indexOf(term); let count = 0;
+    while (at >= 0 && count < 3) { score += 0.8; count += 1; at = body.indexOf(term, at + term.length); }
+  }
+  return score;
+};
 async function sources(user,query,scope,documentId,memberClassIds=null){
   const result=[];
   const rows=(await readAll()).filter(row=>statusOf(row)!=='withdrawn'&&canView(row,user,memberClassIds));
@@ -412,6 +507,14 @@ async function sources(user,query,scope,documentId,memberClassIds=null){
       }
     }
   }
+  if (!documentId && result.length > 36) {
+    const terms = SCORE_TERMS(query);
+    const scored = result.map((item, index) => ({ item, index, score: SCORE_CANDIDATE(terms, item.title, item.text) }));
+    scored.sort((a, b) => b.score - a.score || a.index - b.index);
+    const top = scored.slice(0, 36);
+    if (top.every(entry => entry.score === 0)) return scored.slice(0, 24).map(entry => entry.item);
+    return top.map(entry => entry.item);
+  }
   return result;
 }
 async function ask(user,body){
@@ -431,7 +534,7 @@ async function ask(user,body){
   let maxTokens=strength.maxTokens;
   if(body.maxTokens!==undefined&&body.maxTokens!==null&&body.maxTokens!==''){
     const value=Number(body.maxTokens);
-    if(!Number.isFinite(value)||!Number.isInteger(value)||value<128||value>3000)return [400,{error:'最大 Token 需在 128～3000 之间'}];
+    if(!Number.isFinite(value)||!Number.isInteger(value)||value<128||value>8192)return [400,{error:'最大 Token 需在 128～8192 之间'}];
     maxTokens=value;
   }
   // 追问可带上一轮对话摘要，补全检索用词（生成回答仍只用当前问题）
@@ -463,6 +566,7 @@ async function ask(user,body){
     '2. 资料的编号为 [1]、[2]…；每个关键结论在句末标注对应编号。不得编造资料中不存在的来源或内容。',
     '3. 资料不足以回答时，明确说明缺少哪方面信息，并建议补充什么资料。',
     lengthRule,
+    skillPrompt('knowledge', query),
     '',
     '用户问题：'+query,
     '',
@@ -546,9 +650,18 @@ export async function sourceBrief(user,query,limit=4){
     const [status,result]=await infer('rag',{action:'rank',query:text,chunks:candidates.map(({title,text:bodyText,vector})=>({text:title+'\n'+bodyText,vector}))});
     if(status!==200)return [];
     const current=new Map((await readAll()).filter(row=>statusOf(row)!=='withdrawn'&&canView(row,user,memberClassIds)).map(row=>[row.id,row.updatedAt||row.createdAt]));
-    return result.answer.filter(r=>Number.isInteger(r.index)&&r.index>=0&&r.index<candidates.length&&Number.isFinite(r.relevance)&&(r.relevance>=.16||(r.lexical>0&&r.semantic>.22))).map(r=>{
+    const ranked=result.answer.filter(r=>Number.isInteger(r.index)&&r.index>=0&&r.index<candidates.length&&Number.isFinite(r.relevance)&&(r.relevance>=.16||(r.lexical>0&&r.semantic>.22))).map(r=>{
       const {vector,...source}=candidates[r.index];
       return {...source,relevance:r.relevance};
-    }).filter(source=>!source.documentId||current.get(source.documentId)===source.revision).slice(0,limit).map((source,i)=>({...source,number:i+1}));
+    }).filter(source=>!source.documentId||current.get(source.documentId)===source.revision).sort((left,right)=>(right.relevance??0)-(left.relevance??0));
+    // 同一份资料只保留最相关的一个片段，避免检索摘要里同一文档重复占位、夸大命中条数。
+    const kept=[];const seenDoc=new Set();
+    for(const source of ranked){
+      const key=source.documentId||(source.title+'|'+source.kind);
+      if(seenDoc.has(key))continue;
+      seenDoc.add(key);kept.push(source);
+      if(kept.length>=limit)break;
+    }
+    return kept.map((source,i)=>({...source,number:i+1}));
   }catch{return [];}
 }

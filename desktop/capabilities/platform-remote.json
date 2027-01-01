@@ -1,0 +1,18 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "platform-remote",
+  "description": "判题平台窗口（经本地中转加载的远程页面）仅开放窗口全屏读取与切换权限，用于渲染桌面端自带的退出全屏按钮。",
+  "windows": [
+    "platform"
+  ],
+  "remote": {
+    "urls": [
+      "https://code-judge.com",
+      "https://code-judge.com/*"
+    ]
+  },
+  "permissions": [
+    "core:window:allow-is-fullscreen",
+    "core:window:allow-set-fullscreen"
+  ]
+}

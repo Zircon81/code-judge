@@ -179,9 +179,41 @@ try {
     stillExam: !document.querySelector('.exam-bar')?.hidden,
   }));
 
-  /* ④ 再打开，点「确认交卷」：这才真的交 */
+  /* ④ 再打开，模拟一次交卷失败：按钮要恢复可点、界面仍在考试态，随后能重试成功 */
   await page.evaluate(() => document.getElementById('examEndBtn')?.click());
   await sleep(500);
+  await page.evaluate(() => {
+    const real = window.fetch;
+    window.__realFetch = real;
+    let failed = false;
+    window.fetch = async (input, init) => {
+      const url = typeof input === 'string' ? input : (input?.url || '');
+      if (!failed && url.includes('/exam/finish')) {
+        failed = true;
+        return new Response(JSON.stringify({ error: '模拟交卷失败' }), {
+          status: 503,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      return real(input, init);
+    };
+  });
+  await page.evaluate(() => document.getElementById('submitNow')?.click());
+  await sleep(800);
+  out.afterFail = await page.evaluate(() => ({
+    stillExam: !document.querySelector('.exam-bar')?.hidden,
+    status: (document.getElementById('stateBadge')?.textContent || '').trim(),
+    submitDisabled: document.getElementById('submitNow')?.disabled === true,
+    modalHidden: document.getElementById('submitModal')?.hidden === true,
+  }));
+  await page.evaluate(() => { if (window.__realFetch) window.fetch = window.__realFetch; });
+
+  await page.evaluate(() => document.getElementById('examEndBtn')?.click());
+  await sleep(400);
+  out.afterReopen = await page.evaluate(() => ({
+    modalVisible: document.getElementById('submitModal')?.hidden === false,
+    submitDisabled: document.getElementById('submitNow')?.disabled === true,
+  }));
   await page.evaluate(() => document.getElementById('submitNow')?.click());
   await sleep(2200);
 
@@ -299,6 +331,12 @@ out.verdict = {
   /* ④ 确认后才交 */
   confirmSubmits: out.afterSubmit?.examBarHidden === true
     || /已交卷|自动交卷/.test(out.afterSubmit?.status || ''),
+
+  /* ④a 交卷失败要能恢复：仍在考试、有失败提示、按钮重新可点，重试后成功 */
+  failKeepsExam: out.afterFail?.stillExam === true,
+  failShowsReason: /交卷失败/.test(out.afterFail?.status || '') && /模拟交卷失败/.test(out.afterFail?.status || ''),
+  failReenablesButton: out.afterFail?.submitDisabled === false,
+  failCanRetry: out.afterReopen?.modalVisible === true && out.afterReopen?.submitDisabled === false,
 
   /*
    * ⑤ 交卷后题目列表也回到练习态。

@@ -23,5 +23,7 @@ export const VIOLATION_LABEL = {
   'blocked-shortcut': '使用了被禁用的快捷键',
   /* 同一浏览器里还有别的标签页在考试 */
   'multi-tab': '打开了多个考试标签页',
+  /* 不同设备 / 不同浏览器同时进入本场考试（服务端在线心跳检测） */
+  'multi-device': '多端同时进入考试',
 };
 

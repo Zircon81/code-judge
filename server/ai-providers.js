@@ -318,6 +318,14 @@ function messageText(message) {
   return typeof content === 'string' ? content : '';
 }
 
+/** 提取推理模型的思考内容（DeepSeek 等用 reasoning_content，部分网关用 reasoning / thinking）。 */
+function messageReasoning(message) {
+  const raw = message?.reasoning_content ?? message?.reasoning ?? message?.thinking;
+  if (typeof raw === 'string') return raw;
+  if (Array.isArray(raw)) return raw.map(part => typeof part === 'string' ? part : (part?.text || '')).join('');
+  return '';
+}
+
 /** 把内部消息转换为 OpenAI 兼容格式：纯文本合并为字符串，含图片时保留内容数组。 */
 function normalizeMessages(messages) {
   return (Array.isArray(messages) ? messages : []).map(message => {
@@ -411,9 +419,12 @@ export async function externalChat({ baseUrl, apiKey, model, messages, temperatu
       throw providerError(providerErrorText(res.status, body, key), res.status === 429 ? 429 : 502);
     }
     const data = await res.json().catch(() => null);
-    const answer = messageText(data?.choices?.[0]?.message);
+    const choice = data?.choices?.[0];
+    const message = choice?.message;
+    const answer = messageText(message);
     if (!answer.trim()) throw providerError('外部模型未返回有效内容', 502);
-    return { answer, model: data?.model || model, usage: data?.usage || null };
+    const reasoning = messageReasoning(message);
+    return { answer, model: data?.model || model, usage: data?.usage || null, finishReason: String(choice?.finish_reason || ''), ...(reasoning ? { reasoning } : {}) };
   } catch (error) {
     if (timedOut) throw providerError('外部 API 响应超时，请检查网络或稍后重试', 504);
     if (signal?.aborted || error?.name === 'AbortError') {
@@ -427,8 +438,8 @@ export async function externalChat({ baseUrl, apiKey, model, messages, temperatu
   }
 }
 
-/** 流式 Chat Completions 调用；逐段回调 onDelta；返回 {answer, model}。 */
-export async function externalChatStream({ baseUrl, apiKey, model, messages, temperature, maxTokens, json, admin = false, signal, timeoutMs = 145000, onDelta }) {
+/** 流式 Chat Completions 调用；逐段回调 onDelta / onReasoning；返回 {answer, model, reasoning?}。 */
+export async function externalChatStream({ baseUrl, apiKey, model, messages, temperature, maxTokens, json, admin = false, signal, timeoutMs = 145000, onDelta, onReasoning }) {
   const base = normalizeBaseUrl(baseUrl, { admin });
   const key = cleanSecret(apiKey);
   const controller = new AbortController();
@@ -468,14 +479,18 @@ export async function externalChatStream({ baseUrl, apiKey, model, messages, tem
     const ctype = res.headers.get('content-type') || '';
     if (ctype.includes('application/json')) {
       const data = await res.json().catch(() => null);
-      const text = messageText(data?.choices?.[0]?.message);
+      const choice = data?.choices?.[0];
+      const message = choice?.message;
+      const text = messageText(message);
       if (!text.trim()) throw providerError('外部模型未返回有效内容', 502);
+      const reasoning = messageReasoning(message);
+      if (reasoning) onReasoning?.(reasoning);
       onDelta?.(text);
-      return { answer: text, model: data?.model || model };
+      return { answer: text, model: data?.model || model, finishReason: String(choice?.finish_reason || ''), ...(reasoning ? { reasoning } : {}) };
     }
     const reader = res.body.getReader();
     const decoder = new TextDecoder();
-    let buffer = '', answer = '';
+    let buffer = '', answer = '', reasoning = '', finishReason = '';
     for (;;) {
       const { value, done } = await reader.read();
       if (done) break;
@@ -489,14 +504,19 @@ export async function externalChatStream({ baseUrl, apiKey, model, messages, tem
         if (!chunk || chunk === '[DONE]') continue;
         try {
           const json = JSON.parse(chunk);
-          const delta = json.choices?.[0]?.delta?.content;
-          const text = Array.isArray(delta) ? delta.map(part => part?.text || '').join('') : (typeof delta === 'string' ? delta : '');
+          const choice = json.choices?.[0];
+          const delta = choice?.delta;
+          const thought = messageReasoning(delta);
+          if (thought) { reasoning += thought; onReasoning?.(thought); }
+          const content = delta?.content;
+          const text = Array.isArray(content) ? content.map(part => part?.text || '').join('') : (typeof content === 'string' ? content : '');
           if (text) { answer += text; onDelta?.(text); }
+          if (choice?.finish_reason) finishReason = String(choice.finish_reason);
         } catch { /* 非 JSON 行忽略 */ }
       }
     }
     if (!answer.trim()) throw providerError('外部模型未返回有效内容', 502);
-    return { answer, model };
+    return { answer, model, finishReason, ...(reasoning ? { reasoning } : {}) };
   } catch (error) {
     if (timedOut) throw providerError('外部 API 响应超时，请检查网络或稍后重试', 504);
     if (signal?.aborted || error?.name === 'AbortError') {

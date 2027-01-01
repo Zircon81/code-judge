@@ -164,7 +164,7 @@ async function signSubmission(userId, code, ts) {
 }
 
 /** 题目访问留痕的简写（两处调用，省一层对象字面量）。 */
-import { startReminderLoop, stopReminderLoop, scanOnce } from './reminder.js';
+import { startReminderLoop, stopReminderLoop, scanOnce, marksForUser, markReminded } from './reminder.js';
 import {
   listAssignments, getAssignment, createAssignment, updateAssignment, removeAssignment,
   markSubmitted, recordAssignmentAnswer, progressOf, progressOfUser, isOverdue, settleAssignment, settlementOf, visibleTo, assigneesOf,
@@ -180,8 +180,11 @@ import { buildClassAnalytics } from './class-analytics.js';
 import {
   getMode, startExam, endExam, recordAnswer, isExamActive, isExamActiveFor,
   listExams, addViolation, examConduct, reviewConduct, buildSummary, getActiveExam, finishForUser, resultForUser, historyForUser, resultsForExam, toCsv, removeExam, updateExam, getExamDetail,
-  comparison, setPolicy, setKnownStudents, findSimilar, questionsForExam, prepareExamQuestions, planExamRejudge, applyExamRejudge,
+  activeExamFor, comparison, setPolicy, setKnownStudents, findSimilar, questionsForExam, prepareExamQuestions, planExamRejudge, applyExamRejudge,
 } from './exam.js';
+import { recordPresence, clearExamPresence } from './exam-presence.js';
+import { putScreen, getScreen, clearExamScreen } from './exam-screen.js';
+import { checkIpBlock, checkSession } from './security.js';
 import {
   register, login, listUsers, setRole, removeUser,
     verifyToken, revokeSession, tokenFromHeader, countUsers, ensureBuiltinAdmin,
@@ -436,9 +439,14 @@ function parseBody(req) {
   });
 }
 
-// 直连部署以连接对端地址为准。
+// 直连部署以连接对端地址为准；反向代理部署时显式设置 TRUST_PROXY=1 才信任 X-Forwarded-For，避免客户端伪造。
 function clientIp(req) {
-  return (req.socket.remoteAddress || '').replace(/^::ffff:/, '');
+  const direct = (req.socket.remoteAddress || '').replace(/^::ffff:/, '');
+  if (process.env.TRUST_PROXY === '1') {
+    const forwarded = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim().replace(/^::ffff:/, '');
+    if (forwarded) return forwarded;
+  }
+  return direct;
 }
 
 function auditFilters(url) {
@@ -568,6 +576,12 @@ async function handleApi(req, res, url) {
       abort,
       addSubmission,
       addViolation,
+      activeExamFor,
+      clearExamPresence,
+      clearExamScreen,
+      getScreen,
+      putScreen,
+      recordPresence,
       applyExamRejudge,
       assigneesOf,
       audit,
@@ -661,7 +675,9 @@ async function handleApi(req, res, url) {
       loadDrafts,
       loadQuestions,
       login,
+      markReminded,
       markSubmitted,
+      marksForUser,
       networkCors,
       normalizeLanguage,
       notesFormat,
@@ -893,6 +909,25 @@ async function onRequest(req, res) {
   }
 
   /*
+   * IP 封禁拦截：短时间内大量登录失败或批量注册的网络会被安全中心临时封禁。
+   * 静态资源仍可访问（用户能看到登录页与提示），健康检查与局域网发现接口不受影响。
+   */
+  if (url.pathname.startsWith('/api/') && url.pathname !== '/api/health' && url.pathname !== '/api/pwa-network') {
+    try {
+      const blocked = await checkIpBlock(clientIp(req));
+      if (blocked.blocked) {
+        const minutes = Math.max(1, Math.ceil(blocked.retryAfterMs / 60000));
+        sendJson(res, 429, {
+          error: `当前网络因异常行为已被临时限制，请 ${minutes} 分钟后重试`,
+          code: 'IP_BLOCKED',
+          retryAfterMs: blocked.retryAfterMs,
+        });
+        return;
+      }
+    } catch { /* 安全检查异常不阻断正常请求 */ }
+  }
+
+  /*
    * 在线恢复期间的写闸门。
    *
    * 恢复要把 data/ 下的文件整体替换掉。替换本身是原子的（rename），
@@ -944,6 +979,30 @@ async function onRequest(req, res) {
     const session = await verifyToken(bearer);
     req.user = session?.user;
     req.sessionId = session?.sessionId;
+
+    /*
+     * 会话漂移检测：令牌被复制到其他网络/设备使用时，首次记录告警，
+     * 短时间内再次跨网络或设备指纹突变则强制下线（401 并提示原因）。
+     */
+    if (session?.user && session.session) {
+      try {
+        const drift = await checkSession({
+          userId: session.user.id,
+          session: session.session,
+          ip: clientIp(req),
+          ua: String(req.headers['user-agent'] || ''),
+        });
+        if (drift.revoke) {
+          await revokeSession(session.user.id, session.sessionId);
+          req.user = null;
+          req.sessionId = '';
+          if (url.pathname.startsWith('/api/')) {
+            sendJson(res, 401, { error: drift.message || '检测到异常登录环境，请重新登录', code: 'SESSION_IP_CHANGED', needLogin: true });
+            return;
+          }
+        }
+      } catch { /* 会话安全检查失败不阻断正常请求 */ }
+    }
 
     if (url.pathname.startsWith('/api/')) {
       await handleApi(req, res, url);

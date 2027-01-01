@@ -1,8 +1,12 @@
+import {mountModes,displaySearch,citeSources} from './ai-modes.js';
+import {traceControl,showTrace} from './ai-trace.js';
+import {removeReasoning,upsertReasoning} from './ai-reasoning.js';
 import {attachBalance} from './ai-balance.js';
 import {mountAIWorkspace} from './ai-workspace.js';
 import {installP0} from './p0.js';
 import {mountP1} from './p1.js';
 import {renderTutorMarkdown} from './tutor-markdown.js';
+import {enhanceCodeBlocks} from './ai-code.js';
 import {mountKnowledge} from './knowledge.js';
 import {mountChat} from './conversation.js';
 import {mountAIManagement} from './ai-management.js';
@@ -43,7 +47,7 @@ export function mountTutor(teacher,allowed,getEditor,jump,getContext,startPaper)
         <label class="tp-field"><span class="tp-field-label">回答模型<em>默认自动调度</em></span><select class="filter-input" id="tutorModel"><option value="auto">自动调度</option></select></label>
         <label class="tp-field"><span class="tp-field-label">回答强度<em id="tutorStrengthHint">默认 1200 Token</em></span><select class="filter-input" id="tutorStrength"><option value="light">简洁 · 只给要点</option><option value="standard" selected>标准 · 讲解与步骤</option><option value="deep">深入 · 原理与扩展</option></select></label>
         <label class="tp-field"><span class="tp-field-label">温度<em>0～1</em></span><input class="filter-input" id="tutorTemperature" type="number" min="0" max="1" step="0.05" inputmode="decimal" placeholder="默认"></label>
-        <label class="tp-field"><span class="tp-field-label">思考强度</span><select id="tutorThinking" class="filter-input"><option value="">继承默认</option><option value="auto">自动</option><option value="off">关闭</option><option value="low">低</option><option value="medium">中</option><option value="high">高</option></select></label><label class="tp-field"><span class="tp-field-label">上下文长度</span><select id="tutorContext" class="filter-input"><option value="">自动</option><option value="4096">4K</option><option value="6144">6K</option><option value="8192">8K</option><option value="12288">12K</option><option value="16384">16K</option></select></label><label class="tp-field"><span class="tp-field-label">最大 Token<em>128～3000</em></span><input class="filter-input" id="tutorMaxTokens" type="number" min="128" max="3000" step="64" inputmode="numeric" placeholder="默认 1200"></label>
+        <label class="tp-field"><span class="tp-field-label">思考强度</span><select id="tutorThinking" class="filter-input"><option value="">继承默认</option><option value="auto">自动</option><option value="off">关闭</option><option value="low">低</option><option value="medium">中</option><option value="high">高</option></select></label><label class="tp-field"><span class="tp-field-label">上下文长度</span><select id="tutorContext" class="filter-input"><option value="">自动</option><option value="4096">4K</option><option value="6144">6K</option><option value="8192">8K</option><option value="12288">12K</option><option value="16384">16K</option></select></label><label class="tp-field"><span class="tp-field-label">最大 Token<em>128～8192</em></span><input class="filter-input" id="tutorMaxTokens" type="number" min="128" max="8192" step="64" inputmode="numeric" placeholder="默认 1200"></label>
         <div class="tp-param-note"><strong>参数说明</strong><span>强度同时影响提示词与默认长度；模型、温度与最大 Token 仅作用于本次文本生成，图片识别使用固定视觉 / OCR 模型。</span></div>
       </div>
       <section class="tp-material" aria-label="参考材料与问题">
@@ -56,7 +60,7 @@ export function mountTutor(teacher,allowed,getEditor,jump,getContext,startPaper)
           <span class="tp-field-label">问题与参考材料<small id="tutorCount" class="tp-count">0 / 4000</small></span>
           <textarea rows="7" class="stdin" id="tutorText" maxlength="4000" placeholder="输入问题或选择上方材料。学情统计请先匿名化。"></textarea>
         </label>
-        <p class="tp-footnote">只将框内材料发送至判题服务器本地模型。生成内容需核实。</p>
+        <p class="tp-footnote">联网搜索会自动提取当前问题的关键词。生成内容需核实。</p>
       </section>
       <section class="tp-result" aria-label="生成结果">
         <div class="tp-card-head">
@@ -71,9 +75,15 @@ export function mountTutor(teacher,allowed,getEditor,jump,getContext,startPaper)
         <button class="btn primary tp-send" id="tutorSend" type="button"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/></svg><span>生成建议</span></button>
         <button class="btn small" id="tutorStop" type="button" hidden>停止</button>
       </div>
-      <small class="tp-foot-note">本地推理 · 不接外部服务 · 生成内容请自行核对</small>
+      <small class="tp-foot-note">生成内容请自行核对</small>
     </footer>`;
   document.body.append(box);attachBalance(box,{anchor:box.querySelector('.tp-head')});
+  const modes=mountModes($('tutorText'),$('tutorThinking'));
+  const updateTrace=traceControl($('tutorThinking'));
+  let lastTrace;
+  $('tutorThinking').closest('label').nextElementSibling.querySelector('select').onchange=()=>{
+    if(lastTrace?.trace)showTrace(answer,{...lastTrace,trace:updateTrace()});
+  };
   const input=$('tutorText'),answer=$('tutorAnswer'),send=$('tutorSend'),copy=$('tutorCopy');
   const count=$('tutorCount');
   const syncCount=()=>{if(count)count.textContent=`${input.value.length} / 4000`;};
@@ -102,10 +112,12 @@ export function mountTutor(teacher,allowed,getEditor,jump,getContext,startPaper)
     const maxRaw=($('tutorMaxTokens')?.value||'').trim();
     if(maxRaw!==''){
       const maxTokens=Number(maxRaw);
-      if(!Number.isFinite(maxTokens)||!Number.isInteger(maxTokens)||maxTokens<128||maxTokens>3000)throw Error('最大 Token 需为 128～3000 之间的整数');
+      if(!Number.isFinite(maxTokens)||!Number.isInteger(maxTokens)||maxTokens<128||maxTokens>8192)throw Error('最大 Token 需为 128～8192 之间的整数');
       params.maxTokens=maxTokens;
     }
     if($('tutorContext').value)params.context=Number($('tutorContext').value);
+    Object.assign(params,modes.read());
+    params.trace=updateTrace();
     if($('tutorThinking').value)params.thinking=$('tutorThinking').value;
     return params;
   }
@@ -148,9 +160,9 @@ export function mountTutor(teacher,allowed,getEditor,jump,getContext,startPaper)
   for(const id of ['logoutBtn','aiPractice','authGate','modeBadge']){
     if($(id))observer.observe($(id),{attributes:true});
   }
-  launch.onclick=()=>{sync();if(!launch.hidden){box.showModal();syncCount();syncTutorParams();setTimeout(syncCount,0);}};
+  launch.onclick=()=>{sync();if(!launch.hidden){box.showModal(); import('./api.js').then(m=>m.tutorStatus()).then(info=>{updateTrace(info.access);modes.update(info.access);}).catch(()=>{updateTrace(null);modes.update(null);});syncCount();syncTutorParams();setTimeout(syncCount,0);}};
   $('tutorClose').onclick=()=>box.close();
-  box.onclose=()=>{version++;input.value=answer.textContent='';$('tutorUsedModel').textContent='';copy.hidden=true;setTimeout(syncCount,0);};
+  box.onclose=()=>{displaySearch(answer,null);removeReasoning(answer);lastTrace=null;showTrace(answer,null);version++;input.value=answer.textContent='';$('tutorUsedModel').textContent='';copy.hidden=true;setTimeout(syncCount,0);};
   copy.onclick=async()=>{
     try{await navigator.clipboard.writeText(rawAnswer);copy.textContent='已复制';}
     catch{
@@ -452,14 +464,15 @@ export function mountTutor(teacher,allowed,getEditor,jump,getContext,startPaper)
     $('tutorStop').hidden=false;
     const controller=new AbortController();
     abortController=controller;
-    let streamed='';
+    let streamed='',reasoningText='',reasoningStart=0,reasoningEnd=0;
     answer.setAttribute('aria-busy','true');
     answer.classList.remove('tutor-rich');
     $('tutorUsedModel').textContent='';
     rawAnswer='';
+    lastTrace=null;displaySearch(answer,null);removeReasoning(answer);showTrace(answer,null);
     answer.textContent='正在本地生成，首次加载模型需要一些时间…';
     try{
-      const response=await run(mode,input.value,{stream:$('aiImages').hidden,strength:params.strength,model:params.model,temperature:params.temperature,maxTokens:params.maxTokens,context:params.context,thinking:params.thinking,signal:controller.signal,onDelta:chunk=>{streamed+=chunk;if(current===version&&allowed())answer.textContent=streamed;}});
+      const response=await run(mode,input.value,{stream:$('aiImages').hidden,strength:params.strength,model:params.model,temperature:params.temperature,maxTokens:params.maxTokens,context:params.context,thinking:params.thinking,trace:params.trace,deep:params.deep,search:params.search,onProgress:event=>{if(current===version){answer.textContent=event.label;if(event.search)displaySearch(answer,event);}},signal:controller.signal,onReasoning:chunk=>{if(current!==version||!chunk)return;if(!reasoningStart)reasoningStart=Date.now();reasoningText+=chunk;upsertReasoning(answer,{text:reasoningText,ms:0,streaming:true,hasAnswer:!!streamed});},onDelta:chunk=>{if(current===version&&reasoningText&&!reasoningEnd){reasoningEnd=Date.now();upsertReasoning(answer,{text:reasoningText,ms:reasoningEnd-reasoningStart,streaming:true,hasAnswer:true});}streamed+=chunk;if(current===version&&allowed())answer.textContent=streamed;}});
       if(!response||current!==version||!allowed())return;
       rawAnswer=String(response.answer??'');
       if(teacher&&$('tutorVerifyCode')){
@@ -478,14 +491,16 @@ export function mountTutor(teacher,allowed,getEditor,jump,getContext,startPaper)
       if(Number.isFinite(response.context))detail.push('上下文 '+response.context/1024+'K');
       if(Number.isFinite(params.maxTokens))detail.push('最大 Token '+params.maxTokens);
       $('tutorUsedModel').textContent=detail.join(' · ');
-      answer.textContent=rawAnswer;
+      answer.textContent=rawAnswer;displaySearch(answer,response.search);const finalReasoning=reasoningText||response.reasoning||'';if(finalReasoning)upsertReasoning(answer,{text:finalReasoning,ms:response.reasoningMs??(reasoningEnd&&reasoningStart?reasoningEnd-reasoningStart:0),streaming:false,hasAnswer:true});lastTrace=response;showTrace(answer,{...response,trace:response.trace && updateTrace()});
       const plain=['complete','refactor','translate','generate','batch','mark','ocr','handwriting'].includes(mode);
       if(!plain){
         try{
           const html=await renderTutorMarkdown(rawAnswer);
           if(current!==version||!allowed())return;
           answer.innerHTML=html;
+          if(response.search)citeSources(answer,response.search.sources);
           answer.classList.add('tutor-rich');
+          enhanceCodeBlocks(answer);
         }catch(error){console.warn('AI Markdown rendering failed',error);}
       }
       if(current!==version||!allowed())return;
@@ -494,7 +509,12 @@ export function mountTutor(teacher,allowed,getEditor,jump,getContext,startPaper)
       answer.focus();
     }catch(e){
       if(current!==version||!allowed())return;
-      if((e?.name==='AbortError'||controller.signal.aborted)&&streamed){rawAnswer=streamed;answer.textContent=streamed;copy.hidden=false;copy.textContent='复制答复';}
+      if((e?.name==='AbortError'||controller.signal.aborted)&&streamed){
+        rawAnswer=streamed;
+        /* 停止生成同样要结束思考块，否则会一直停在「正在深度思考…」的脉动状态 */
+        if(reasoningText)upsertReasoning(answer,{text:reasoningText,ms:reasoningEnd&&reasoningStart?reasoningEnd-reasoningStart:0,streaming:false,hasAnswer:true});
+        answer.textContent=streamed;copy.hidden=false;copy.textContent='复制答复';
+      }
       else answer.textContent=e.message;
     }
     finally{send.disabled=false;answer.setAttribute('aria-busy','false');$('tutorStop').hidden=true;if(abortController===controller)abortController=null;}

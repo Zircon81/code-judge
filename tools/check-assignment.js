@@ -226,6 +226,44 @@ try {
   });
   out.idsWinOverTopics = (both.data?.questionIds || []).length === 1;
 
+  /* ---------------- 修改名单：PATCH classIds ---------------- */
+
+  const cls = await api(token, '/api/admin/classes', {
+    name: '作业班_' + Math.random().toString(36).slice(2, 6),
+    members: [jia.id],
+  });
+  out.classCreated = cls.status;
+  out.classId = cls.data?.id || '';
+
+  const clsAsg = await api(token, '/api/admin/assignments', {
+    title: '改名单测试',
+    questionIds: ['b01'],
+  });
+  const clsAsgId = clsAsg.data?.id;
+
+  /*
+   * 原来 `updateAssignment` 不认 `classIds`，PATCH 传了也被静默忽略 ——
+   * 作业仍按「全体学生」展开，应做人数不变。
+   */
+  const patchedClass = await api(token, '/api/admin/assignments/' + clsAsgId, {
+    assignees: [],
+    classIds: [out.classId],
+  }, 'PATCH');
+  out.patchClassIds = Array.isArray(patchedClass.data?.classIds)
+    ? patchedClass.data.classIds : null;
+
+  const clsDetail = await api(token, '/api/admin/assignments/' + clsAsgId);
+  out.patchClassRows = (clsDetail.data?.rows || []).map(r => r.username);
+
+  /* 名单全部失效时应拒绝，而不是把空数组存进去（空 = 布置给全体） */
+  const badPatch = await api(token, '/api/admin/assignments/' + clsAsgId, {
+    assignees: ['no_such_user_xyz'],
+  }, 'PATCH');
+  out.patchInvalidAssignees = badPatch.status;
+
+  if (clsAsgId) await api(token, '/api/admin/assignments/' + clsAsgId, null, 'DELETE');
+  if (out.classId) await api(token, '/api/admin/classes/' + out.classId, null, 'DELETE');
+
   /* 清掉这两份，免得影响后面的删除断言 */
   for (const id of [byTopic.data?.id, both.data?.id]) {
     if (id) await api(token, '/api/admin/assignments/' + id, null, 'DELETE');
@@ -291,6 +329,15 @@ const verdict = {
   rejectsUnknownTopic: out.badTopicRejected === 400,
   /* 题号和专题都填时，题号优先 —— 老师手填的题号是更明确的意图 */
   idsTakePrecedence: out.idsWinOverTopics === true,
+
+  /* 修改名单：PATCH 能改 classIds，且按班展开人数正确 */
+  patchAcceptsClassIds: out.classCreated === 200
+    && Array.isArray(out.patchClassIds)
+    && out.patchClassIds.length === 1
+    && out.patchClassIds[0] === out.classId,
+  patchClassNarrowsAudience: (out.patchClassRows || []).length === 1
+    && out.patchClassRows[0] === out.jiaName,
+  patchRejectsAllInvalidAssignees: out.patchInvalidAssignees === 400,
 
   /* 删除与审计 */
   deleteWorks: out.deleteStatus === 200 && out.afterDelete === 0,

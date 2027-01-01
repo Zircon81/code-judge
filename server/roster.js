@@ -76,15 +76,31 @@ export function parseCsv(text) {
   return rows;
 }
 
-/** 转义一个 CSV 单元格：含逗号/引号/换行时用双引号包起来。 */
+/**
+ * 转义一个 CSV 单元格：
+ *   · 以 = + @ 或制表符/回车开头、或形如 -数字 的内容会被 Excel 当公式执行，
+ *     前面补一个单引号（与成绩导出的转义口径一致）；
+ *   · 含逗号、引号或换行时用双引号包起来。
+ */
 function esc(cell) {
-  const s = String(cell ?? '');
+  let s = String(cell ?? '');
+  if (/^[=+@\t\r]/.test(s) || /^-\d/.test(s)) s = "'" + s;
   if (/[",\r\n]/.test(s)) return '"' + s.replace(/"/g, '""') + '"';
   return s;
 }
 
+/**
+ * 二维数组 → CSV 文本。带 UTF-8 BOM，否则 Excel / WPS 打开中文是乱码；
+ * 再次导入时 parseCsv 会自动跳过 BOM，往返一致。
+ */
 export function toCsv(rows) {
-  return rows.map(r => r.map(esc).join(',')).join('\r\n');
+  return '\uFEFF' + rows.map(r => r.map(esc).join(',')).join('\r\n');
+}
+
+/** 还原导出时加在公式前缀前的单引号（导入回写/再编辑时与原始值一致）。 */
+function unescapeCell(value) {
+  const s = String(value ?? '').trim();
+  return /^'[=+@\t\r]|^'-\d/.test(s) ? s.slice(1) : s;
 }
 
 /* ---------------- 名单导出（服务端读班级文件） ---------------- */
@@ -190,7 +206,7 @@ export function parseRoster(text) {
 
   rows.slice(1).forEach((r, idx) => {
     const lineNo = idx + 2;   // 表头占第一行
-    const username = (r[iUser] || '').trim();
+    const username = unescapeCell(r[iUser] || '');
 
     if (!username) return;   // 空行
 
@@ -208,11 +224,11 @@ export function parseRoster(text) {
 
     accounts.push({
       username,
-      nickname: (r[iName] || '').trim() || username,
-      password: (r[iPass] || '').trim(),
+      nickname: unescapeCell(r[iName] || '') || username,
+      password: unescapeCell(r[iPass] || ''),
     });
 
-    const cls = (iClass >= 0 ? (r[iClass] || '').trim() : '').trim();
+    const cls = unescapeCell(iClass >= 0 ? (r[iClass] || '') : '');
     if (cls) {
       if (!classes.has(cls)) classes.set(cls, []);
       classes.get(cls).push(username);
