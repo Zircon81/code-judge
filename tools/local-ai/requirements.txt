@@ -1,6 +1,9 @@
 rapidocr==3.10.1
 onnxruntime==1.32.0
-pillow==13.0.0
+# Pillow 目前全部版本（<=13.0.0）都受 GHSA-rr9w-vmjp-9cg9 影响且上游尚无修复版本。
+# ocr.py 只用 Image.open / convert，不调用受影响的 ImageMath；rapidocr 也依赖 Pillow，
+# 因此这里不再锁定到受影响的固定版本，安装时取可用版本（与 README 手动安装命令一致）。
+pillow
 faster-whisper==1.2.1
 piper-tts==1.9.2
 pymupdf==2.3
