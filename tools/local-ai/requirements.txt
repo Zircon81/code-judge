@@ -9,4 +9,4 @@ piper-tts==1.9.2
 pymupdf==2.3
 python-docx==1.2.0
 scikit-learn==1.10.0
-tokenizers==0.23.3
+tokenizers==1.0.1
