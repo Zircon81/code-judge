@@ -418,7 +418,7 @@ code-judge/
 │   ├── eval-mm-import.js   多模态导入评测（OCR + 字段拆分准确率）
 │   ├── eval-ai-tutor.js    助教提示词质量基准（规则评分）
 │   ├── eval-rag.js         本地知识库检索评测（Recall@5）
-│   └── check-*.js          261 个专项检查
+│   └── check-*.js          262 个专项检查
 └── data/
     ├── questions.json      服务端题库及完整判题用例
     ├── bank/               题库源码
@@ -924,6 +924,14 @@ pepper 丢失将导致全部口令无法验证。迁移环境时 `data/pepper.ke
 - **PATCH 作业不支持改 `classIds`，失效名单会被存成空数组（`server/assignment.js`、`server/routes/admin/assignments.js`）**：修改名单时 `classIds` 被静默忽略；若传入的账号或班级全部失效，旧实现会把空数组落盘，而空 `assignees` + 空 `classIds` 在展开时等于「布置给全体学生」。现在支持改 `classIds`，并按与发布一致的规则过滤失效项、全部失效时返回 400。
 - **历史考试列表缺少 `questionIds` 空值保护（`server/exam.js`）**：旧数据缺 `questionIds` 时 `historyForUser` 直接读 `.length` 会抛错，导致「我的考试」列表 500。改为空值兜底。
 - **回归**：`check-draft-sync` 增加 stdin 跨地址恢复断言；`check-realtime` 验证送达才落标记与 `marksForUser`/`markReminded`；`check-assignment` 增加 PATCH classIds 收窄名单与拒绝失效名单；`check-assignment-remind` 增加前端回写服务端标记断言；`check-session-fixes` 增加上述接线断言；`check-csv-encoding`、`check-class-rate`、`check-admin-records`、`check-exam-admin`、`check-docs`、`check-harness` 通过；测试规模保持 259 个（core 87 / ui 142 / env 16 / diag 14），默认 245。
+
+**监考与反作弊：地理位置监控与考生分布地图（2027-01-01）**
+
+- **位置解析与风险判定（`server/exam-geo.js`）**：学生考试心跳携带的来源 IP 由服务端经腾讯位置服务解析为省市区与坐标（成功缓存 6 小时、失败短缓存 10 分钟、缓存 500 条；本机/内网/保留地址不请求外网，未配置 Key 自动降级）；结合管理员配置的校区位置计算球面距离，标记「偏离校区」（默认超过 80 公里）、「位置跨城变化」（同一考生考试期间位移超过 200 公里、6 小时窗口内）与「多端异地同时在线」（同账号多个在线设备相距超过阈值）。风险仅作监考复核线索，不直接认定作弊。
+- **监考事件与规则（`server/exam.js`、`server/routes/exam.js`、`public/js/conduct-labels.js`）**：新增 `geo-anomaly`「地理位置异常（偏离校区/跨城）」事件，心跳首次出现某类风险时记录一次（同一场考试同一类型只报一次新线索）；默认规则不勾选该类型时 `counted=false` 仅记录，管理员可在「判定与处罚规则」中勾选并设置权重（1–10）后才计入处罚。
+- **监考面板（`public/js/exam-monitor.js`、`public/css/records.css`）**：考生详情新增「地理位置」卡片（归属地、距校区公里数、风险标签与提示），标题栏统计「位置异常」人数并新增同名筛选；新增「考生位置分布」腾讯静态地图（绿色=校区、蓝色=正常考生、红色=位置异常考生，最多标注 30 人，支持手动刷新），地图由服务端多标记静态图代理生成并缓存 30 分钟。
+- **接口与配置**：新增管理员接口 `GET /api/admin/exams/:id/geo-map`（返回 `keyConfigured` / `campus` / `radiusKm` / `markers` / `mapped` / `riskCount` / `mapImage` 等，学生访问 403，响应不含 Key）；`resultsForExam` 的监控行附带 `geo`，`presence` 附带活跃会话 `ips`。新增 `EXAM_GEO` 配置组（`PYEXAM_GEO_CAMPUS_RADIUS_KM`、`PYEXAM_GEO_JUMP_KM`、`PYEXAM_GEO_JUMP_WINDOW_MS`、`PYEXAM_GEO_IP_CACHE_TTL_MS`、`PYEXAM_GEO_IP_FAIL_TTL_MS`、`PYEXAM_GEO_IP_CACHE_ENTRIES`、`PYEXAM_GEO_WARM_CONCURRENCY`、`PYEXAM_GEO_MAX_MARKERS`、`PYEXAM_GEO_MAP_SIZE`、`PYEXAM_GEO_MAP_ZOOM_MIN/MAX`）与前端 `PYEXAM_CLIENT_MONITOR_GEO_MAP_MS`；`clientIp` 统一读取配置中的 `TRUST_PROXY`。
+- **回归**：新增 `tools/check-exam-geo.js`（core：本机/内网跳过、IP 缓存、偏离校区、跨城突变、失败缓存、未配置降级、监控行增强、多端异地、多标记静态地图与缓存/刷新/错误降级、真实服务心跳 + 管理员地图接口 + 权限、前后端接线）；`check-tencent-map`、`check-exam-proctoring`、`check-exam-monitor-ui`、`check-config`、`check-routes` 等通过；测试 262 个（core 90 / ui 142 / env 16 / diag 14），默认 248。
 
 **统一配置：环境变量与集中参数（2027-01-01）**
 
@@ -2684,18 +2692,18 @@ PYEXAM_DISABLE_DOCKER=1 npm start
 
 ### 16.1 用例分级
 
-`tools/` 下共 261 个 `check-*.js`，每个自带服务实例与无头浏览器，互不干扰。按改动影响面分为四级，登记表位于 `tools/test-tiers.mjs`：
+`tools/` 下共 262 个 `check-*.js`，每个自带服务实例与无头浏览器，互不干扰。按改动影响面分为四级，登记表位于 `tools/test-tiers.mjs`：
 
 | 级别 | 数量 | 适用场景 |
 |:--|--:|:--|
-| core | 89 | 判题、认证、沙箱、题库、组卷、考试状态、作业、班级、加密、编辑器接入、降级链、护栏自检、SQLite 后端、题版、班级学情、提交归档、增量备份、AI 工作台、外部 API 与个人 Key、智能检索与深度思考、路由契约、账号安全中心（IP 封禁/异常登录/会话漂移）、腾讯位置服务接入（IP 定位/地理编码/天气/静态地图/校区位置）、教学资料组织、评测批次归档、附件摘要、离线工作台静态数据、记住我会话与三端权限清单、客户端资源本地化与内置、面向对象建模检测（封装/继承/多态识别与建模要求核对）、文件操作专题（读写/定位/二进制/三语言答案）、考试在线监控（心跳/多端检测/接口鉴权）、会话与监考面板修复（名单 CSV/文件解析/接线断言）、统一配置（环境变量覆盖/非法值报错/前端注入/数据目录去重）。后端改动必执行 |
+| core | 90 | 判题、认证、沙箱、题库、组卷、考试状态、作业、班级、加密、编辑器接入、降级链、护栏自检、SQLite 后端、题版、班级学情、提交归档、增量备份、AI 工作台、外部 API 与个人 Key、智能检索与深度思考、路由契约、账号安全中心（IP 封禁/异常登录/会话漂移）、腾讯位置服务接入（IP 定位/地理编码/天气/静态地图/校区位置）、教学资料组织、评测批次归档、附件摘要、离线工作台静态数据、记住我会话与三端权限清单、客户端资源本地化与内置、面向对象建模检测（封装/继承/多态识别与建模要求核对）、文件操作专题（读写/定位/二进制/三语言答案）、考试在线监控（心跳/多端检测/接口鉴权）、会话与监考面板修复（名单 CSV/文件解析/接线断言）、统一配置（环境变量覆盖/非法值报错/前端注入/数据目录去重）、考试地理监控（IP 位置解析/校区偏离/跨城突变/位置分布地图）。后端改动必执行 |
 | ui | 142 | 布局、配色、文案、页头页脚、历史面板、分栏拖动、编辑器高度、后台知识库视图、AI 看板 2.0、附件摘要界面、离线工作台、离线云同步、题库扩容端到端、专题分层导航与题库领域分组、监考实时面板（在线状态/多端提示/自动刷新）。前端改动必执行 |
 | env | 16 | 证书、启动脚本、Docker、语言探测、文档数字核对。更换机器或调整部署时执行 |
 | diag | 14 | 特定缺陷的一次性复现。默认跳过 |
 
-四个级别的条目合计 261（另有 verify-scenario-py / check-new-questions / audit-bank / check-bank-expansion 四个 .mjs 沿用同一分级，不计入 check-*.js 口径），与磁盘文件数一致，无跨级重复、无未登记脚本。`check-harness.js` 会静态检查两件事：core 脚本必须带机读结论（退出码、`node:assert` 或 FAIL 标记），以及每个脚本都登记在分级表里。
+四个级别的条目合计 262（另有 verify-scenario-py / check-new-questions / audit-bank / check-bank-expansion 四个 .mjs 沿用同一分级，不计入 check-*.js 口径），与磁盘文件数一致，无跨级重复、无未登记脚本。`check-harness.js` 会静态检查两件事：core 脚本必须带机读结论（退出码、`node:assert` 或 FAIL 标记），以及每个脚本都登记在分级表里。
 
-默认执行 core、ui、env 三级，共 247 个用例。全量执行约 50 至 60 分钟，默认三级约 25 分钟。
+默认执行 core、ui、env 三级，共 248 个用例。全量执行约 50 至 60 分钟，默认三级约 25 分钟。
 
 ### 16.2 运行方式
 
@@ -2854,6 +2862,14 @@ spanOffset 与 cbOffset 相差 1000px        位置错误
 | `PYEXAM_SCREEN_MAX_BYTES` / `PYEXAM_SCREEN_KEEP_MS` | `614400` / `600000` | 投屏单帧上限（字节）与保留时间（毫秒） |
 | `PYEXAM_CLIENT_EXAM_HEARTBEAT_MS` | `10000` | 前端考试心跳间隔（毫秒） |
 | `PYEXAM_CLIENT_SCREEN_INTERVAL_MS` / `PYEXAM_CLIENT_MONITOR_REFRESH_MS` | `2200` / `5000` | 前端投屏上传间隔、监考面板自动刷新间隔（毫秒） |
+| `PYEXAM_CLIENT_MONITOR_GEO_MAP_MS` | `30000` | 监考面板位置地图最短刷新间隔（毫秒） |
+| `TRUST_PROXY` | 未设置 | 设为 `1` 时信任反向代理的 `X-Forwarded-For` 作为客户端 IP（地理监控依赖真实来源 IP） |
+| `PYEXAM_GEO_CAMPUS_RADIUS_KM` | `80` | 考生 IP 位置距校区的最大允许距离（公里），超出标记「偏离校区」 |
+| `PYEXAM_GEO_JUMP_KM` | `200` | 同一考生考试期间位置突变判定阈值（公里） |
+| `PYEXAM_GEO_JUMP_WINDOW_MS` | `21600000` | 位置突变判定的时间窗（毫秒） |
+| `PYEXAM_GEO_IP_CACHE_TTL_MS` / `PYEXAM_GEO_IP_FAIL_TTL_MS` | `21600000` / `600000` | IP 定位成功/失败缓存时间（毫秒） |
+| `PYEXAM_GEO_IP_CACHE_ENTRIES` | `500` | IP 定位缓存条目上限 |
+| `PYEXAM_GEO_MAX_MARKERS` / `PYEXAM_GEO_MAP_SIZE` | `30` / `640*360` | 监考位置地图最多标注人数与静态图尺寸 |
 | `PYEXAM_CLIENT_RUN_TIMEOUT_MS` / `PYEXAM_CLIENT_AUTOSAVE_MS` | `4000` / `600` | 浏览器内执行时限、草稿自动保存间隔（毫秒） |
 | `PYEXAM_CAMPUS_WEATHER_TTL_MS` | `600000` | 校区天气缓存时间（毫秒） |
 | `PYEXAM_FILE_COUNT` / `PYEXAM_FILE_BYTES` / `PYEXAM_FILE_BASE64_BYTES` | `3` / `6291456` / `8388608` | 对话附件数量与大小限制 |

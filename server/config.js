@@ -255,6 +255,27 @@ export const SCREEN = Object.freeze({
 /** 投屏上传请求体上限（与单帧上限同源，避免两处数字漂移）。 */
 export const SCREEN_BODY_LIMIT = SCREEN.maxBytes;
 
+/* ---------------- 考试地理位置监控（监考/反作弊） ---------------- */
+
+export const EXAM_GEO = Object.freeze({
+  /** 同一 IP 定位结果的缓存时长；失败结果缓存更短，便于恢复后重试。 */
+  ipCacheTtlMs: envInt('PYEXAM_GEO_IP_CACHE_TTL_MS', 6 * HOUR, { min: MINUTE }),
+  ipFailTtlMs: envInt('PYEXAM_GEO_IP_FAIL_TTL_MS', 10 * MINUTE, { min: SECOND }),
+  ipCacheEntries: envInt('PYEXAM_GEO_IP_CACHE_ENTRIES', 500, { min: 1, max: 100000 }),
+  /** 考生 IP 位置与校区位置的最大允许距离（公里），超出标记「偏离校区」。 */
+  campusRadiusKm: envNumber('PYEXAM_GEO_CAMPUS_RADIUS_KM', 80, { min: 0, max: 20000 }),
+  /** 同一考生在一次考试中的位置突变阈值（公里）与时间窗。 */
+  jumpKm: envNumber('PYEXAM_GEO_JUMP_KM', 200, { min: 0, max: 20000 }),
+  jumpWindowMs: envInt('PYEXAM_GEO_JUMP_WINDOW_MS', 6 * HOUR, { min: MINUTE }),
+  /** 心跳触发 IP 定位预热的最大并发，避免占用过多腾讯位置服务配额。 */
+  warmConcurrency: envInt('PYEXAM_GEO_WARM_CONCURRENCY', 2, { min: 1, max: 20 }),
+  /** 监考汇总地图最多标注的人数与输出尺寸。 */
+  maxMarkers: envInt('PYEXAM_GEO_MAX_MARKERS', 30, { min: 1, max: 100 }),
+  mapSize: envString('PYEXAM_GEO_MAP_SIZE', '640*360'),
+  mapZoomMin: envInt('PYEXAM_GEO_MAP_ZOOM_MIN', 4, { min: 1, max: 18 }),
+  mapZoomMax: envInt('PYEXAM_GEO_MAP_ZOOM_MAX', 15, { min: 1, max: 18 }),
+});
+
 /* ---------------- 腾讯位置服务与校区 ---------------- */
 
 export const MAP = Object.freeze({
@@ -351,6 +372,8 @@ export const CLIENT = Object.freeze({
   screenJpegQuality: envNumber('PYEXAM_CLIENT_SCREEN_JPEG_QUALITY', 0.6, { min: 0.1, max: 1 }),
   monitorRefreshMs: envInt('PYEXAM_CLIENT_MONITOR_REFRESH_MS', 5 * SECOND, { min: 1000, max: 5 * MINUTE }),
   monitorScreenFreshMs: envInt('PYEXAM_CLIENT_MONITOR_SCREEN_FRESH_MS', 12 * SECOND, { min: 1000, max: 10 * MINUTE }),
+  /** 监考面板位置地图的最短刷新间隔（毫秒）。 */
+  monitorGeoMapMs: envInt('PYEXAM_CLIENT_MONITOR_GEO_MAP_MS', 30 * SECOND, { min: 1000, max: 10 * MINUTE }),
   finishRetryMs: envInt('PYEXAM_CLIENT_FINISH_RETRY_MS', 5 * SECOND, { min: 1000, max: 5 * MINUTE }),
   modePollMs: envInt('PYEXAM_CLIENT_MODE_POLL_MS', 15 * SECOND, { min: 1000, max: 10 * MINUTE }),
   fullscreenRetryArmMs: envInt('PYEXAM_CLIENT_FULLSCREEN_RETRY_ARM_MS', 3 * SECOND, { min: 0, max: MINUTE }),

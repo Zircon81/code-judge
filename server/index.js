@@ -35,7 +35,7 @@ import { getNote, listNotes, saveNote, initializeNotesStorage } from './notes.js
 import { listFavorites, toggleFavorite } from './favorites.js';
 import { buildLeaderboard } from './leaderboard.js';
 import {
-  BODY_LIMITS, DATA_DIR, HOST_IP, HTTPS, IS_LAN, JUDGE, PORT, RUNTIME, clientConfig,
+  BODY_LIMITS, DATA_DIR, HOST_IP, HTTPS, IS_LAN, JUDGE, PORT, RUNTIME, TRUST_PROXY, clientConfig,
 } from './config.js';
 
 /**
@@ -443,7 +443,7 @@ function parseBody(req) {
 // 直连部署以连接对端地址为准；反向代理部署时显式设置 TRUST_PROXY=1 才信任 X-Forwarded-For，避免客户端伪造。
 function clientIp(req) {
   const direct = (req.socket.remoteAddress || '').replace(/^::ffff:/, '');
-  if (process.env.TRUST_PROXY === '1') {
+  if (TRUST_PROXY) {
     const forwarded = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim().replace(/^::ffff:/, '');
     if (forwarded) return forwarded;
   }

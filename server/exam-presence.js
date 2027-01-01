@@ -190,6 +190,8 @@ export function presenceForExam(examId, now = Date.now()) {
     const enteredActive = active.filter(s => s.entered);
     const primary = enteredActive[0] || active[0] || latest;
     const { count, conflict } = conflictOf(enteredActive);
+    /* 在线会话的来源地址集合，供监考地理位置检测判断多端异地同时在线。 */
+    const ips = [...new Set((active.length ? active : all).map(s => s.ip).filter(Boolean))];
     const merged = new Map();
     for (const s of all) {
       for (const t of s.timings || []) {
@@ -212,6 +214,7 @@ export function presenceForExam(examId, now = Date.now()) {
       since: primary.firstAt || primary.at,
       device: primary.device || '',
       ip: primary.ip || '',
+      ips,
       sessions: count,
       conflict,
       timings: [...merged.values()].sort((a, b) => a.firstAt - b.firstAt || a.id.localeCompare(b.id)),

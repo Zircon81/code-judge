@@ -2,6 +2,8 @@
  * 由 server/index.js 的 handleApi 按领域拆分而来。
  * 路由匹配顺序、错误文案、状态码与响应封装保持与拆分前一致；共享依赖经 $ctx 注入。
  */
+import { buildExamGeoMap } from '../../exam-geo.js';
+
 export function createAdminExamRoutes($ctx) {
   const { loadQuestions, stats, abort, listExams, reviewConduct, buildSummary, resultsForExam, toCsv, removeExam, updateExam, getExamDetail, comparison, setPolicy, setKnownStudents, findSimilar, listUsers, sendJson, sendCsv, sendText, readBody, audit, getScreen } = $ctx;
   /* 文件名日期按服务器本地时区取：toISOString 是 UTC，凌晨导出会差一天 */
@@ -169,6 +171,18 @@ export function createAdminExamRoutes($ctx) {
       });
       res.end(frame.buffer);
       return;
+    }
+
+    // 某场考试的监考位置地图（管理员；服务端代理静态地图并缓存）
+    if (action === 'exams' && parts[2] && parts[3] === 'geo-map' && method === 'GET') {
+      const all = await loadQuestions();
+      const users = await listUsers();
+      setKnownStudents(users.filter(u => u.role !== 'admin').map(u => u.id));
+      const nameOf = new Map(users.map(u => [u.id, u.nickname || u.username]));
+      const data = await resultsForExam(parts[2], all, nameOf);
+      if (!data) return sendJson(res, 404, { error: '考试不存在' });
+      const geoMap = await buildExamGeoMap(data.monitoring, { refresh: url.searchParams.get('refresh') === '1' });
+      return sendJson(res, 200, geoMap);
     }
 
     // 某场考试的全体成绩：/api/admin/exams/:id/results

@@ -53,6 +53,8 @@ export const CONFIG = {
   /** 监考面板自动刷新间隔与投屏画面新鲜度阈值（毫秒）。 */
   monitorRefreshMs: runtimeNumber(injectedConfig.monitorRefreshMs, 5000, { min: 1000, max: 300000 }),
   monitorScreenFreshMs: runtimeNumber(injectedConfig.monitorScreenFreshMs, 12000, { min: 1000, max: 600000 }),
+  /** 监考面板位置地图的最短刷新间隔（毫秒）。 */
+  monitorGeoMapMs: runtimeNumber(injectedConfig.monitorGeoMapMs, 30000, { min: 1000, max: 600000 }),
   /** 交卷自动重试间隔、模式轮询间隔（毫秒）。 */
   finishRetryMs: runtimeNumber(injectedConfig.finishRetryMs, 5000, { min: 1000, max: 300000 }),
   modePollMs: runtimeNumber(injectedConfig.modePollMs, 15000, { min: 1000, max: 600000 }),

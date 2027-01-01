@@ -178,26 +178,103 @@ function cacheStaticMap(key, value) {
  * 静态地图：由服务端代取并转为 data URL，前端不需要接触 Key。
  * 仅接受有限范围内的坐标与受控尺寸，避免被当作任意图片代理。
  */
-export async function staticMapDataUrl({ lat, lng, zoom = DEFAULT_STATIC_ZOOM, size = '' } = {}) {
-  const latNum = finiteNumber(lat);
-  const lngNum = finiteNumber(lng);
-  if (latNum === null || lngNum === null || Math.abs(latNum) > 90 || Math.abs(lngNum) > 180) {
-    throw fail('坐标无效', 400, 'TENCENT_MAP_COORDS');
+const MARKER_COLORS = new Set(['red', 'blue', 'green', 'purple', 'yellow', 'orange', 'pink', 'gray', 'black', 'white']);
+
+function cleanMarker(marker) {
+  const lat = finiteNumber(marker?.lat);
+  const lng = finiteNumber(marker?.lng);
+  if (lat === null || lng === null || Math.abs(lat) > 90 || Math.abs(lng) > 180) {
+    throw fail('标记坐标无效', 400, 'TENCENT_MAP_COORDS');
   }
-  const zoomNum = Math.max(5, Math.min(18, Math.round(Number(zoom) || DEFAULT_STATIC_ZOOM)));
+  const color = String(marker?.color || 'red').toLowerCase();
+  const label = /^[A-Za-z0-9]{1,2}$/.test(String(marker?.label || '')) ? String(marker.label) : '';
+  return { lat, lng, color: MARKER_COLORS.has(color) ? color : 'red', label };
+}
+
+/** 按标记点跨度推算合适的缩放级别（无显式 zoom 时使用）。 */
+function autoZoom(points, minZoom, maxZoom) {
+  if (!points.length) return maxZoom;
+  const lats = points.map(p => p.lat), lngs = points.map(p => p.lng);
+  const latMin = Math.min(...lats), latMax = Math.max(...lats);
+  const lngMin = Math.min(...lngs), lngMax = Math.max(...lngs);
+  const midLat = (latMin + latMax) / 2;
+  const spanKm = Math.max(
+    (latMax - latMin) * 111,
+    (lngMax - lngMin) * 111 * Math.max(0.1, Math.cos(midLat * Math.PI / 180)),
+  );
+  let zoom = 4;
+  if (spanKm <= 1) zoom = 15;
+  else if (spanKm <= 5) zoom = 13;
+  else if (spanKm <= 20) zoom = 11;
+  else if (spanKm <= 80) zoom = 9;
+  else if (spanKm <= 300) zoom = 7;
+  else if (spanKm <= 1000) zoom = 5;
+  return Math.max(minZoom, Math.min(maxZoom, zoom));
+}
+
+/**
+ * 静态地图：由服务端代取并转为 data URL，前端不需要接触 Key。
+ * 仅接受有限范围内的坐标与受控尺寸，避免被当作任意图片代理。
+ * 支持传入多个 markers（最多 100 个）用于监考位置分布图；不传时保持单点行为。
+ */
+export async function staticMapDataUrl({
+  lat, lng, zoom, size = '', markers = null, center = null, refresh = false,
+} = {}) {
+  const hasMarkers = Array.isArray(markers);
+  if (hasMarkers && (!markers.length || markers.length > 100)) {
+    throw fail('标记数量应为 1–100 个', 400, 'TENCENT_MAP_MARKERS');
+  }
+  let points;
+  if (hasMarkers) {
+    points = markers.map(cleanMarker);
+  } else {
+    const latNum = finiteNumber(lat);
+    const lngNum = finiteNumber(lng);
+    if (latNum === null || lngNum === null || Math.abs(latNum) > 90 || Math.abs(lngNum) > 180) {
+      throw fail('坐标无效', 400, 'TENCENT_MAP_COORDS');
+    }
+    points = [{ lat: latNum, lng: lngNum, color: 'red', label: '' }];
+  }
+
+  let centerLat;
+  let centerLng;
+  if (hasMarkers && center && finiteNumber(center.lat) !== null && finiteNumber(center.lng) !== null
+    && Math.abs(finiteNumber(center.lat)) <= 90 && Math.abs(finiteNumber(center.lng)) <= 180) {
+    centerLat = finiteNumber(center.lat);
+    centerLng = finiteNumber(center.lng);
+  } else if (hasMarkers) {
+    centerLat = points.reduce((sum, p) => sum + p.lat, 0) / points.length;
+    centerLng = points.reduce((sum, p) => sum + p.lng, 0) / points.length;
+  } else {
+    centerLat = points[0].lat;
+    centerLng = points[0].lng;
+  }
+
+  const zoomNum = hasMarkers
+    ? (zoom === undefined || zoom === null || !Number.isFinite(Number(zoom))
+      ? autoZoom(points, 4, DEFAULT_STATIC_ZOOM)
+      : Math.max(4, Math.min(18, Math.round(Number(zoom)))))
+    : Math.max(5, Math.min(18, Math.round(Number(zoom) || DEFAULT_STATIC_ZOOM)));
   const dim = /^\d{2,3}\*\d{2,3}$/.test(String(size)) ? String(size) : DEFAULT_STATIC_SIZE;
-  const cacheKey = `${latNum.toFixed(3)},${lngNum.toFixed(3)},${zoomNum},${dim}`;
-  const hit = staticMapCache.get(cacheKey);
+  const cacheKey = hasMarkers
+    ? `m|${points.map(p => `${p.lat.toFixed(3)},${p.lng.toFixed(3)},${p.color},${p.label}`).join(';')}|${centerLat.toFixed(3)},${centerLng.toFixed(3)}|${zoomNum}|${dim}`
+    : `${points[0].lat.toFixed(3)},${points[0].lng.toFixed(3)},${zoomNum},${dim}`;
+  const hit = refresh ? null : staticMapCache.get(cacheKey);
   if (hit && Date.now() - hit.at < STATIC_MAP_TTL_MS) return hit.value;
 
   const { key } = readKey();
   if (!key) throw fail('未配置腾讯位置服务 Key', 503, 'TENCENT_MAP_NO_KEY');
 
   const url = new URL(apiBase() + '/ws/staticmap/v2/');
-  url.searchParams.set('center', `${latNum},${lngNum}`);
+  url.searchParams.set('center', `${centerLat},${centerLng}`);
   url.searchParams.set('zoom', String(zoomNum));
   url.searchParams.set('size', dim);
-  url.searchParams.set('markers', `size:mid|color:red|${latNum},${lngNum}`);
+  for (const point of points) {
+    const value = hasMarkers
+      ? `size:mid|color:${point.color}${point.label ? '|label:' + point.label : ''}|${point.lat},${point.lng}`
+      : `size:mid|color:red|${point.lat},${point.lng}`;
+    url.searchParams.append('markers', value);
+  }
   url.searchParams.set('key', key);
 
   let response;
@@ -218,6 +295,11 @@ export async function staticMapDataUrl({ lat, lng, zoom = DEFAULT_STATIC_ZOOM, s
   const dataUrl = `data:${contentType.split(';')[0]};base64,${buffer.toString('base64')}`;
   cacheStaticMap(cacheKey, dataUrl);
   return dataUrl;
+}
+
+/** 清空静态地图缓存（测试与配置切换时使用）。 */
+export function clearTencentMapCache() {
+  staticMapCache.clear();
 }
 
 export const LIMITS = {

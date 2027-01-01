@@ -1026,6 +1026,12 @@ export function adminExamResults(examId) {
   return request('/admin/exams/' + encodeURIComponent(examId) + '/results', { timeoutMs: 8000 });
 }
 
+/** 某场考试的监考位置地图与考生位置标记（管理员；服务端代理静态地图）。 */
+export function adminExamGeoMap(examId, refresh = false) {
+  const q = refresh ? '?refresh=1' : '';
+  return request('/admin/exams/' + encodeURIComponent(examId) + '/geo-map' + q, { timeoutMs: 12000 });
+}
+
 /** 管理员拉取某位考生的最近一帧界面投屏（返回 Blob；无画面时返回 null）。 */
 export async function adminExamScreen(examId, uid, stamp = 0) {
   const controller = new AbortController();

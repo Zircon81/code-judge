@@ -184,7 +184,7 @@ try {
   assert.ok(first.timeline.includes('作答中'), '当前题应标记作答中：' + first.timeline);
   assert.ok(first.screenText.includes('实时投屏中'), '详情应显示投屏状态：' + first.screenText);
   assert.ok(first.screenImg && first.screenImg.w > 0 && first.screenImg.h > 0, '投屏画面应加载成功：' + JSON.stringify(first.screenImg));
-  assert.deepEqual(first.filterOptions, ['all', 'pending', 'linked', 'idle', 'none', 'forced', 'online', 'entered', 'notentered', 'conflict', 'sharing']);
+  assert.deepEqual(first.filterOptions, ['all', 'pending', 'linked', 'idle', 'none', 'forced', 'online', 'entered', 'notentered', 'conflict', 'geo', 'sharing']);
 
   // 点击投屏画面放大，Esc 关闭
   const zoomed = await adm.evaluate(async () => {

@@ -3,6 +3,7 @@
  * 路由匹配顺序、错误文案、状态码与响应封装保持与拆分前一致；共享依赖经 $ctx 注入。
  */
 import { SCREEN_BODY_LIMIT } from '../config.js';
+import { clearExamGeo, observePresenceGeo } from '../exam-geo.js';
 
 /** 读取投屏上传的二进制请求体（限大小），不走 JSON 解析。 */
 function readRawBody(req, limit) {
@@ -163,6 +164,7 @@ export function createExamRoutes($ctx) {
       if (!exam) return sendJson(res, 409, { error: '没有进行中的考试' });
       clearExamPresence(exam.id);
       clearExamScreen(exam.id);
+      clearExamGeo(exam.id);
       audit(req, 'exam.end', exam.title || body.examId, '提前收卷');
       return sendJson(res, 200, { exam, mode: 'practice' });
     }
@@ -258,6 +260,7 @@ export function createExamRoutes($ctx) {
           timings.push({ id, firstAt, lastAt });
         }
       }
+      const ip = clientIp(req);
       const info = recordPresence({
         examId: exam.id,
         uid: req.user.id,
@@ -267,11 +270,22 @@ export function createExamRoutes($ctx) {
         fullscreen: body?.fullscreen === true,
         hidden: body?.hidden === true,
         idleSec: body?.idleSec,
-        ip: clientIp(req),
+        ip,
         ua: String(req.headers['user-agent'] || ''),
         timings,
         minAt,
       });
+      /*
+       * 来源 IP 地理位置观察：异步解析（带缓存，不阻塞心跳），首次出现
+       * 偏离校区 / 位置跨城变化时记录一条「地理位置异常」仅供监考复核；
+       * 默认规则不含该类型，教师可在本场监考规则里勾选后才计入处罚。
+       */
+      void observePresenceGeo({ examId: exam.id, uid: req.user.id, ip, now })
+        .then((result) => {
+          if (!result?.newFlags?.length) return null;
+          return addViolation(questionId, 'geo-anomaly', req.user.id, exam.id);
+        })
+        .catch(() => null);
       const base = {
         examId: exam.id,
         at: info.at,

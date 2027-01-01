@@ -40,7 +40,7 @@ function probe(env, body = '') {
       limits: c.LIMITS, judge: c.JUDGE, bodyLimits: c.BODY_LIMITS,
       auth: c.AUTH, security: c.SECURITY_LIMITS, presence: c.PRESENCE, screen: c.SCREEN,
       seal: c.SEAL, recovery: c.RECOVERY, docker: c.DOCKER, ipIntel: c.IP_INTEL, store: c.STORE,
-      map: c.MAP, campus: c.CAMPUS, files: c.FILE_LIMITS, offline: c.OFFLINE,
+      map: c.MAP, campus: c.CAMPUS, examGeo: c.EXAM_GEO, files: c.FILE_LIMITS, offline: c.OFFLINE,
       runtime: c.RUNTIME, reminder: c.REMINDER, ai: c.AI, cert: c.CERT, client: c.CLIENT,
       clientConfig: c.clientConfig(), summary: limitSummary(),
     };
@@ -119,6 +119,15 @@ assert.equal(defaults.store.perfKeep, 200);
 assert.equal(defaults.store.maxCodeChars, 64 * 1024);
 assert.equal(defaults.store.dedupeWindowMs, 60000);
 assert.equal(defaults.store.draftsPerUser, 300);
+assert.equal(defaults.examGeo.campusRadiusKm, 80);
+assert.equal(defaults.examGeo.jumpKm, 200);
+assert.equal(defaults.examGeo.jumpWindowMs, 6 * 3600 * 1000);
+assert.equal(defaults.examGeo.ipCacheTtlMs, 6 * 3600 * 1000);
+assert.equal(defaults.examGeo.ipFailTtlMs, 10 * 60 * 1000);
+assert.equal(defaults.examGeo.maxMarkers, 30);
+assert.equal(defaults.examGeo.mapSize, '640*360');
+assert.equal(defaults.client.monitorGeoMapMs, 30000);
+assert.equal(defaults.clientConfig.monitorGeoMapMs, 30000);
 assert.equal(defaults.runtime.shutdownGraceMs, 10000);
 assert.equal(defaults.runtime.responseGzipMinBytes, 1024);
 
@@ -161,6 +170,10 @@ const overridden = readConfig({
   PYEXAM_INTEL_GEO_TIMEOUT_MS: '2500',
   PYEXAM_MAX_CODE_CHARS: '4096',
   PYEXAM_SHUTDOWN_GRACE_MS: '3000',
+  PYEXAM_GEO_CAMPUS_RADIUS_KM: '35',
+  PYEXAM_GEO_JUMP_KM: '500',
+  PYEXAM_GEO_MAX_MARKERS: '12',
+  PYEXAM_CLIENT_MONITOR_GEO_MAP_MS: '15000',
 });
 assert.equal(overridden.port, 5123);
 assert.equal(overridden.host, '127.0.0.1');
@@ -197,6 +210,11 @@ assert.equal(overridden.docker.disabled, true);
 assert.equal(overridden.ipIntel.geoTimeoutMs, 2500);
 assert.equal(overridden.store.maxCodeChars, 4096);
 assert.equal(overridden.runtime.shutdownGraceMs, 3000);
+assert.equal(overridden.examGeo.campusRadiusKm, 35);
+assert.equal(overridden.examGeo.jumpKm, 500);
+assert.equal(overridden.examGeo.maxMarkers, 12);
+assert.equal(overridden.client.monitorGeoMapMs, 15000);
+assert.equal(overridden.clientConfig.monitorGeoMapMs, 15000);
 
 /* ③ 辅助解析函数 */
 const helper = readConfig({ TEST_BOOL: 'yes', TEST_NUM: '0.75' }, `
@@ -281,6 +299,10 @@ for (const [rel, needle] of [
   ['server/docker.js', 'DOCKER.pythonImage'],
   ['server/ip-intel.js', 'IP_INTEL.geoTimeoutMs'],
   ['server/store.js', 'STORE.maxCodeChars'],
+  ['server/exam-geo.js', 'EXAM_GEO.campusRadiusKm'],
+  ['server/exam-geo.js', 'EXAM_GEO.jumpKm'],
+  ['server/exam-geo.js', 'EXAM_GEO.maxMarkers'],
+  ['server/index.js', 'TRUST_PROXY'],
   ['server/routes/exam.js', 'SCREEN_BODY_LIMIT'],
   ['server/routes/judge.js', 'BODY_LIMITS.stdinBytes'],
 ]) {
@@ -296,6 +318,7 @@ for (const [rel, needle] of [
   ['public/js/exam-screen.js', 'CONFIG.screenJpegQuality'],
   ['public/js/exam-monitor.js', 'CONFIG.monitorRefreshMs'],
   ['public/js/exam-monitor.js', 'CONFIG.monitorScreenFreshMs'],
+  ['public/js/exam-monitor.js', 'CONFIG.monitorGeoMapMs'],
   ['public/js/main.js', 'CONFIG.draftPushDebounceMs'],
   ['public/js/main.js', 'CONFIG.finishRetryMs'],
   ['public/js/main.js', 'CONFIG.modePollMs'],
@@ -304,7 +327,7 @@ for (const [rel, needle] of [
   assert.ok(read(rel).includes(needle), `${rel} 应使用前端统一配置 ${needle}`);
 }
 const readme = read('README.md');
-for (const key of ['PYEXAM_JUDGE_TIMEOUT_MS', 'PYEXAM_CLIENT_EXAM_HEARTBEAT_MS', 'PYEXAM_PRESENCE_ONLINE_MS', 'server/config.js']) {
+for (const key of ['PYEXAM_JUDGE_TIMEOUT_MS', 'PYEXAM_CLIENT_EXAM_HEARTBEAT_MS', 'PYEXAM_PRESENCE_ONLINE_MS', 'PYEXAM_GEO_CAMPUS_RADIUS_KM', 'server/config.js']) {
   assert.ok(readme.includes(key), `README 环境变量附录应说明 ${key}`);
 }
 

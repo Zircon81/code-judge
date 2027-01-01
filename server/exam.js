@@ -6,6 +6,7 @@ import { summarizeVerdict } from './judge-jobs.js';
 import { onReload } from './recovery.js';
 import { presenceForExam } from './exam-presence.js';
 import { screenForExam } from './exam-screen.js';
+import { enrichMonitoringGeo } from './exam-geo.js';
 /**
  * 考试：下发、时间窗、作答记录。
  *
@@ -791,6 +792,9 @@ export async function resultsForExam(examId, questions = [], nameOf = new Map())
     };
   };
 
+  const monitoring = monitorIds.map(monitorRow);
+  await enrichMonitoringGeo(monitoring, exam.id);
+
   return {
     exam: {
       id: exam.id,
@@ -802,7 +806,7 @@ export async function resultsForExam(examId, questions = [], nameOf = new Map())
       questions: examQuestions.map(({ id, title }) => ({ id, title })),
     },
     rows,
-    monitoring: monitorIds.map(monitorRow),
+    monitoring,
     stats: { count: rows.length, average: avg, maxTotal: rows[0]?.total || 0 },
     report: status === 'ended' ? buildLearningReport(examQuestions, questions, details) : null,
     rejudgeHistory: (exam.rejudgeHistory || []).map(event => ({
@@ -1194,7 +1198,7 @@ async function applyExamRejudgeUnlocked(examId, questionId, batch) {
  * 由服务端合并事件，在同一写入中计次和交卷。
  */
 const eventKinds = new Set(['copy','cut','paste','drop','drag','contextmenu','switch-away',
-  'exit-fullscreen','window-blur','devtools-shortcut','blocked-shortcut','multi-tab','multi-device','idle','burst']);
+  'exit-fullscreen','window-blur','devtools-shortcut','blocked-shortcut','multi-tab','multi-device','geo-anomaly','idle','burst']);
 const defaults={limit:3,action:'submit',seconds:5,kinds:['paste','drop']};
 export function setPolicy(id,policy,actor) {
   return examWrites.run(async()=>{
@@ -1225,6 +1229,7 @@ function incident(kind) {
   if (['paste','drop'].includes(kind)) return 'external';
   if (['switch-away','window-blur','exit-fullscreen'].includes(kind)) return 'focus';
   if (kind === 'multi-device') return 'device';
+  if (kind === 'geo-anomaly') return 'geo';
   return kind;
 }
 export function examConduct(exam, uid) {

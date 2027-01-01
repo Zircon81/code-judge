@@ -54,6 +54,8 @@ const hasConflict = m => {
   const p = presenceOf(m);
   return !!p && (p.sessions > 1 || p.conflict);
 };
+const geoOf = m => (m && m.geo) || null;
+const hasGeoRisk = m => !!geoOf(m)?.risk;
 
 function pending(m) {
   const last = (m.decisions || []).at(-1);
@@ -93,6 +95,7 @@ export function monitorPanel(initialData, options = {}) {
     entered: '已进入考试',
     notentered: '未进入考试',
     conflict: '多端或多窗口',
+    geo: '位置异常',
     sharing: '投屏中',
   });
   const list = el('div', '', 'monitor-list'), detail = el('div', '', 'monitor-detail');
@@ -372,7 +375,25 @@ export function monitorPanel(initialData, options = {}) {
     settings.open = wasOpen;
   }
   rules(true);
-  panel.append(title, settings, toolbar, grid, similarity(() => data, choose));
+  const geoMapBox = el('div', '', 'monitor-geo-map');
+  const geoMapHead = el('div', '', 'monitor-timeline-head');
+  const geoMapMeta = el('span', '', 'note');
+  const geoMapRefresh = button('刷新地图', () => loadGeoMap(true));
+  geoMapHead.append(el('strong', '考生位置分布'), geoMapMeta, geoMapRefresh);
+  const geoMapBody = el('div', '', 'monitor-geo-map-body');
+  const geoMapImg = document.createElement('img');
+  geoMapImg.className = 'monitor-geo-map-img';
+  geoMapImg.alt = '考生位置分布地图（绿=校区，蓝=正常，红=位置异常）';
+  geoMapImg.hidden = true;
+  const geoMapPlaceholder = el('div', '展开面板后加载位置地图', 'monitor-screen-empty');
+  geoMapImg.onerror = () => {
+    geoMapImg.hidden = true;
+    geoMapPlaceholder.hidden = false;
+    geoMapPlaceholder.textContent = '位置地图加载失败，请点击「刷新地图」重试';
+  };
+  geoMapBody.append(geoMapImg, geoMapPlaceholder);
+  geoMapBox.append(geoMapHead, geoMapBody);
+  panel.append(title, settings, toolbar, geoMapBox, grid, similarity(() => data, choose));
 
   function choose(id) {
     search.value = '';
@@ -382,6 +403,57 @@ export function monitorPanel(initialData, options = {}) {
     draw();
     revealSelection = false;
     detail.scrollIntoView({ block: 'nearest' });
+  }
+
+  let geoMapLoading = false;
+  let geoMapLoadedAt = 0;
+  let geoMapSig = '';
+  function geoMonitorSignature() {
+    return (data.monitoring || []).map(m => [
+      m.uid, geoOf(m)?.status || '', geoOf(m)?.lat ?? '', geoOf(m)?.lng ?? '', geoOf(m)?.risk ? 1 : 0,
+    ].join(':')).join('|');
+  }
+  async function loadGeoMap(force = false) {
+    if (geoMapLoading) return;
+    const now = Date.now();
+    const sig = geoMonitorSignature();
+    if (!force && sig === geoMapSig && now - geoMapLoadedAt < CONFIG.monitorGeoMapMs) return;
+    if (data.exam.status !== 'active' && !force) return;
+    geoMapLoading = true;
+    geoMapMeta.textContent = '正在加载位置地图…';
+    try {
+      const info = await api.adminExamGeoMap(data.exam.id, force);
+      geoMapSig = geoMonitorSignature();
+      geoMapLoadedAt = Date.now();
+      if (!info.keyConfigured) {
+        geoMapImg.hidden = true;
+        geoMapPlaceholder.hidden = false;
+        geoMapPlaceholder.textContent = '未配置腾讯位置服务，无法显示位置地图';
+      } else if (!info.mapImage) {
+        geoMapImg.hidden = true;
+        geoMapPlaceholder.hidden = false;
+        geoMapPlaceholder.textContent = info.reason === 'no-location'
+          ? '暂无可定位的公网 IP（本机或局域网地址不参与位置解析）'
+          : (info.mapError || '暂无位置地图');
+      } else {
+        geoMapImg.src = info.mapImage;
+        geoMapImg.hidden = false;
+        geoMapPlaceholder.hidden = true;
+      }
+      const bits = [];
+      if (info.campus) bits.push('校区：' + info.campus.name + (info.radiusKm != null ? '（判定半径 ' + info.radiusKm + ' 公里）' : ''));
+      bits.push('已定位 ' + (info.mapped || 0) + ' 人');
+      if (info.riskCount) bits.push('位置异常 ' + info.riskCount + ' 人');
+      if (info.truncated) bits.push('仅标注前 ' + info.mapped + ' 人');
+      if (info.mapImage) bits.push('绿=校区 · 蓝=正常 · 红=位置异常');
+      const riskNames = (info.markers || []).filter(m => m.kind === 'candidate' && m.risk).map(m => m.name);
+      if (riskNames.length) bits.push('异常：' + riskNames.slice(0, 5).join('、') + (riskNames.length > 5 ? ' 等' : ''));
+      geoMapMeta.textContent = bits.join(' · ');
+    } catch (error) {
+      geoMapMeta.textContent = '位置地图加载失败：' + (error.message || error);
+    } finally {
+      geoMapLoading = false;
+    }
   }
 
   function draw() {
@@ -398,10 +470,12 @@ export function monitorPanel(initialData, options = {}) {
       entered: m => isEntered(m),
       notentered: m => isOnline(m) && !presenceOf(m)?.entered,
       conflict: m => hasConflict(m),
+      geo: m => hasGeoRisk(m),
       sharing: m => isSharing(m),
     }[filter.value] || (() => true);
     const people = all.filter(m => (m.name + ' ' + m.username).toLowerCase().includes(search.value.trim().toLowerCase()) && activeFilter(m))
       .sort((a, b) => Number(pending(b)) - Number(pending(a)) || Number(hasConflict(b)) - Number(hasConflict(a))
+        || Number(hasGeoRisk(b)) - Number(hasGeoRisk(a))
         || b.strikes - a.strikes || (b.events || []).length - (a.events || []).length
         || Number(isOnline(b)) - Number(isOnline(a)));
     const onlineCount = all.filter(isOnline).length;
@@ -409,8 +483,10 @@ export function monitorPanel(initialData, options = {}) {
     const conflictCount = all.filter(hasConflict).length;
     const notFullscreen = all.filter(m => isEntered(m) && presenceOf(m) && !presenceOf(m).fullscreen).length;
     const sharingCount = all.filter(isSharing).length;
+    const geoRiskCount = all.filter(hasGeoRisk).length;
     title.textContent = '监考与查重  ·  在线 ' + onlineCount + ' / ' + all.length + '  ·  已进入 ' + enteredCount
       + '  ·  投屏中 ' + sharingCount + '  ·  非全屏 ' + notFullscreen + '  ·  多端/多窗口 ' + conflictCount
+      + '  ·  位置异常 ' + geoRiskCount
       + '  ·  有新线索 ' + all.filter(pending).length + '  ·  强制交卷 ' + all.filter(m => m.forced).length;
     shown = people.length;
     /* 自动刷新每 5 秒重绘详情：保留正在看的逐笔处罚展开状态与滚动位置 */
@@ -448,6 +524,7 @@ export function monitorPanel(initialData, options = {}) {
         else sub = '在线 · 全屏';
       } else if (p?.lastSeen) sub = '离线';
       else sub = person.attempts ? person.attempts + ' 次提交' : '未进入';
+      if (hasGeoRisk(person)) sub = '位置异常 · ' + sub;
       b.append(dot, el('span', person.name, 'p-name'), el('small', sub));
       b.setAttribute('aria-pressed', String(person === m));
       list.append(b);
@@ -476,6 +553,9 @@ export function monitorPanel(initialData, options = {}) {
         p.questionId ? '当前题 ' + questionCode(p.questionId) : '',
         p.device || '',
         p.ip ? 'IP ' + p.ip : '',
+        geoOf(m)?.status === 'ok'
+          ? geoOf(m).label + (geoOf(m).distanceKm != null ? '（距校区 ' + geoOf(m).distanceKm + ' 公里）' : '')
+          : (geoOf(m)?.label || ''),
         p.sessions > 1 ? '同时 ' + p.sessions + ' 个会话进入' : '',
       ].filter(Boolean);
       const line = el('p', '实时状态：' + bits.join(' · '), 'note monitor-presence');
@@ -521,6 +601,32 @@ export function monitorPanel(initialData, options = {}) {
     }
     screenBox.append(screenBody);
     detail.append(screenBox);
+
+    // 地理位置与风险（来源 IP 解析，仅作监考复核线索）
+    const geo = geoOf(m);
+    if (geo) {
+      const geoBox = el('div', '', 'monitor-geo' + (geo.risk ? ' is-alert' : ''));
+      const geoHead = el('div', '', 'monitor-timeline-head');
+      geoHead.append(el('strong', '地理位置'));
+      if (geo.status === 'ok') {
+        const dist = geo.distanceKm != null ? ' · 距校区 ' + geo.distanceKm + ' 公里' : '';
+        const within = geo.withinCampus === false ? ' · 偏离校区' : (geo.withinCampus === true && geo.campusName ? ' · 位于' + geo.campusName + '附近' : '');
+        geoHead.append(el('span', geo.label + dist + within, 'note'));
+      } else {
+        geoHead.append(el('span', geo.label || '暂无位置信息', 'note'));
+      }
+      geoBox.append(geoHead);
+      if (geo.flags?.length) {
+        const flagRow = el('div', '', 'monitor-geo-flags');
+        for (const flag of geo.flags) {
+          flagRow.append(el('span', '⚠ ' + (flag.label || flag.code) + (flag.detail ? '：' + flag.detail : ''), 'monitor-geo-flag'));
+        }
+        geoBox.append(flagRow);
+      } else if (geo.status === 'ok') {
+        geoBox.append(el('p', '来源 IP 位置未见异常；地理位置仅作监考复核线索，可能受代理或运营商定位误差影响。', 'note'));
+      }
+      detail.append(geoBox);
+    }
 
     // 每题作答时间段（开始/结束精确到秒）
     const timeline = el('div', '', 'monitor-timeline');
@@ -611,6 +717,7 @@ export function monitorPanel(initialData, options = {}) {
       actions.append(b);
     }
     detail.append(actions);
+    if (panel.open) loadGeoMap().catch(() => null);
     if (zoom) {
       if (zoom.uid !== m.uid) closeZoom();
       else if (m.screen && !m.submitted && !m.forced) {
@@ -633,6 +740,7 @@ export function monitorPanel(initialData, options = {}) {
       const active = list.querySelector('[aria-pressed=true]');
       if (active) list.scrollTop = active.offsetTop;
       scheduleAuto();
+      loadGeoMap().catch(() => null);
       if (Date.now() - lastRefresh > 4000) refresh(false).catch(() => null);
     } else {
       stopAuto();
