@@ -32,7 +32,13 @@ let pythonCmd = null;
 /** 跑一个命令并收输出，永不抛错。 */
 function tryRun(cmd, args) {
   return new Promise(resolve => {
-    const child = spawn(cmd, args, { windowsHide: true });
+    let child;
+    try {
+      child = spawn(cmd, args, { windowsHide: true });
+    } catch {
+      resolve(null);
+      return;
+    }
     let out = '';
     child.stdout.on('data', d => { out += d; });
     child.stderr.on('data', d => { out += d; });
@@ -54,13 +60,44 @@ async function whichCmd(cmd) {
   const out = await tryRun(finder, [cmd]);
   if (!out) return null;
 
-  // where 可能返回多行（比如 Python 装了正式版又留了 Store 存根），取第一个真实存在的
+  // where 可能返回多行（比如 Python 装了正式版又留了 Store 存根，或 .cmd 包装器与 .exe 并存），
+  // 优先取真实 .exe，避免 Windows 上直接 spawn .cmd/.bat 触发 EINVAL。
+  const found = [];
   for (const line of out.split(/\r?\n/).map(l => l.trim()).filter(Boolean)) {
     try {
-      if (existsSync(line)) return line;
+      if (existsSync(line)) found.push(line);
     } catch { /* 继续试下一个 */ }
   }
-  return null;
+  return found.find(line => /\.exe$/i.test(line)) || found[0] || null;
+}
+
+/** 统一目标版本：与 README、CI、容器镜像及浏览器内 Pyodide（CPython 3.13.2）保持一致。 */
+export const PYTHON_TARGET = '3.13';
+
+/** 从 `Python 3.13.14` 这类输出中解析版本号。 */
+export function pythonVersionFromText(text) {
+  const m = /Python\s+(\d+)\.(\d+)(?:\.(\d+))?/i.exec(String(text || ''));
+  if (!m) return null;
+  return { major: Number(m[1]), minor: Number(m[2]), patch: Number(m[3] || 0), key: `${m[1]}.${m[2]}` };
+}
+
+/**
+ * 在候选解释器中选出判题解释器：优先统一目标版本（3.13），
+ * 没有时再按版本号从高到低回退，避免机器上留有更高版本时静默偏离统一基线。
+ */
+export function pickPreferredPython(candidates) {
+  const valid = (candidates || []).filter(item => item && item.cmd && item.version);
+  if (!valid.length) return null;
+  return [...valid].sort((a, b) => {
+    const va = pythonVersionFromText(a.version);
+    const vb = pythonVersionFromText(b.version);
+    const ta = va && va.key === PYTHON_TARGET ? 1 : 0;
+    const tb = vb && vb.key === PYTHON_TARGET ? 1 : 0;
+    if (ta !== tb) return tb - ta;
+    const na = va ? va.major * 1e6 + va.minor * 1e3 + va.patch : 0;
+    const nb = vb ? vb.major * 1e6 + vb.minor * 1e3 + vb.patch : 0;
+    return nb - na || String(b.cmd).localeCompare(String(a.cmd));
+  })[0];
 }
 
 /** 从解释器路径提取常见安装目录的版本数字（Python312 → 312，Python39 → 39）。 */
@@ -115,28 +152,41 @@ function commonPythonPaths() {
 export async function detectPython() {
   if (pythonCmd) return pythonCmd;
 
-  // ① 先按常见位置找，最快也最确定
-  for (const exe of commonPythonPaths()) {
-    const version = await tryRun(exe, ['--version']);
-    if (version) {
-      pythonCmd = { cmd: exe, version, source: 'common-path' };
+  const candidates = [];
+  const seen = new Set();
+  const add = async (cmd, source) => {
+    if (!cmd) return;
+    const key = process.platform === 'win32' ? String(cmd).toLowerCase() : String(cmd);
+    if (seen.has(key)) return;
+    seen.add(key);
+    const version = await tryRun(cmd, ['--version']);
+    if (version) candidates.push({ cmd, version, source });
+  };
+
+  // ⓪ 显式指定优先（部署方可用 PYEXAM_PYTHON 固定解释器）
+  const override = String(process.env.PYEXAM_PYTHON || '').trim();
+  if (override) {
+    const resolved = path.isAbsolute(override) || /[\\/]/.test(override)
+      ? override
+      : await whichCmd(override);
+    await add(resolved || override, 'env');
+    if (candidates.length) {
+      pythonCmd = candidates[0];
       return pythonCmd;
     }
   }
 
-  // ② 再用 where / which 解析命令名
-  for (const name of ['python', 'python3', 'py']) {
-    const exe = await whichCmd(name);
-    if (!exe) continue;
-    const version = await tryRun(exe, ['--version']);
-    if (version) {
-      pythonCmd = { cmd: exe, version, source: 'which' };
-      return pythonCmd;
-    }
+  // ① 常见安装位置 + PATH；统一按目标版本 3.13 优先，再按版本降序
+  for (const exe of commonPythonPaths()) await add(exe, 'common-path');
+  for (const name of ['python', 'python3', 'py']) await add(await whichCmd(name), 'which');
+  const best = pickPreferredPython(candidates);
+  if (best) {
+    pythonCmd = best;
+    return pythonCmd;
   }
 
-  // ③ 最后才用裸命令名试试（POSIX 上通常没问题）
-  for (const name of ['python3', 'python']) {
+  // ② 最后才用裸命令名试试（POSIX 上通常没问题）
+  for (const name of ['python3', 'python', 'py']) {
     const version = await tryRun(name, ['--version']);
     if (version) {
       pythonCmd = { cmd: name, version, source: 'path' };

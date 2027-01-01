@@ -32,7 +32,7 @@ jobs:
           docker run -d --name judge-test -p 127.0.0.1:4567:4567 "$IMAGE:latest"
           trap 'docker rm -f -v judge-test >/dev/null' EXIT
           curl -fsS --retry 20 --retry-all-errors --retry-delay 2 http://127.0.0.1:4567/api/health \
-            | python -c 'import json,sys; h=json.load(sys.stdin); assert h["questions"] == 810 and h["python"]'
+            | python -c 'import json,sys; h=json.load(sys.stdin); assert h["questions"] == 810 and h["python"].startswith("Python 3.13."), h'
           curl -fsS http://127.0.0.1:4567/vendor/pyodide/0.28.3/python_stdlib.zip -o /dev/null
       - name: Publish to GitHub Packages
         env:

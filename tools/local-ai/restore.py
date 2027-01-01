@@ -138,9 +138,9 @@ def setup():
     python = ROOT / ".venv/Scripts/python.exe"
     if not python.exists():
         if shutil.which("uv"):
-            subprocess.run(["uv", "venv", "--python", "3.12", ".venv"], cwd=ROOT, check=True)
+            subprocess.run(["uv", "venv", "--python", "3.13", ".venv"], cwd=ROOT, check=True)
         else:
-            subprocess.run(["py", "-3.12", "-m", "venv", ".venv"], cwd=ROOT, check=True)
+            subprocess.run(["py", "-3.13", "-m", "venv", ".venv"], cwd=ROOT, check=True)
     pip = ["uv", "pip", "install", "--python", str(python)] if shutil.which("uv") else [
         str(python), "-m", "pip", "install"
     ]

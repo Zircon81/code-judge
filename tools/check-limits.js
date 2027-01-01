@@ -6,7 +6,7 @@ import { judgeLimits } from '../server/limits.js';
 import { judge } from '../server/judge.js';
 
 const questions = JSON.parse(fs.readFileSync(new URL('../data/questions.json', import.meta.url), 'utf8'));
-assert.equal(questions.length, 720);
+assert.equal(questions.length, 810);
 
 const tierLabel = { basic: '基础档', medium: '进阶档', full: '完整档' };
 const shapes = new Set();
@@ -62,7 +62,7 @@ for (const q of questions) {
   assert.equal(lines.length, names.length, `${q.id} 数据范围行数应与档数一致`);
   names.forEach((name, index) => {
     const { weight, count } = groups.get(name);
-    const match = /^(基础档|进阶档|完整档)（(\d+)%，(\d+) 个测试点）：保证 ([^\n]+)。$/.exec(lines[index]);
+    const match = /^(基础档|进阶档|完整档)（(\d+)%，(\d+) 个测试点）：(?:保证 )?([^\n]+?)。?$/.exec(lines[index]);
     assert.ok(match, `${q.id} 第 ${index + 1} 行分档说明格式错误：${lines[index]}`);
     assert.equal(match[1], tierLabel[name], `${q.id} 档位名称`);
     assert.equal(Number(match[2]), weight, `${q.id} 档位权重`);

@@ -248,7 +248,7 @@ if (-not $dockerCmd) {
         $script:dockerOk = $true
         Write-Step 'OK' ("Docker   daemon " + $dkVer.Trim() + "（判题在容器内执行）")
 
-        $img = 'docker.m.daocloud.io/library/python:3.12-alpine'
+        $img = 'docker.m.daocloud.io/library/python:3.13-alpine'
         $hasImg = $false
         try {
             & docker image inspect $img *> $null

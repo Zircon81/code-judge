@@ -1,0 +1,4 @@
+file read
+file write
+file append
+read write

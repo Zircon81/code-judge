@@ -120,7 +120,7 @@ docker run --rm -p 127.0.0.1:4567:4567 -v code-judge-data:/app/state ghcr.io/zir
 
 Windows x64 需要本机 C/C++ 判题时，可运行 `npm run compiler` 从 MSYS2 下载并校验 UCRT64 编译器及其依赖。安装后重启服务。该命令保留现有工具链。
 
-在 Windows x64 上安装 Node.js 22 或更高版本及 Python 3.12，克隆仓库后在项目目录运行：
+在 Windows x64 上安装 Node.js 22 或更高版本及 Python 3.13，克隆仓库后在项目目录运行：
 
 ```powershell
 npm run local
@@ -277,11 +277,11 @@ start.bat lan
 | 依赖 | 版本要求 | 缺失时的行为 |
 |:--|:--|:--|
 | Node.js | 支持 `node:sqlite` 的版本为佳 | 使用 JSON 存储提交历史 |
-| Python | 3.8 及以上 | 服务端判题降级为浏览器内执行 |
+| Python | 3.13 | 服务端判题降级为浏览器内执行 |
 | Docker + 判题镜像 | 可选 | C/C++ 仅可在浏览器内运行公开样例 |
 | puppeteer | 仅测试需要 | `npm run verify` 与全部 `check-*.js` 不可运行 |
 
-启动时会打印探测到的 Python 版本与隔离方式。
+启动时会打印探测到的 Python 版本与隔离方式。服务端判题、CI、容器镜像与本地 AI 虚拟环境统一使用 Python 3.13，与浏览器内 Pyodide 0.28.3 的 CPython 3.13.2 对齐；`.python-version` 与 README 均固定为 3.13，`PYEXAM_PYTHON` 可显式指定判题解释器路径，未设置时优先选择 3.13，找不到再回退到其他已安装版本。
 
 ```bash
 PORT=8080 npm start      # 指定端口
@@ -922,6 +922,13 @@ pepper 丢失将导致全部口令无法验证。迁移环境时 `data/pepper.ke
 - **PATCH 作业不支持改 `classIds`，失效名单会被存成空数组（`server/assignment.js`、`server/routes/admin/assignments.js`）**：修改名单时 `classIds` 被静默忽略；若传入的账号或班级全部失效，旧实现会把空数组落盘，而空 `assignees` + 空 `classIds` 在展开时等于「布置给全体学生」。现在支持改 `classIds`，并按与发布一致的规则过滤失效项、全部失效时返回 400。
 - **历史考试列表缺少 `questionIds` 空值保护（`server/exam.js`）**：旧数据缺 `questionIds` 时 `historyForUser` 直接读 `.length` 会抛错，导致「我的考试」列表 500。改为空值兜底。
 - **回归**：`check-draft-sync` 增加 stdin 跨地址恢复断言；`check-realtime` 验证送达才落标记与 `marksForUser`/`markReminded`；`check-assignment` 增加 PATCH classIds 收窄名单与拒绝失效名单；`check-assignment-remind` 增加前端回写服务端标记断言；`check-session-fixes` 增加上述接线断言；`check-csv-encoding`、`check-class-rate`、`check-admin-records`、`check-exam-admin`、`check-docs`、`check-harness` 通过；测试规模保持 259 个（core 87 / ui 142 / env 16 / diag 14），默认 245。
+
+**Python 统一升级至 3.13（2027-01-01）**
+
+- **统一范围**：README 安装要求与示例、`.python-version`、CI（`setup-python` 3.13）、`Dockerfile`（基础镜像改为 `node:26-trixie-slim`，Debian trixie 自带 Python 3.13）、Python 判题镜像默认值（`PYEXAM_DOCKER_PY_IMAGE` 与 `server/docker.js`、`start.ps1`、回归脚本统一为 `python:3.13-alpine`）、`tools/local-ai/restore.py`（`uv venv --python 3.13` / `py -3.13`）与本地 AI `.venv`。服务端判题、CI、容器、本地 AI 与浏览器内 Pyodide 0.28.3（CPython 3.13.2）现在统一在 Python 3.13。
+- **判题解释器探测（`server/judge.js`）**：新增 `PYTHON_TARGET = '3.13'` 与 `pickPreferredPython()`，在候选解释器中优先选择 3.13，机器上同时装有更高版本时不再静默切换；没有 3.13 时按版本降序回退。新增 `PYEXAM_PYTHON` 环境变量可显式固定解释器路径。同时修复 Windows 上 `where python3` 先返回 `.cmd` 包装器导致 `spawn EINVAL` 的问题（优先 `.exe` 并在 `tryRun` 中捕获同步启动异常）。
+- **本地 AI 环境重建**：`tools/local-ai/.venv` 由 Python 3.12.13 重建为 **3.13.15**，按 `requirements.txt` 安装全部依赖（含 `piper-tts 1.9.3`、`onnxruntime 1.32.0`、`tokenizers 0.23.3`）；`ocr.py`、`rag.py`、`p1.py` 的 OCR、检索重排、朗读、文档识别工作进程均预热通过。
+- **回归**：`check-python-detect`（探测结果为 Python 3.13.14）、`smoke`、`check-sqlite-store`、`check-file-topic`（48 次 Python 实跑与 C/C++ 抽检）、`check-sandbox-escape`、`check-sandbox-all`（810/810 参考解）、`check-limits`、`check-docs`、`check-harness` 通过；顺带修正 `check-limits.js` 中过期的 720 题与分档说明格式断言。Docker daemon 本机未运行，容器镜像由推送后的容器工作流构建并校验 `/api/health` 中 Python 3.13；`tools/check-docker-sandbox.mjs` 等 Docker 专项需在 Docker 可用时执行。
 
 **桌面客户端 v0.10.11：与 HEAD 源码对应的重建发行（2027-01-01）**
 
@@ -2601,14 +2608,14 @@ public/vendor/yowasp-clang/
 镜像默认使用国内加速地址（`docker.m.daocloud.io/library`）。
 
 ```bash
-docker pull docker.m.daocloud.io/library/python:3.12-alpine   # 75 MB
+docker pull docker.m.daocloud.io/library/python:3.13-alpine   # 判题镜像（Python 3.13）
 docker pull docker.m.daocloud.io/library/gcc:13               # 1.97 GB
 ```
 
 可直连 Docker Hub 的环境通过环境变量替换：
 
 ```bash
-PYEXAM_DOCKER_PY_IMAGE=python:3.12-alpine
+PYEXAM_DOCKER_PY_IMAGE=python:3.13-alpine
 PYEXAM_DOCKER_C_IMAGE=gcc:13
 ```
 
@@ -2810,8 +2817,9 @@ spanOffset 与 cbOffset 相差 1000px        位置错误
 | `ADMIN_PASSWORD` | 随机 18 位 | 内置管理员口令 |
 | `PYEXAM_DATA_DIR` | `./data` | 数据目录 |
 | `PYEXAM_DISABLE_DOCKER` | 未设置 | 设为 `1` 强制使用进程内沙箱 |
-| `PYEXAM_DOCKER_PY_IMAGE` | `docker.m.daocloud.io/library/python:3.12-alpine` | Python 判题镜像 |
+| `PYEXAM_DOCKER_PY_IMAGE` | `docker.m.daocloud.io/library/python:3.13-alpine` | Python 判题镜像 |
 | `PYEXAM_DOCKER_C_IMAGE` | `docker.m.daocloud.io/library/gcc:13` | C/C++ 判题镜像 |
+| `PYEXAM_PYTHON` | 未设置 | 指定判题 Python 可执行文件；未设置时优先探测 3.13 |
 | `PYEXAM_SUBMISSIONS_STORE` | 自动 | 设为 `sqlite` 主动迁移至 SQLite 存储 |
 
 ## 附录 B 与单文件版本的关系
@@ -3014,7 +3022,7 @@ AI 调度按任务选择模型：通用文本、代码评审、深入推理、�
 
 ```powershell
 npm ci
-uv venv --python 3.12 .venv
+uv venv --python 3.13 .venv
 uv pip install --python .venv/Scripts/python.exe rapidocr==3.10.1 onnxruntime==1.32.0 pillow faster-whisper==1.2.1 piper-tts==1.9.3 pymupdf==2.3 python-docx==1.2.0 scikit-learn==1.10.0
 python install-p1.py assets turbo 9b
 python install-p2.py

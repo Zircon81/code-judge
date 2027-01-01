@@ -32,6 +32,23 @@ const out = {};
   assert.deepEqual(ordered.map(item => /Python(\d+)/.exec(item)?.[1]), ['312', '310', '39', '38'],
     'Python 解释器候选应按版本号数值降序，而不是字典序');
   out.versionOrder = ordered.map(item => /Python(\d+)/.exec(item)?.[1]);
+
+  // 统一目标版本 3.13 优先于更高版本；没有 3.13 时才按版本降序回退
+  const preferred = j.pickPreferredPython([
+    { cmd: 'C:\\Python314\\python.exe', version: 'Python 3.14.7', source: 'common-path' },
+    { cmd: 'C:\\Python313\\python.exe', version: 'Python 3.13.15', source: 'common-path' },
+    { cmd: 'C:\\Python312\\python.exe', version: 'Python 3.12.13', source: 'common-path' },
+  ]);
+  assert.equal(preferred?.cmd, 'C:\\Python313\\python.exe', '应优先选择统一版本 Python 3.13，而不是机器上更高的 3.14');
+  const fallback = j.pickPreferredPython([
+    { cmd: 'C:\\Python314\\python.exe', version: 'Python 3.14.7', source: 'common-path' },
+    { cmd: 'C:\\Python312\\python.exe', version: 'Python 3.12.13', source: 'common-path' },
+  ]);
+  assert.equal(fallback?.cmd, 'C:\\Python314\\python.exe', '没有 3.13 时应按版本降序回退');
+  assert.equal(j.PYTHON_TARGET, '3.13');
+  out.preferred = preferred?.version || null;
+  out.fallback = fallback?.version || null;
+
   const py = await j.detectPython();
   out.normal = {
     found: !!py,
@@ -40,6 +57,7 @@ const out = {};
     source: py?.source || null,
     pathHasPython: (process.env.PATH || '').split(';').some(p => /python/i.test(p)),
   };
+  assert.ok(py && /Python 3\.13(\.|$)/.test(py.version), '探测结果应优先使用 Python 3.13，当前为：' + (py?.version || '未找到'));
 }
 
 // ②③ 把 PATH 里的 Python 目录删掉，重新加载模块（缓存要清）

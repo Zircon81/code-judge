@@ -21,7 +21,7 @@ const tests=[
 ];
 function isolated(source,test){
  const program=test?source+'\n'+test+'\nprint("PASS")':source;
- const args=['run','--rm','--network','none','--read-only','--memory','128m','--pids-limit','32','-i','docker.m.daocloud.io/library/python:3.12-alpine','python','-I','-'];
+ const args=['run','--rm','--network','none','--read-only','--memory','128m','--pids-limit','32','-i','docker.m.daocloud.io/library/python:3.13-alpine','python','-I','-'];
  if(!test){
   // Use python -c to keep input separate from generated source.
   args[args.length-1]='-c';args.push(program);

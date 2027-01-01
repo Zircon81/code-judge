@@ -5,7 +5,7 @@ for(const file of files){
  const row=record.cases.find(item=>item.label==='代码生成');if(!row)continue;
  const source=row.answer.trim().replace(/^\x60\x60\x60(?:python)?\s*|\s*\x60\x60\x60$/gi,'');
  const program=source+'\nfor text, expected in [("",0),("abba",2),("abcabcbb",3),("bbbbb",1),("pwwkew",3),("中文中",2),("abcdef",6)]:\n    assert longest(text)==expected,(text,expected,longest(text))\nprint("7/7")\n';
- const result=spawnSync('docker',['run','--rm','--network','none','--read-only','--memory','128m','--pids-limit','32','-i','docker.m.daocloud.io/library/python:3.12-alpine','python','-I','-'],{input:program,encoding:'utf8',timeout:20000,windowsHide:true});
+ const result=spawnSync('docker',['run','--rm','--network','none','--read-only','--memory','128m','--pids-limit','32','-i','docker.m.daocloud.io/library/python:3.13-alpine','python','-I','-'],{input:program,encoding:'utf8',timeout:20000,windowsHide:true});
  console.log(record.name,result.status===0&&result.stdout.includes('7/7')?'7/7 actual code tests passed':'FAIL',result.stderr?.slice(0,150));
  if(result.status!==0||!result.stdout.includes('7/7'))process.exitCode=1;
  }

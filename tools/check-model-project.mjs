@@ -53,7 +53,7 @@ if(regrade){
    if(row.passed||row.status!==200||row.actual!==record.model||!/docker API|daemon is running|npipe:|dockerDesktopLinuxEngine/i.test(row.error||''))continue;
    const problem=problems.find(item=>item.name===row.name);
    const source=String(row.answer||'').trim().replace(/^\x60\x60\x60(?:python)?\s*|\s*\x60\x60\x60$/gi,'');
-   const run=spawnSync('docker',['run','--rm','--network','none','--read-only','--memory','128m','--pids-limit','32','-i','docker.m.daocloud.io/library/python:3.12-alpine','python','-I','-'],{input:source+'\n'+problem.test+'\nprint("PASS")',encoding:'utf8',timeout:25000,windowsHide:true});
+   const run=spawnSync('docker',['run','--rm','--network','none','--read-only','--memory','128m','--pids-limit','32','-i','docker.m.daocloud.io/library/python:3.13-alpine','python','-I','-'],{input:source+'\n'+problem.test+'\nprint("PASS")',encoding:'utf8',timeout:25000,windowsHide:true});
    row.passed=run.status===0&&run.stdout.includes('PASS');
    row.error=run.stderr?.slice(0,200);
    console.log(record.model,row.name,row.passed,row.error||'');
@@ -73,7 +73,7 @@ try{
    const [status,result]=await infer('coder',{model,prompt:problem.prompt+'\nReturn only the complete executable code. No explanation, examples, demo invocation, or markdown.',temperature:0,maxTokens:model==='mellum-thinking'?2200:1300,reasoning:model==='mellum-thinking'});
    const elapsed=Date.now()-time;
    const raw=String(result.answer||'').trim();const source=(raw.match(/```(?:python)?\s*\n([\s\S]*?)```/i)?.[1]||raw).replace(/^\x60\x60\x60(?:python)?\s*|\s*\x60\x60\x60$/gi,'');
-   const run=status===200&&result.model===model?spawnSync('docker',['run','--rm','--network','none','--read-only','--memory','128m','--pids-limit','32','-i','docker.m.daocloud.io/library/python:3.12-alpine','python','-I','-'],{input:source+'\n'+problem.test+'\nprint("PASS")',encoding:'utf8',timeout:25000,windowsHide:true}):null;
+   const run=status===200&&result.model===model?spawnSync('docker',['run','--rm','--network','none','--read-only','--memory','128m','--pids-limit','32','-i','docker.m.daocloud.io/library/python:3.13-alpine','python','-I','-'],{input:source+'\n'+problem.test+'\nprint("PASS")',encoding:'utf8',timeout:25000,windowsHide:true}):null;
    await refreshAIResources();
    const passed=run?.status===0&&run.stdout.includes('PASS');
    record.cases.push({name:problem.name,passed,status,actual:result.model,elapsed,gpu:aiStatus().gpuMemory,answer:result.answer,error:run?.stderr?.slice(0,200)});

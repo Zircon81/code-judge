@@ -29,13 +29,13 @@ import path from 'node:path';
  * 而 daocloud 镜像源可以正常拉取（实测 36 秒）。
  *
  * 换到能直连 Docker Hub 的网络时，用环境变量覆盖即可，不必改代码：
- *   PYEXAM_DOCKER_PY_IMAGE=python:3.12-alpine
+ *   PYEXAM_DOCKER_PY_IMAGE=python:3.13-alpine
  *   PYEXAM_DOCKER_C_IMAGE=gcc:13
  */
 const HUB = process.env.PYEXAM_DOCKER_HUB || 'docker.m.daocloud.io/library';
 
 export const IMAGES = {
-  python: process.env.PYEXAM_DOCKER_PY_IMAGE || `${HUB}/python:3.12-alpine`,
+  python: process.env.PYEXAM_DOCKER_PY_IMAGE || `${HUB}/python:3.13-alpine`,
   c: process.env.PYEXAM_DOCKER_C_IMAGE || `${HUB}/gcc:13`,
   cpp: process.env.PYEXAM_DOCKER_C_IMAGE || `${HUB}/gcc:13`,
 };
