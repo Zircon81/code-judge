@@ -108,7 +108,7 @@ C/C++ 的浏览器内编译需首次加载约 100 MB 工具链，此后由浏览
 
 ### 2.1 快速启动
 
-Windows、Android 和鸿蒙客户端及 Windows 快捷方式可从 [客户端发行版](https://github.com/Zircon81/code-judge/releases) 获取（当前最新为 [v0.10.10](https://github.com/Zircon81/code-judge/releases/tag/v0.10.10)）。克隆后运行 `npm run clients` 可下载并校验四个发行包文件（v0.10.10），生成七个相对路径快捷方式。已有文件将保留。移动端内置原部署的 CA 公钥，独立站点需要为其自身证书重新构建客户端。鸿蒙包受签名配置限制。
+Windows、Android 和鸿蒙客户端及 Windows 快捷方式可从 [客户端发行版](https://github.com/Zircon81/code-judge/releases/tag/v0.10.10-r1) 获取（当前最新客户端版本为 v0.10.10；仓库启用不可变发布，发行标签为 `v0.10.10-r1`）。克隆后运行 `npm run clients` 可下载并校验四个发行包文件（v0.10.10），生成七个相对路径快捷方式。已有文件将保留。移动端内置原部署的 CA 公钥，独立站点需要为其自身证书重新构建客户端。鸿蒙包受签名配置限制。
 
 也可以用 [GitHub Packages 容器](https://github.com/users/Zircon81/packages/container/package/code-judge) 运行本机服务，数据持久化到 Docker 卷：
 
@@ -923,10 +923,15 @@ pepper 丢失将导致全部口令无法验证。迁移环境时 `data/pepper.ke
 - **历史考试列表缺少 `questionIds` 空值保护（`server/exam.js`）**：旧数据缺 `questionIds` 时 `historyForUser` 直接读 `.length` 会抛错，导致「我的考试」列表 500。改为空值兜底。
 - **回归**：`check-draft-sync` 增加 stdin 跨地址恢复断言；`check-realtime` 验证送达才落标记与 `marksForUser`/`markReminded`；`check-assignment` 增加 PATCH classIds 收窄名单与拒绝失效名单；`check-assignment-remind` 增加前端回写服务端标记断言；`check-session-fixes` 增加上述接线断言；`check-csv-encoding`、`check-class-rate`、`check-admin-records`、`check-exam-admin`、`check-docs`、`check-harness` 通过；测试规模保持 259 个（core 87 / ui 142 / env 16 / diag 14），默认 245。
 
+**Cargo unmaintained 告警清零：内置 Windows 单实例（2027-01-01）**
+
+- **问题**：`desktop/Cargo.lock` 里曾有 3 条信息类 `RUSTSEC`（`zbus_names` / `zvariant` / `zvariant_derive` 已停止独立维护并合并进 `zbus 6`）。它们来自 `tauri-plugin-single-instance 2.5.5` 仅 Linux 目标使用的 `zbus ^5.9` 依赖链；Windows 构建实际不编译这些 crate，但锁文件扫描仍会报出，且 5.x 没有修复版本可升级。
+- **修复**：桌面端本身只面向 Windows，把插件的 Windows 单实例实现（命名互斥量 + 隐藏消息窗口 + `WM_COPYDATA` 转发参数，Apache-2.0 / MIT）内联为 `desktop/src/single_instance.rs`，保留原有互斥量名、窗口类名与两代消息格式；`desktop/Cargo.toml` 移除 `tauri-plugin-single-instance` 并补齐 `windows-sys` 所需特性。`desktop/Cargo.lock` 移除 `zbus` / `zbus_names` / `zbus_macros` / `zvariant` / `zvariant_derive` / `zvariant_utils` 共 6 个包（389 行），`cargo check` 与 `cargo metadata --locked` 通过；对 412 个 Cargo 包做 OSV 扫描为 0 条告警（原先含 3 条安全公告与 3 条 unmaintained）。`check-client-bundles` 增加无旧插件与锁文件断言。
+
 **v0.10.10 发布、CI 合并与工程安全配置（2027-01-01）**
 
 - **依赖安全清零**：根项目 `katex` 升至 0.19.8（重建 `public/vendor/katex.js`）、`htmlparser2` 升至 12.0.0（`domutils` 4.1.2）；`tools/local-ai` 的 `@huggingface/transformers` 升至 4.4.0，移除受影响的 `sharp 0.34.5` 与 `tar 7.5.24`；`desktop/Cargo.lock` 的 `zbus` / `zvariant` 升至 5.19.3 / 5.15.3；Python `pillow` 不再锁定到尚无补丁的 13.0.0（`ocr.py` 不使用受影响的 ImageMath）；`npm audit` 与 GitHub 安全告警归零。`tools/smoke.js` 适配鉴权流程，全新克隆可直接运行。
-- **v0.10.10 客户端发行**：发布 `v0.10.10` GitHub Release（桌面安装包、便携 exe、Android APK、鸿蒙 HAP 与校验文件），`tools/create-shortcuts.py` 改为从 `desktop/tauri.conf.json` 读取版本，快捷方式、下载地址与 SHA-256 校验同步到最新版本，`npm run clients` 直接获取 v0.10.10；`check-client-bundles` 增加脚本与安装包哈希一致性断言。
+- **v0.10.10 客户端发行**：发布 `v0.10.10-r1` GitHub Release（桌面安装包、便携 exe、Android APK、鸿蒙 HAP 与校验文件，标记为 latest；仓库启用不可变发布，`v0.10.10` 标签被首次草稿前发布占用而永久保留，客户端版本仍为 0.10.10），`tools/create-shortcuts.py` 改为从 `desktop/tauri.conf.json` 读取版本并同步发行标签与 SHA-256 校验，`npm run clients` 直接获取 v0.10.10；`check-client-bundles` 增加脚本与安装包哈希一致性断言。
 - **CI 与容器发布**：合并 PR #2 的 `.github/workflows/ci.yml`；服务端启动时预热一次 Python 解释器（`warmPython()`），`check-sqlite-store` 等启动横幅末行再发请求，消除慢机器 / CI 上首次判题冷启动超时；`ci.yml` 增加 `check-docs` 并固定使用本机 Python 判题，`package.yml` 的健康检查题数同步为 810、checkout 固定到提交 SHA，并在 `main` 推送时刷新 `:latest` 镜像。
 - **开发便利与仓库安全**：新增 `.github/dependabot.yml`（npm / local-ai / pip / cargo / GitHub Actions / Docker 分组更新）、`SECURITY.md`、`.editorconfig`、`.gitattributes`、`.nvmrc`，以及 `npm run check` 与 `npm run smoke` 脚本；GitHub 仓库启用 Secret Scanning（含 Push Protection、非服务商模式与有效性校验）、私密漏洞报告、Code Scanning、Actions 默认只读与 SHA 固定、`main` 分支保护（必需检查 `Code Judge checks`，禁止强推、删除与直接合并未过检 PR，管理员保留应急通道）。
 - **回归**：`check-harness`、`check-docs`、`check-statement`、`check-offline-workspace`、`check-sqlite-store`、`check-client-bundles`、`npm run verify` 以及 GitHub Actions `Code Judge checks` 通过；测试规模保持 259 个（core 87 / ui 142 / env 16 / diag 14），默认 245。
