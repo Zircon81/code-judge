@@ -1,0 +1,51 @@
+name: 功能建议 / Feature request
+description: 提出新功能、体验改进或文档补充建议
+title: "[Feature] "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: background
+    attributes:
+      label: 背景与痛点
+      placeholder: 当前使用场景是什么？遇到了什么不便？
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: 建议方案
+      placeholder: 期望的交互、接口或行为；如有替代方案也请说明。
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: 验收标准
+      placeholder: |
+        - [ ] 条件一
+        - [ ] 条件二
+    validations:
+      required: true
+  - type: dropdown
+    id: scope
+    attributes:
+      label: 影响范围
+      options:
+        - 判题 / 题库
+        - 考试 / 监考 / 投屏
+        - 学生端界面
+        - 管理后台
+        - 桌面客户端
+        - 移动端 / 离线工作台
+        - AI / 知识库
+        - 文档 / 部署
+        - 其他
+    validations:
+      required: true
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: 提交前确认
+      options:
+        - label: 我已搜索过现有 Issue，未找到相同建议
+          required: true

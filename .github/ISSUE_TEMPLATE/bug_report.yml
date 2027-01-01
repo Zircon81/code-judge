@@ -1,0 +1,64 @@
+name: 问题反馈 / Bug report
+description: 报告可以复现的功能异常、界面问题或判题错误
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢反馈。提交前请先搜索已有 Issue，避免重复；涉及安全漏洞请走 SECURITY.md 中的私下报告渠道。
+  - type: textarea
+    id: what
+    attributes:
+      label: 问题描述
+      placeholder: 发生了什么？和预期有什么不同？
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: 复现步骤
+      placeholder: |
+        1. 打开……
+        2. 点击……
+        3. 看到……
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: 影响范围
+      options:
+        - 判题 / 题库
+        - 考试 / 监考 / 投屏
+        - 学生端界面
+        - 管理后台
+        - 桌面客户端
+        - 移动端 / 离线工作台
+        - AI / 知识库
+        - 部署 / Docker / 证书
+        - 其他
+    validations:
+      required: true
+  - type: input
+    id: env
+    attributes:
+      label: 运行环境
+      placeholder: 例如 Windows 11 + Chrome 130 + Node 26 + Python 3.13，桌面端 0.10.11
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: 日志、截图或补充信息
+      description: 可附上控制台报错、服务端日志或截图，注意隐藏密钥与个人信息。
+      render: text
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: 提交前确认
+      options:
+        - label: 我已搜索过现有 Issue，未找到相同问题
+          required: true
+        - label: 我已确认这不属于需要私下报告的安全漏洞
+          required: true
