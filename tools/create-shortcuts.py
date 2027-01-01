@@ -9,9 +9,11 @@ import uuid
 
 
 ROOT = Path(__file__).resolve().parents[1]
-# 版本以桌面端配置为准，发行标签、下载文件名与快捷方式目标不会各自漂移。
+# 版本以桌面端配置为准；仓库启用不可变发布，已发布过的标签名会被永久保留，
+# 因此发行标签单独指定（首次 v0.10.10 被不可变发布占用，实际发行标签为 v0.10.10-r1）。
 VERSION = json.loads((ROOT / "desktop/tauri.conf.json").read_text(encoding="utf-8"))["version"]
-RELEASE = f"https://github.com/Zircon81/code-judge/releases/download/v{VERSION}/"
+RELEASE_TAG = "v0.10.10-r1"
+RELEASE = f"https://github.com/Zircon81/code-judge/releases/download/{RELEASE_TAG}/"
 SETUP_FILE = f"Code Judge_{VERSION}_x64-setup.exe"
 CLIENTS = {
     f"Code-Judge-{VERSION}-x64-setup.exe": (
