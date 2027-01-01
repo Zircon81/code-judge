@@ -1,9 +1,9 @@
 /**
- * 2027 题库扩容回归（7 个新专题 × 30 题）。
+ * 2027 题库扩容回归（8 个新专题 × 30 题）。
  *
  * 覆盖：专题元数据与分组归属、每题 6+ 测试点且基础/完整档分组权重正确、
  * 样例输入/输出与首个测试点一致、三语言参考答案完整、三级提示与版本已生成、
- * 题目清单签名与总量（1020 题 / 34 专题 / 7887 测试点）。
+ * 题目清单签名与总量（1050 题 / 35 专题 / 8071 测试点）。
  * 用法：node tools/check-bank-2027.js
  */
 import assert from 'node:assert/strict';
@@ -28,12 +28,13 @@ const NEW_TOPICS = {
   'exceptions-generators': { code: 'PYGEN-', group: 'fundamentals' },
   trie: { code: 'TRIE-', group: 'structures' },
   regex: { code: 'REGEX-', group: 'oop' },
+  encoding: { code: 'ENC-', group: 'algorithms' },
 };
 
-assert.equal(questions.length, 1020, '题库总量应为 1020');
-assert.equal(topics.length, 34, '专题总数应为 34');
+assert.equal(questions.length, 1050, '题库总量应为 1050');
+assert.equal(topics.length, 35, '专题总数应为 35');
 const totalTests = questions.reduce((n, q) => n + (q.tests || []).length, 0);
-assert.equal(totalTests, 7887, '测试点总数应为 7887');
+assert.equal(totalTests, 8071, '测试点总数应为 8071');
 
 const codes = new Set();
 for (const q of questions) {
@@ -85,7 +86,7 @@ for (const [topicKey, meta] of Object.entries(NEW_TOPICS)) {
     assert.ok(q.version && /^[0-9a-f]+$/.test(q.version), q.id + ' 版本哈希');
   }
 }
-assert.equal(added, 210, '新增 7 个专题共 210 题');
+assert.equal(added, 240, '新增 8 个专题共 240 题');
 assert.ok(manifest?.files?.['questions.json']?.sha256, '清单应记录题库哈希');
 assert.equal(manifest.files['questions.json'].sha256.length, 64, '清单哈希长度');
 

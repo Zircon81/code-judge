@@ -30,8 +30,8 @@ const topic = topics.find(t => t.key === 'fileio');
 assert.ok(topic, '应存在 fileio 专题');
 assert.equal(topic.name, '文件操作');
 assert.ok(topic.icon && topic.description && topic.level, '专题应有图标、描述与难度区间');
-assert.equal(topics.length, 34, '专题总数应为 34');
-assert.equal(questions.length, 1020, '题库总量应为 1020');
+assert.equal(topics.length, 35, '专题总数应为 35');
+assert.equal(questions.length, 1050, '题库总量应为 1050');
 
 const list = questions.filter(q => q.topic === 'fileio');
 assert.equal(list.length, 30, '文件操作专题应有 30 题');
@@ -95,7 +95,7 @@ assert.ok(fseekC >= 4 && seekPython >= 4, '应有多题练习定位读写');
 assert.equal(groupOfTopic('fileio')?.id, 'oop', '文件操作应归入面向对象与工具');
 const groups = groupTopics(topics);
 assert.deepEqual(groups.find(g => g.id === 'oop').topics.map(t => t.key), ['oop', 'classes', 'stl', 'fileio', 'regex'], '分组顺序应稳定');
-assert.equal(groups.reduce((n, g) => n + g.topics.length, 0), 34, '全部专题均归组');
+assert.equal(groups.reduce((n, g) => n + g.topics.length, 0), 35, '全部专题均归组');
 
 /* ---------------- ④ 抽样实跑 ---------------- */
 const PY_SAMPLE = [
@@ -128,4 +128,4 @@ for (const [id, lang] of [['FILEIO-FILE-EXISTS', 'c'], ['FILEIO-BINARY-COPY', 'c
   assert.equal(r.all, true, `${id} ${lang} 应全部通过：${(r.cases || []).filter(c => !c.passed).map(c => c.status + ':' + String(c.stderr || '').slice(0, 80)).join(' | ')}`);
 }
 
-console.log(`文件操作专题回归通过：34 专题 / 1020 题 / 7887 测试点；文件操作 30 题（7/10/6/7 难度分布，180 测试点）三语言答案完整并实际使用文件 API；Python ${pyRuns} 次实跑与 C/C++ 抽样实判全部通过。`);
+console.log(`文件操作专题回归通过：35 专题 / 1050 题 / 8071 测试点；文件操作 30 题（7/10/6/7 难度分布，180 测试点）三语言答案完整并实际使用文件 API；Python ${pyRuns} 次实跑与 C/C++ 抽样实判全部通过。`);

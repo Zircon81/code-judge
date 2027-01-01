@@ -40,6 +40,7 @@ export const TIERS = {
     'check-oop-analysis.js',
     'check-file-topic.js',
     'check-bank-2027.js',
+    'check-encoding.js',
     'check-existing-optimizations.js',
     'check-learning-workflows.js',
     'check-sandbox.js',

@@ -1,6 +1,6 @@
 /**
  * 题库扩容构建脚本（2027-01-01）：把 tools/bank-expansion 下的 2027 专题
- * （指针、结构体、链表、分治、异常与生成器、字典树、正则文本，各 30 题）编译进正式题库。
+ * （指针、结构体、链表、分治、异常与生成器、字典树、正则文本、编码与校验，各 30 题）编译进正式题库。
  *
  * 流程：
  *   1. 逐题用 python 标程实跑测试点，生成期望输出（与 build-bank 同一套机制）；
@@ -26,6 +26,8 @@ import { TOPIC as DIVIDE_TOPIC, QUESTIONS as DIVIDE_QUESTIONS } from './bank-exp
 import { TOPIC as PYGEN_TOPIC, QUESTIONS as PYGEN_QUESTIONS } from './bank-expansion/exceptions-generators.mjs';
 import { TOPIC as TRIE_TOPIC, QUESTIONS as TRIE_QUESTIONS } from './bank-expansion/trie.mjs';
 import { TOPIC as REGEX_TOPIC, QUESTIONS as REGEX_QUESTIONS } from './bank-expansion/regex.mjs';
+import { TOPIC as ENCODING_TOPIC, QUESTIONS as ENCODING_QUESTIONS } from './bank-expansion/encoding.mjs';
+import { DIFFICULTY_2027 } from './bank-expansion/difficulty-2027.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const QUESTIONS_FILE = path.join(ROOT, 'data', 'questions.json');
@@ -35,8 +37,11 @@ const DRY = process.argv.includes('--dry');
 const ONLY = (process.argv.find(a => a.startsWith('--topic=')) || '').split('=')[1] || '';
 const ONLY_CODES = (process.argv.find(a => a.startsWith('--only=')) || '').split('=')[1] || '';
 
-const TOPICS = [POINTERS_TOPIC, STRUCTS_TOPIC, LINKED_TOPIC, DIVIDE_TOPIC, PYGEN_TOPIC, TRIE_TOPIC, REGEX_TOPIC];
-const ALL = [...POINTERS_QUESTIONS, ...STRUCTS_QUESTIONS, ...LINKED_QUESTIONS, ...DIVIDE_QUESTIONS, ...PYGEN_QUESTIONS, ...TRIE_QUESTIONS, ...REGEX_QUESTIONS];
+const TOPICS = [POINTERS_TOPIC, STRUCTS_TOPIC, LINKED_TOPIC, DIVIDE_TOPIC, PYGEN_TOPIC, TRIE_TOPIC, REGEX_TOPIC, ENCODING_TOPIC];
+const ALL = [...POINTERS_QUESTIONS, ...STRUCTS_QUESTIONS, ...LINKED_QUESTIONS, ...DIVIDE_QUESTIONS, ...PYGEN_QUESTIONS, ...TRIE_QUESTIONS, ...REGEX_QUESTIONS, ...ENCODING_QUESTIONS];
+for (const spec of ALL) {
+  if (DIFFICULTY_2027[spec.code]) spec.difficulty = DIFFICULTY_2027[spec.code];
+}
 
 const verifyTimeoutMs = 8000;
 
@@ -220,7 +225,7 @@ async function main() {
 
 const PREFIX_TOPIC = [
   ['PTR-', 'pointers'], ['STRUCT-', 'structs'], ['LIST-', 'linked-list'], ['DC-', 'divide-conquer'],
-  ['PYGEN-', 'exceptions-generators'], ['TRIE-', 'trie'], ['REGEX-', 'regex'],
+  ['PYGEN-', 'exceptions-generators'], ['TRIE-', 'trie'], ['REGEX-', 'regex'], ['ENC-', 'encoding'],
 ];
 function specTopicKeyOf(spec) {
   for (const [prefix, key] of PREFIX_TOPIC) if (spec.code.startsWith(prefix)) return key;

@@ -1,5 +1,5 @@
 /**
- * 专题分层：把 27 个专题归入 5 个学习领域，供学生端专题导航、
+ * 专题分层：把 35 个专题归入 5 个学习领域，供学生端专题导航、
  * 后台题库目录分组与题库卡片分组共用（浏览器与 Node 均可导入）。
  *
  * 只定义展示层次，不改变专题的 key、顺序或统计数据；
@@ -13,8 +13,8 @@ export const TOPIC_GROUPS = [
   },
   {
     id: 'algorithms', name: '算法与实现', icon: '⚙️', level: '进阶',
-    desc: '枚举、模拟、贪心、搜索、位运算、前缀优化与分治归并',
-    keys: ['algorithms', 'advanced', 'simulation', 'scenario', 'search', 'greedy', 'bitwise', 'prefix', 'divide-conquer'],
+    desc: '枚举、模拟、贪心、搜索、位运算、前缀优化、分治归并与编码校验',
+    keys: ['algorithms', 'advanced', 'simulation', 'scenario', 'search', 'greedy', 'bitwise', 'prefix', 'divide-conquer', 'encoding'],
   },
   {
     id: 'math', name: '数学与动态规划', icon: '📐', level: '进阶',

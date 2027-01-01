@@ -422,7 +422,7 @@ assert.equal((await ask(userA, { text: '你好', task: 'lesson' }))[0], 400, '�
 assert.equal((await ask(userA, { text: '你好', model: 'deepseek-coder-v2' }))[0], 403, '学生默认不可选择未开放的编程专用模型');
 
 /* ⑤ 背景与强度 */
-assert.ok(PLATFORM_BACKGROUND.includes('Python') && PLATFORM_BACKGROUND.includes('AC') && PLATFORM_BACKGROUND.includes('1020'));
+assert.ok(PLATFORM_BACKGROUND.includes('Python') && PLATFORM_BACKGROUND.includes('AC') && PLATFORM_BACKGROUND.includes('1050'));
 assert.deepEqual(Object.keys(STRENGTHS), ['light', 'standard', 'deep']);
 assert.equal(strengthOf('nope').label, '标准');
 assert.ok(strengthOf('deep').maxTokens > strengthOf('light').maxTokens);
