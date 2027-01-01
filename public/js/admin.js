@@ -1901,6 +1901,148 @@ async function loadSystem() {
     ['排队中', `${judge?.queue?.pending ?? 0} / ${judge?.queue?.maxPending ?? '—'}`, '等候中的判题任务'],
     ['时限 / 内存', (judge.timeoutMs / 1000)+'s / '+judge.memMb+' MB'],
   ]);
+  ensureCampus();
+}
+
+/* ---------------- 校区位置与天气（腾讯位置服务） ---------------- */
+
+let campusBound = false;
+let campusLoaded = false;
+let campusDirty = false;
+let campusLast = null;
+
+function bindCampus() {
+  if (campusBound) return;
+  campusBound = true;
+  for (const id of ['campusName', 'campusRegion', 'campusAddress']) {
+    $(id)?.addEventListener('input', () => { campusDirty = true; });
+  }
+  $('campusSave')?.addEventListener('click', async () => {
+    const address = ($('campusAddress')?.value || '').trim();
+    const status = $('campusStatus');
+    if (!address) { if (status) status.textContent = '请填写校区地址'; return; }
+    const btn = $('campusSave');
+    if (btn) btn.disabled = true;
+    if (status) status.textContent = '正在解析地址并获取天气…';
+    try {
+      const data = await api.adminLocationAction({
+        action: 'save',
+        name: ($('campusName')?.value || '').trim(),
+        region: ($('campusRegion')?.value || '').trim(),
+        address,
+      });
+      campusDirty = false;
+      campusLoaded = true;
+      renderCampus(data);
+      say('校区位置已保存', 'ok');
+    } catch (err) {
+      if (status) status.textContent = '保存失败：' + (err.message || err);
+      say('校区位置保存失败', 'bad');
+      if (btn) btn.disabled = !(campusLast && campusLast.keyConfigured);
+    }
+  });
+  $('campusClear')?.addEventListener('click', async () => {
+    if (!window.confirm('确认清除已保存的校区位置？')) return;
+    const status = $('campusStatus');
+    const btn = $('campusClear');
+    if (btn) btn.disabled = true;
+    try {
+      const data = await api.adminLocationAction({ action: 'clear' });
+      campusDirty = false;
+      campusLoaded = true;
+      renderCampus(data);
+      say('校区位置已清除', 'ok');
+    } catch (err) {
+      if (status) status.textContent = '清除失败：' + (err.message || err);
+      if (btn) btn.disabled = !(campusLast && campusLast.configured);
+    }
+  });
+  $('campusRefresh')?.addEventListener('click', () => loadCampus({ refresh: true }));
+}
+
+function renderCampus(data) {
+  campusLast = data || {};
+  const status = $('campusStatus');
+  const location = data?.location || null;
+  const keyNote = data?.keyConfigured
+    ? 'Key 来源：' + (data.keySource === 'env' ? '环境变量 TENCENT_MAP_KEY' : 'data/tencent-map.key')
+    : '未配置腾讯位置服务 Key：请设置环境变量 TENCENT_MAP_KEY 或在 data/tencent-map.key 写入 Key。';
+  if (status) {
+    status.textContent = keyNote + (location ? ' · 已定位：' + (location.name || location.address) : ' · 尚未设置校区位置');
+  }
+  const save = $('campusSave');
+  if (save) save.disabled = !data?.keyConfigured;
+  const clear = $('campusClear');
+  if (clear) clear.disabled = !location;
+  if (!campusDirty) {
+    if ($('campusName')) $('campusName').value = location?.name || '';
+    if ($('campusRegion')) $('campusRegion').value = location?.region || '';
+    if ($('campusAddress')) $('campusAddress').value = location?.address || '';
+  }
+  const box = $('campusResult');
+  if (!box) return;
+  box.replaceChildren();
+  if (!location) return;
+
+  const dl = document.createElement('dl');
+  dl.className = 'sec-kv campus-kv';
+  const region = [location.province, location.city, location.district].filter(Boolean).join(' ');
+  const weather = data.weather;
+  const weatherText = weather
+    ? [weather.weather, Number.isFinite(Number(weather.temperature)) ? weather.temperature + '℃' : ''].filter(Boolean).join(' ')
+      + [weather.windDirection, weather.windPower].filter(Boolean).map(v => ' · ' + v).join('')
+      + (Number.isFinite(Number(weather.humidity)) ? ' · 湿度 ' + weather.humidity + '%' : '')
+    : (data.weatherError ? '暂不可用（' + data.weatherError + '）' : '未获取');
+  const rows = [
+    ['名称', location.name || '—', ''],
+    ['地址', location.address || '—', ''],
+    ['行政区', region || '—', region ? '' : 'is-dim'],
+    ['坐标', `${Number(location.lat).toFixed(5)}, ${Number(location.lng).toFixed(5)}`, ''],
+    ['实时天气', weatherText, weather ? '' : 'is-dim'],
+  ];
+  if (weather?.updatedAt) rows.push(['天气更新', weather.updatedAt, '']);
+  for (const [key, value, cls] of rows) {
+    const cell = document.createElement('div');
+    const dt = document.createElement('dt');
+    dt.textContent = key;
+    const dd = document.createElement('dd');
+    dd.textContent = value;
+    if (cls) dd.className = cls;
+    cell.append(dt, dd);
+    dl.append(cell);
+  }
+  const nodes = [dl];
+  if (typeof data.mapImage === 'string' && data.mapImage.startsWith('data:image/')) {
+    const figure = document.createElement('figure');
+    figure.className = 'sec-map campus-map';
+    const img = document.createElement('img');
+    img.src = data.mapImage;
+    img.alt = '校区位置地图';
+    img.loading = 'lazy';
+    const caption = document.createElement('figcaption');
+    caption.textContent = (location.name || location.address) + ' · 腾讯位置服务';
+    figure.append(img, caption);
+    nodes.push(figure);
+  }
+  box.append(...nodes);
+}
+
+async function loadCampus({ refresh = false } = {}) {
+  bindCampus();
+  const status = $('campusStatus');
+  if (!campusLoaded && status) status.textContent = '正在读取校区位置…';
+  try {
+    const data = await api.adminLocation(refresh);
+    campusLoaded = true;
+    renderCampus(data);
+  } catch (err) {
+    if (status) status.textContent = '校区位置读取失败：' + (err.message || err);
+  }
+}
+
+function ensureCampus() {
+  bindCampus();
+  if (!campusLoaded) loadCampus().catch(() => null);
 }
 
 /* ---------------- 操作审计 ---------------- */
@@ -2077,18 +2219,24 @@ function renderSecurityLookup(info) {
   const out = $('securityLookupResult');
   if (!out) return;
   const geo = info.geo
-    ? [info.geo.country, info.geo.region, info.geo.city].filter(Boolean).join(' ')
+    ? [info.geo.country, info.geo.region, info.geo.city, info.geo.district].filter(Boolean).join(' ')
       + (info.geo.isp ? ' · ' + info.geo.isp : '') + (info.geo.asn ? ' · ' + info.geo.asn : '')
     : '';
+  const provider = String(info.geo?.provider || '');
   const geoSource = info.geo
-    ? (info.geo.source === 'online' ? '在线查询' : info.geo.source === 'custom' ? '自定义情报' : '内置样例')
+    ? (provider.includes('tencent')
+      ? '腾讯位置服务' + (provider.includes('ip-api') ? ' + ip-api' : '')
+      : info.geo.source === 'online' ? '在线查询' : info.geo.source === 'custom' ? '自定义情报' : '内置样例')
     : '—';
+  const hasCoords = Number.isFinite(Number(info.geo?.lat)) && Number.isFinite(Number(info.geo?.lng));
+  const coords = hasCoords ? `${Number(info.geo.lat).toFixed(5)}, ${Number(info.geo.lng).toFixed(5)}` : '—';
   const rows = [
     ['IP 地址', info.ip || '—', ''],
     ['地址类型', securityKindLabel(info), ''],
     ['所属网段', info.prefix || '—', ''],
     ['网络属性', (info.network?.label || '—') + '（' + (info.network?.type || 'unknown') + '）', ''],
     ['归属地', geo || '未知（离线库未覆盖，可配置 security-intel.json 或启用在线查询）', geo ? '' : 'is-dim'],
+    ['坐标', coords, hasCoords ? '' : 'is-dim'],
     ['情报来源', geoSource, ''],
     ['代理迹象', info.proxyLikely ? '是' : '否', info.proxyLikely ? 'is-warn' : 'is-ok'],
   ];
@@ -2105,8 +2253,21 @@ function renderSecurityLookup(info) {
     cell.append(dt, dd);
     dl.append(cell);
   }
+  const nodes = [dl];
+  if (typeof info.mapImage === 'string' && info.mapImage.startsWith('data:image/')) {
+    const figure = document.createElement('figure');
+    figure.className = 'sec-map';
+    const img = document.createElement('img');
+    img.src = info.mapImage;
+    img.alt = 'IP 归属地位置地图';
+    img.loading = 'lazy';
+    const caption = document.createElement('figcaption');
+    caption.textContent = [info.geo?.city, info.geo?.district].filter(Boolean).join(' · ') + ' · 腾讯位置服务';
+    figure.append(img, caption);
+    nodes.push(figure);
+  }
   out.className = 'sec-result';
-  out.replaceChildren(dl);
+  out.replaceChildren(...nodes);
 }
 function securityInfoText(info) {
   if (!info) return '—';
@@ -2183,7 +2344,8 @@ function renderSecurity(data) {
   const intel = data.intel || {};
   const intelText = 'IP 情报库：内置 ' + (intel.builtinNetworks || 0) + ' 条 / 自定义 ' + (intel.customNetworks || 0)
     + ' 条，地理样例 ' + ((intel.builtinGeo || 0) + (intel.customGeo || 0)) + ' 条，在线精确查询'
-    + (intel.online ? '已开启（缓存 ' + (intel.cacheSize || 0) + ' 条）' : '已关闭');
+    + (intel.online ? '已开启（缓存 ' + (intel.cacheSize || 0) + ' 条）' : '已关闭')
+    + '，腾讯位置服务' + (intel.tencentMap ? '已接入' : '未配置');
   $('securityNotice').textContent = '当前安全策略：' + (data.policy?.label || '标准') + ' · ' + hostText + ' · ' + intelText;
 }
 function bindSecurity() {

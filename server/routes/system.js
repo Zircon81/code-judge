@@ -39,6 +39,16 @@ export function createSystemRoutes($ctx) {
   }
 
 
+  // 校区位置与天气（公开只读，未配置时返回 { configured:false }）
+  if (route === 'location' && method === 'GET') {
+    try {
+      const mod = await import('../campus-location.js');
+      return sendJson(res, 200, await mod.publicCampusInfo());
+    } catch {
+      return sendJson(res, 200, { configured: false });
+    }
+  }
+
   /* ---------------- 认证（不需要登录） ---------------- */
 
   /*

@@ -10188,6 +10188,11 @@ html.info-open, html.info-open body { overflow: hidden; }
   background: var(--bg-soft); color: var(--fg-dim);
   font-size: 10.5px; line-height: 1.6; white-space: nowrap;
 }
+.site-footer .footer-brand .fbr-campus {
+  grid-column: 1 / -1; grid-row: 5;
+  white-space: normal; flex-wrap: wrap;
+  margin-top: 8px;
+}
 
 /* 三栏说明卡片 */
 .site-footer .footer-main .footer-grid > .footer-col {

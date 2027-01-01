@@ -20,6 +20,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createGate } from './gate.js';
 import { record } from './audit.js';
+import { staticMapDataUrl, mapStatus as tencentMapStatus } from './tencent-map.js';
 import {
   lookupIpIntel, localIntel, analyzeProxyHeaders, evaluateClientSignals,
   parseClientSignals, remoteHostScan, intelStats, intelTags,
@@ -1263,6 +1264,12 @@ export async function lookupIpForAdmin(rawIp) {
   const ip = normalizeIp(rawIp);
   if (!isIP(ip)) throw Object.assign(new Error('IP 地址格式不正确'), { status: 400 });
   const intel = await lookupIpIntel(ip);
+  let mapImage = null;
+  if (intel.geo?.lat != null && intel.geo?.lng != null && tencentMapStatus().configured) {
+    try {
+      mapImage = await staticMapDataUrl({ lat: intel.geo.lat, lng: intel.geo.lng });
+    } catch { mapImage = null; }
+  }
   return {
     ip,
     kind: intel.kind,
@@ -1271,6 +1278,7 @@ export async function lookupIpForAdmin(rawIp) {
     network: intel.network,
     geo: intel.geo,
     online: intel.online || null,
+    mapImage,
     proxyLikely: !!intel.proxyLikely,
     tags: intelTags(intel),
     private: isPrivateIp(ip),

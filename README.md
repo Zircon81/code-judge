@@ -418,7 +418,7 @@ code-judge/
 │   ├── eval-mm-import.js   多模态导入评测（OCR + 字段拆分准确率）
 │   ├── eval-ai-tutor.js    助教提示词质量基准（规则评分）
 │   ├── eval-rag.js         本地知识库检索评测（Recall@5）
-│   └── check-*.js          259 个专项检查
+│   └── check-*.js          260 个专项检查
 └── data/
     ├── questions.json      服务端题库及完整判题用例
     ├── bank/               题库源码
@@ -439,6 +439,8 @@ code-judge/
 | `notes.json` / `notes.sqlite` | 笔记与个人题解 | `note` 与 `solution` 字段 vault 加密 |
 | `notify-prefs.json` | 通知偏好（按 userId） | 否 |
 | `user-settings.json` | 界面设置（主题、字号、分栏等，按 userId） | 否 |
+| `campus-location.json` | 校区位置（地址、坐标、行政区划；不含 Key） | 否 |
+| `tencent-map.key` | 腾讯位置服务 Key（服务端读取，已被 `.gitignore` 忽略） | 是（本地密钥） |
 | `reviews.json` | 错因复习标记（按 userId + questionId 记录错因） | 否 |
 | `ai-config.json` | AI 调度参数、自定义提示词、外部服务商配置 | 外部服务商 API Key 经 vault 加密 |
 | `audit.json` | 操作审计（HMAC 哈希链 + PoW） | 否 |
@@ -922,6 +924,13 @@ pepper 丢失将导致全部口令无法验证。迁移环境时 `data/pepper.ke
 - **PATCH 作业不支持改 `classIds`，失效名单会被存成空数组（`server/assignment.js`、`server/routes/admin/assignments.js`）**：修改名单时 `classIds` 被静默忽略；若传入的账号或班级全部失效，旧实现会把空数组落盘，而空 `assignees` + 空 `classIds` 在展开时等于「布置给全体学生」。现在支持改 `classIds`，并按与发布一致的规则过滤失效项、全部失效时返回 400。
 - **历史考试列表缺少 `questionIds` 空值保护（`server/exam.js`）**：旧数据缺 `questionIds` 时 `historyForUser` 直接读 `.length` 会抛错，导致「我的考试」列表 500。改为空值兜底。
 - **回归**：`check-draft-sync` 增加 stdin 跨地址恢复断言；`check-realtime` 验证送达才落标记与 `marksForUser`/`markReminded`；`check-assignment` 增加 PATCH classIds 收窄名单与拒绝失效名单；`check-assignment-remind` 增加前端回写服务端标记断言；`check-session-fixes` 增加上述接线断言；`check-csv-encoding`、`check-class-rate`、`check-admin-records`、`check-exam-admin`、`check-docs`、`check-harness` 通过；测试规模保持 259 个（core 87 / ui 142 / env 16 / diag 14），默认 245。
+
+**腾讯位置服务接入：安全中心 IP 定位地图与校区位置天气（2027-01-01）**
+
+- **服务端接入（`server/tencent-map.js`）**：Key 仅从环境变量 `TENCENT_MAP_KEY` 或 `data/tencent-map.key` 读取（文件已被 `.gitignore` 忽略），只由服务端请求腾讯位置服务，不下发到前端、不写入日志与错误文案；封装 IP 定位（省市区 / 行政区划代码 / 坐标）、地址解析（地理编码）、实时天气与静态地图（服务端代取并转为 data URL，30 分钟缓存，限制坐标范围与体积）。接口基地址与超时可用 `TENCENT_MAP_API_BASE` / `TENCENT_MAP_TIMEOUT_MS` 覆盖。
+- **安全中心 IP 情报升级（`server/ip-intel.js`、`server/security.js`、`public/js/admin.js`）**：在线查询并行请求腾讯 IP 定位与 ip-api，合并省市区、坐标与 ISP/网络属性（任一失败不阻塞，Key 未配置时自动降级为原有在线/内置情报）；`/api/admin/security/lookup` 返回 `mapImage` 静态地图，后台展示归属地、坐标、情报来源与地图预览。
+- **校区位置与天气（`server/campus-location.js`、`server/routes/admin/location.js`、`server/routes/system.js`）**：后台「系统状态」新增校区面板，管理员填写名称、城市/区域与地址后由腾讯地理编码定位，保存到 `data/campus-location.json`（不含 Key，已纳入备份），展示行政区、坐标、位置地图与实时天气（10 分钟缓存）；公开只读接口 `GET /api/location` 供学生端页脚显示校区与天气，未配置时自动隐藏。审计记录 `location.campus.save` / `location.campus.clear`。
+- **回归**：新增 `tools/check-tencent-map.js`（core，本地 Mock 覆盖 Key 优先级与保密、IP 定位、地理编码、天气、静态地图缓存、校区保存/公开/清除、IP 查询合并与无 Key 降级及前后端接线）；真实 Key 实测 IP 定位、地理编码、天气与静态地图均正常。
 
 **Python 统一升级至 3.13 与配置单一来源（2027-01-01）**
 
@@ -2668,18 +2677,18 @@ PYEXAM_DISABLE_DOCKER=1 npm start
 
 ### 16.1 用例分级
 
-`tools/` 下共 259 个 `check-*.js`，每个自带服务实例与无头浏览器，互不干扰。按改动影响面分为四级，登记表位于 `tools/test-tiers.mjs`：
+`tools/` 下共 260 个 `check-*.js`，每个自带服务实例与无头浏览器，互不干扰。按改动影响面分为四级，登记表位于 `tools/test-tiers.mjs`：
 
 | 级别 | 数量 | 适用场景 |
 |:--|--:|:--|
-| core | 87 | 判题、认证、沙箱、题库、组卷、考试状态、作业、班级、加密、编辑器接入、降级链、护栏自检、SQLite 后端、题版、班级学情、提交归档、增量备份、AI 工作台、外部 API 与个人 Key、智能检索与深度思考、路由契约、账号安全中心（IP 封禁/异常登录/会话漂移）、教学资料组织、评测批次归档、附件摘要、离线工作台静态数据、记住我会话与三端权限清单、客户端资源本地化与内置、面向对象建模检测（封装/继承/多态识别与建模要求核对）、文件操作专题（读写/定位/二进制/三语言答案）、考试在线监控（心跳/多端检测/接口鉴权）、会话与监考面板修复（名单 CSV/文件解析/接线断言）。后端改动必执行 |
+| core | 88 | 判题、认证、沙箱、题库、组卷、考试状态、作业、班级、加密、编辑器接入、降级链、护栏自检、SQLite 后端、题版、班级学情、提交归档、增量备份、AI 工作台、外部 API 与个人 Key、智能检索与深度思考、路由契约、账号安全中心（IP 封禁/异常登录/会话漂移）、腾讯位置服务接入（IP 定位/地理编码/天气/静态地图/校区位置）、教学资料组织、评测批次归档、附件摘要、离线工作台静态数据、记住我会话与三端权限清单、客户端资源本地化与内置、面向对象建模检测（封装/继承/多态识别与建模要求核对）、文件操作专题（读写/定位/二进制/三语言答案）、考试在线监控（心跳/多端检测/接口鉴权）、会话与监考面板修复（名单 CSV/文件解析/接线断言）。后端改动必执行 |
 | ui | 142 | 布局、配色、文案、页头页脚、历史面板、分栏拖动、编辑器高度、后台知识库视图、AI 看板 2.0、附件摘要界面、离线工作台、离线云同步、题库扩容端到端、专题分层导航与题库领域分组、监考实时面板（在线状态/多端提示/自动刷新）。前端改动必执行 |
 | env | 16 | 证书、启动脚本、Docker、语言探测、文档数字核对。更换机器或调整部署时执行 |
 | diag | 14 | 特定缺陷的一次性复现。默认跳过 |
 
-四个级别的条目合计 259（另有 verify-scenario-py / check-new-questions / audit-bank / check-bank-expansion 四个 .mjs 沿用同一分级，不计入 check-*.js 口径），与磁盘文件数一致，无跨级重复、无未登记脚本。`check-harness.js` 会静态检查两件事：core 脚本必须带机读结论（退出码、`node:assert` 或 FAIL 标记），以及每个脚本都登记在分级表里。
+四个级别的条目合计 260（另有 verify-scenario-py / check-new-questions / audit-bank / check-bank-expansion 四个 .mjs 沿用同一分级，不计入 check-*.js 口径），与磁盘文件数一致，无跨级重复、无未登记脚本。`check-harness.js` 会静态检查两件事：core 脚本必须带机读结论（退出码、`node:assert` 或 FAIL 标记），以及每个脚本都登记在分级表里。
 
-默认执行 core、ui、env 三级，共 245 个用例。全量执行约 50 至 60 分钟，默认三级约 25 分钟。
+默认执行 core、ui、env 三级，共 246 个用例。全量执行约 50 至 60 分钟，默认三级约 25 分钟。
 
 ### 16.2 运行方式
 
@@ -2823,6 +2832,10 @@ spanOffset 与 cbOffset 相差 1000px        位置错误
 | `PYEXAM_PYTHON` | 未设置 | 指定判题 Python 可执行文件；未设置时优先探测目标版本 |
 | `PYEXAM_PYTHON_VERSION` | 读取 `.python-version` | Python 目标主次版本（如 `3.13`），覆盖仓库存放的版本配置 |
 | `PYEXAM_SUBMISSIONS_STORE` | 自动 | 设为 `sqlite` 主动迁移至 SQLite 存储 |
+| `TENCENT_MAP_KEY` | 读取 `data/tencent-map.key` | 腾讯位置服务 Key（仅服务端使用，不下发浏览器） |
+| `TENCENT_MAP_API_BASE` | `https://apis.map.qq.com` | 腾讯位置服务接口地址（代理或测试环境可覆盖） |
+| `TENCENT_MAP_TIMEOUT_MS` | `3000` | 腾讯位置服务请求超时（毫秒，500–15000） |
+| `SECURITY_GEO_LOOKUP` | 未设置 | 设为 `0` 关闭在线 IP 地理查询；测试模式下设为 `1` 才启用 |
 
 ## 附录 B 与单文件版本的关系
 

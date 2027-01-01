@@ -1286,6 +1286,34 @@ function bindAuth() {
  * 再调一次 /api/auth/me 只是多一个可能失败的环节。之前正是这次校验失败，
  * 把刚登录成功的用户又打回登录页 —— 而登录请求本身明明成功了，界面上却看不出原因。
  */
+/**
+ * 页脚校区位置与天气。
+ *
+ * 由后台设置校区地址并调用腾讯位置服务解析；未配置或接口失败时保持隐藏，
+ * 不阻塞登录与首屏。
+ */
+async function loadCampusInfo() {
+  const el = $('campusInfo');
+  if (!el) return;
+  try {
+    const info = await api.getCampusLocation();
+    if (!info?.configured) { el.hidden = true; return; }
+    const parts = [];
+    if (info.name || info.address) parts.push('校区：' + (info.name || info.address));
+    const region = [info.province, info.city, info.district].filter(Boolean).join(' ');
+    if (region) parts.push(region);
+    const w = info.weather;
+    if (w) {
+      const weather = [w.weather, Number.isFinite(Number(w.temperature)) ? w.temperature + '℃' : ''].filter(Boolean).join(' ');
+      if (weather) parts.push(weather);
+    }
+    el.textContent = parts.join(' · ');
+    el.hidden = false;
+  } catch {
+    el.hidden = true;
+  }
+}
+
 async function boot({ user = null } = {}) {
   // 先确认登录状态：未登录时连题库都不该加载
   let me = user ? { user } : null;
@@ -1318,6 +1346,7 @@ async function boot({ user = null } = {}) {
   applyUser(me.user);
   // 确认已登录后才隐藏闸门，避免"先隐藏再被 boot 打回"的闪烁
   $('authGate').hidden = true;
+  loadCampusInfo();
 
   /*
    * 补一次 /me，把「我属于哪些班」拿回来。

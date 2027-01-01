@@ -1309,7 +1309,22 @@ export function adminSecurityAction(body) {
 
 /** 查询任意 IP 的精确归属、网络类型与代理迹象（管理员）。 */
 export function adminSecurityLookup(ip) {
-  return request('/admin/security/lookup?ip=' + encodeURIComponent(ip), { timeoutMs: 8000 });
+  return request('/admin/security/lookup?ip=' + encodeURIComponent(ip), { timeoutMs: 10000 });
+}
+
+/** 校区位置、天气与静态地图（管理员）。refresh 为真时跳过天气缓存。 */
+export function adminLocation(refresh = false) {
+  return request('/admin/location' + (refresh ? '?refresh=1' : ''), { timeoutMs: 15000 });
+}
+
+/** 保存或清除校区位置（管理员）。 */
+export function adminLocationAction(body) {
+  return request('/admin/location', { method: 'POST', body, timeoutMs: 20000 });
+}
+
+/** 公开的校区位置与天气（未配置时返回 { configured: false }）。 */
+export function getCampusLocation() {
+  return request('/location', { timeoutMs: 10000 });
 }
 
 /**

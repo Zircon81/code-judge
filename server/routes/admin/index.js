@@ -12,6 +12,7 @@ import { createAdminQuestionsRoutes } from './questions.js';
 import { createAdminExamRoutes } from './exams.js';
 import { createAdminLeaderboardRoutes } from './leaderboard.js';
 import { createAdminSecurityRoutes } from './security.js';
+import { createAdminLocationRoutes } from './location.js';
 
 export function createAdminRoutes($ctx) {
   const { sendJson } = $ctx;
@@ -20,6 +21,7 @@ export function createAdminRoutes($ctx) {
     createAdminUsersRoutes($ctx),
     createAdminSystemRoutes($ctx),
     createAdminSecurityRoutes($ctx),
+    createAdminLocationRoutes($ctx),
     createAdminClassesRoutes($ctx),
     createAdminAssignmentsRoutes($ctx),
     createAdminOperationsRoutes($ctx),

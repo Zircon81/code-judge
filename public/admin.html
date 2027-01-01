@@ -1028,6 +1028,31 @@
         <button type="button" class="btn primary" id="openBenchmark">开始评测 <span aria-hidden="true">→</span></button>
       </div>
     </div>
+    <div class="ov-group sys-campus-panel" data-tone="data">
+      <h3 class="ov-title">校区位置与天气</h3>
+      <p class="note">通过腾讯位置服务解析地址、显示位置地图与实时天气；Key 仅保存在服务端（<code>data/tencent-map.key</code> 或环境变量 <code>TENCENT_MAP_KEY</code>），不会下发到浏览器。</p>
+      <div class="campus-form">
+        <label class="sec-field">
+          <span class="sec-field-name">名称（可选）</span>
+          <span class="sec-field-ctl"><input id="campusName" type="text" maxlength="60" placeholder="如 深圳大学粤海校区" autocomplete="off" aria-label="校区名称"></span>
+        </label>
+        <label class="sec-field">
+          <span class="sec-field-name">城市/区域（可选）</span>
+          <span class="sec-field-ctl"><input id="campusRegion" type="text" maxlength="20" placeholder="如 深圳" autocomplete="off" aria-label="城市或区域"></span>
+        </label>
+        <label class="sec-field campus-address">
+          <span class="sec-field-name">地址</span>
+          <span class="sec-field-ctl"><input id="campusAddress" type="text" maxlength="120" placeholder="如 广东省深圳市南山区南海大道3688号" autocomplete="off" aria-label="校区地址"></span>
+        </label>
+        <div class="campus-actions">
+          <button id="campusSave" class="btn small" type="button">保存并定位</button>
+          <button id="campusRefresh" class="btn small btn-quiet" type="button">刷新</button>
+          <button id="campusClear" class="btn small btn-quiet" type="button">清除位置</button>
+        </div>
+      </div>
+      <div id="campusStatus" class="note" role="status"></div>
+      <div id="campusResult" class="campus-result"></div>
+    </div>
     <details class="file-panel">
       <summary>存储明细 <span id="sysSize"></span></summary>
       <div id="sysFiles"></div>
@@ -1201,7 +1226,7 @@ node tools/restore-backup.js &lt;备份文件&gt;</pre>
         <div class="sec-panel-head">
           <div class="sec-panel-title">
             <h3>IP 情报查询</h3>
-            <p class="sec-panel-desc">只读查询精确归属地、网络类型与代理迹象，不封禁、不影响任何账号。</p>
+            <p class="sec-panel-desc">只读查询精确归属地、网络类型与代理迹象，不封禁、不影响任何账号；配置腾讯位置服务后显示省市区、坐标与位置地图。</p>
           </div>
         </div>
         <div class="sec-lookup">

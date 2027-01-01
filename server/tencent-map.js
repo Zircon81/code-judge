@@ -1,0 +1,235 @@
+/**
+ * 腾讯位置服务（https://lbs.qq.com/）服务端接入。
+ *
+ * 只做服务端调用，Key 不下发到浏览器、不写入日志与错误信息：
+ *   - 环境变量 TENCENT_MAP_KEY 优先；
+ *   - 否则读取 data/tencent-map.key（仅服务端可读，已被 .gitignore 忽略）。
+ *
+ * 提供能力：IP 定位、地址解析（地理编码）、实时天气、静态地图（返回 data URL）。
+ * 上游基地址可用 TENCENT_MAP_API_BASE 覆盖（测试或代理环境）；
+ * 超时时间可用 TENCENT_MAP_TIMEOUT_MS 覆盖。
+ */
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const DATA_DIR = process.env.PYEXAM_DATA_DIR
+  ? path.resolve(process.env.PYEXAM_DATA_DIR)
+  : path.join(ROOT, 'data');
+const KEY_FILE = path.join(DATA_DIR, 'tencent-map.key');
+
+const DEFAULT_API_BASE = 'https://apis.map.qq.com';
+const DEFAULT_TIMEOUT_MS = 3000;
+const MIN_TIMEOUT_MS = 500;
+const MAX_TIMEOUT_MS = 15000;
+const STATIC_MAP_TTL_MS = 30 * 60 * 1000;
+const STATIC_MAP_MAX_ENTRIES = 40;
+const STATIC_MAP_MAX_BYTES = 400 * 1024;
+const DEFAULT_STATIC_SIZE = '320*180';
+const DEFAULT_STATIC_ZOOM = 15;
+const ADDRESS_MAX_LENGTH = 120;
+const NAME_MAX_LENGTH = 60;
+
+function apiBase() {
+  return String(process.env.TENCENT_MAP_API_BASE || DEFAULT_API_BASE).replace(/\/+$/, '');
+}
+
+function timeoutMs() {
+  const n = Number(process.env.TENCENT_MAP_TIMEOUT_MS);
+  return Number.isFinite(n) && n >= MIN_TIMEOUT_MS && n <= MAX_TIMEOUT_MS ? n : DEFAULT_TIMEOUT_MS;
+}
+
+/** 读取 Key；只返回来源与值，调用方不得把值写入响应或日志。 */
+function readKey() {
+  const fromEnv = String(process.env.TENCENT_MAP_KEY || '').trim();
+  if (fromEnv) return { key: fromEnv, source: 'env' };
+  try {
+    const fromFile = readFileSync(KEY_FILE, 'utf8').trim();
+    if (fromFile) return { key: fromFile, source: 'file' };
+  } catch { /* 文件不存在按未配置处理 */ }
+  return { key: '', source: 'none' };
+}
+
+/** 对外只暴露是否已配置与来源，不暴露 Key。 */
+export function mapStatus() {
+  const { key, source } = readKey();
+  return { configured: !!key, source: key ? source : 'none' };
+}
+
+function cleanText(value, max) {
+  return String(value ?? '').trim().slice(0, max);
+}
+
+function finiteNumber(value) {
+  const n = Number(value);
+  return Number.isFinite(n) ? n : null;
+}
+
+function fail(message, status = 502, code = '') {
+  return Object.assign(new Error(message), code ? { code } : {}, { status });
+}
+
+async function requestJson(pathname, params = {}) {
+  const { key } = readKey();
+  if (!key) throw fail('未配置腾讯位置服务 Key（设置 TENCENT_MAP_KEY 或 data/tencent-map.key）', 503, 'TENCENT_MAP_NO_KEY');
+
+  const url = new URL(apiBase() + pathname);
+  for (const [name, value] of Object.entries(params)) {
+    if (value !== undefined && value !== null && String(value) !== '') url.searchParams.set(name, String(value));
+  }
+  url.searchParams.set('key', key);
+
+  let response;
+  try {
+    response = await fetch(url, {
+      signal: AbortSignal.timeout(timeoutMs()),
+      headers: { Accept: 'application/json' },
+    });
+  } catch (err) {
+    const timeout = err?.name === 'TimeoutError' || err?.name === 'AbortError';
+    throw fail(timeout ? '腾讯位置服务请求超时' : '腾讯位置服务暂时不可用', 502, 'TENCENT_MAP_NETWORK');
+  }
+
+  let data = null;
+  try { data = await response.json(); } catch { data = null; }
+  if (!response.ok || !data || typeof data.status !== 'number') {
+    throw fail(`腾讯位置服务返回异常（HTTP ${response.status}）`, 502, 'TENCENT_MAP_BAD_RESPONSE');
+  }
+  if (data.status !== 0) {
+    throw fail('腾讯位置服务：' + cleanText(data.message || ('错误码 ' + data.status), 80), 400, 'TENCENT_MAP_ERROR');
+  }
+  return data.result || {};
+}
+
+/** IP 定位：返回省市区、行政区划代码与坐标。 */
+export async function ipLocation(ip) {
+  const result = await requestJson('/ws/location/v1/ip', { ip });
+  const location = result.location || {};
+  const ad = result.ad_info || {};
+  return {
+    country: cleanText(ad.nation, 40),
+    province: cleanText(ad.province, 60),
+    city: cleanText(ad.city, 60),
+    district: cleanText(ad.district, 60),
+    adcode: cleanText(ad.adcode, 12),
+    lat: finiteNumber(location.lat),
+    lng: finiteNumber(location.lng),
+  };
+}
+
+/** 地址解析（地理编码）：把文本地址转换为坐标与行政区划。 */
+export async function geocode(address, { region = '' } = {}) {
+  const text = cleanText(address, ADDRESS_MAX_LENGTH);
+  if (text.length < 2) throw fail('请输入完整地址', 400, 'TENCENT_MAP_ADDRESS');
+  const result = await requestJson('/ws/geocoder/v1/', {
+    address: text,
+    region: cleanText(region, 20),
+  });
+  const location = result.location || {};
+  const lat = finiteNumber(location.lat);
+  const lng = finiteNumber(location.lng);
+  if (lat === null || lng === null) throw fail('未找到该地址对应的位置', 400, 'TENCENT_MAP_NOT_FOUND');
+  const comp = result.address_components || {};
+  const ad = result.ad_info || {};
+  return {
+    title: cleanText(result.title, 120),
+    address: text,
+    lat,
+    lng,
+    province: cleanText(comp.province, 60),
+    city: cleanText(comp.city, 60),
+    district: cleanText(comp.district, 60),
+    adcode: cleanText(ad.adcode, 12),
+    reliability: finiteNumber(result.reliability) || 0,
+    level: finiteNumber(result.level) || 0,
+  };
+}
+
+/** 实时天气：按行政区划代码查询。 */
+export async function weather(adcode) {
+  const code = cleanText(adcode, 12);
+  if (!/^\d{6}$/.test(code)) throw fail('缺少有效的行政区划代码', 400, 'TENCENT_MAP_ADCODE');
+  const result = await requestJson('/ws/weather/v1/', { adcode: code });
+  const realtime = Array.isArray(result.realtime) ? result.realtime[0] : null;
+  if (!realtime) throw fail('暂无该地区天气数据', 404, 'TENCENT_MAP_WEATHER');
+  const infos = realtime.infos || {};
+  return {
+    province: cleanText(realtime.province, 60),
+    city: cleanText(realtime.city, 60),
+    district: cleanText(realtime.district, 60),
+    adcode: cleanText(realtime.adcode || code, 12),
+    updatedAt: cleanText(realtime.update_time, 40),
+    weather: cleanText(infos.weather, 40),
+    temperature: finiteNumber(infos.temperature),
+    windDirection: cleanText(infos.wind_direction, 20),
+    windPower: cleanText(infos.wind_power, 20),
+    humidity: finiteNumber(infos.humidity),
+    airPressure: finiteNumber(infos.air_pressure),
+  };
+}
+
+const staticMapCache = new Map();
+
+function cacheStaticMap(key, value) {
+  const now = Date.now();
+  for (const [itemKey, item] of staticMapCache) {
+    if (now - item.at > STATIC_MAP_TTL_MS) staticMapCache.delete(itemKey);
+  }
+  while (staticMapCache.size >= STATIC_MAP_MAX_ENTRIES) {
+    const oldest = staticMapCache.keys().next().value;
+    staticMapCache.delete(oldest);
+  }
+  staticMapCache.set(key, { at: now, value });
+}
+
+/**
+ * 静态地图：由服务端代取并转为 data URL，前端不需要接触 Key。
+ * 仅接受有限范围内的坐标与受控尺寸，避免被当作任意图片代理。
+ */
+export async function staticMapDataUrl({ lat, lng, zoom = DEFAULT_STATIC_ZOOM, size = '' } = {}) {
+  const latNum = finiteNumber(lat);
+  const lngNum = finiteNumber(lng);
+  if (latNum === null || lngNum === null || Math.abs(latNum) > 90 || Math.abs(lngNum) > 180) {
+    throw fail('坐标无效', 400, 'TENCENT_MAP_COORDS');
+  }
+  const zoomNum = Math.max(5, Math.min(18, Math.round(Number(zoom) || DEFAULT_STATIC_ZOOM)));
+  const dim = /^\d{2,3}\*\d{2,3}$/.test(String(size)) ? String(size) : DEFAULT_STATIC_SIZE;
+  const cacheKey = `${latNum.toFixed(3)},${lngNum.toFixed(3)},${zoomNum},${dim}`;
+  const hit = staticMapCache.get(cacheKey);
+  if (hit && Date.now() - hit.at < STATIC_MAP_TTL_MS) return hit.value;
+
+  const { key } = readKey();
+  if (!key) throw fail('未配置腾讯位置服务 Key', 503, 'TENCENT_MAP_NO_KEY');
+
+  const url = new URL(apiBase() + '/ws/staticmap/v2/');
+  url.searchParams.set('center', `${latNum},${lngNum}`);
+  url.searchParams.set('zoom', String(zoomNum));
+  url.searchParams.set('size', dim);
+  url.searchParams.set('markers', `size:mid|color:red|${latNum},${lngNum}`);
+  url.searchParams.set('key', key);
+
+  let response;
+  try {
+    response = await fetch(url, { signal: AbortSignal.timeout(timeoutMs()) });
+  } catch (err) {
+    const timeout = err?.name === 'TimeoutError' || err?.name === 'AbortError';
+    throw fail(timeout ? '静态地图请求超时' : '静态地图暂时不可用', 502, 'TENCENT_MAP_NETWORK');
+  }
+  const contentType = String(response.headers.get('content-type') || '').toLowerCase();
+  if (!response.ok || !contentType.startsWith('image/')) {
+    throw fail('静态地图返回异常', 502, 'TENCENT_MAP_BAD_MAP');
+  }
+  const buffer = Buffer.from(await response.arrayBuffer());
+  if (!buffer.length || buffer.length > STATIC_MAP_MAX_BYTES) {
+    throw fail('静态地图体积异常', 502, 'TENCENT_MAP_BAD_MAP');
+  }
+  const dataUrl = `data:${contentType.split(';')[0]};base64,${buffer.toString('base64')}`;
+  cacheStaticMap(cacheKey, dataUrl);
+  return dataUrl;
+}
+
+export const LIMITS = {
+  ADDRESS_MAX_LENGTH,
+  NAME_MAX_LENGTH,
+};

@@ -25,6 +25,8 @@ const AUDIT_LABELS = {
   'security.automationDetected': '自动化操控锁定',
   'security.environmentBlocked': '异常环境强制下线',
   'security.policy.set': '调整安全策略',
+  'location.campus.save': '设置校区位置',
+  'location.campus.clear': '清除校区位置',
 
   /* 题库 */
   'question.update': '改题目',

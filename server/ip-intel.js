@@ -17,6 +17,7 @@ import { readFileSync, writeFileSync, mkdirSync, existsSync, statSync } from 'no
 import { execFile } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { ipLocation as tencentIpLocation, mapStatus as tencentMapStatus } from './tencent-map.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const DATA_DIR = process.env.PYEXAM_DATA_DIR
@@ -522,11 +523,13 @@ let geoInflight = null;
 const GEO_TTL_MS = 24 * 60 * 60 * 1000;
 const GEO_FAIL_TTL_MS = 10 * 60 * 1000;
 const GEO_TIMEOUT_MS = 1300;
+const IPAPI_TIMEOUT_MS = 900;
 const GEO_MAX_ENTRIES = 800;
 
 function onlineEnabled() {
-  if (String(process.env.PYEXAM_TEST_MODE || '') === '1') return false;
-  if (String(process.env.SECURITY_GEO_LOOKUP || '') === '0') return false;
+  const flag = String(process.env.SECURITY_GEO_LOOKUP || '');
+  if (flag === '0') return false;
+  if (String(process.env.PYEXAM_TEST_MODE || '') === '1') return flag === '1';
   return true;
 }
 
@@ -561,11 +564,14 @@ function scheduleGeoCacheSave() {
   if (typeof geoCacheTimer.unref === 'function') geoCacheTimer.unref();
 }
 
-async function fetchOnlineGeo(ip) {
+async function fetchIpApiGeo(ip) {
   const base = String(process.env.SECURITY_GEO_API || 'http://ip-api.com/json/').replace(/\/?$/, '/');
   const url = base + encodeURIComponent(ip)
     + '?fields=status,message,country,regionName,city,isp,org,as,asname,mobile,proxy,hosting&lang=zh-CN';
-  const res = await fetch(url, { signal: AbortSignal.timeout(GEO_TIMEOUT_MS), headers: { Accept: 'application/json' } });
+  const res = await fetch(url, {
+    signal: AbortSignal.timeout(Math.min(GEO_TIMEOUT_MS, IPAPI_TIMEOUT_MS)),
+    headers: { Accept: 'application/json' },
+  });
   if (!res.ok) throw Error('geo http ' + res.status);
   const data = await res.json();
   if (!data || data.status !== 'success') throw Error(data?.message || 'geo lookup failed');
@@ -579,7 +585,39 @@ async function fetchOnlineGeo(ip) {
     mobile: !!data.mobile,
     proxy: !!data.proxy,
     hosting: !!data.hosting,
-    source: 'online',
+  };
+}
+
+/**
+ * 在线精确查询：腾讯位置服务 IP 定位（省市区 + 坐标）与 ip-api（ISP / 网络属性）并行，
+ * 任一成功即可返回；合并结果缓存 24 小时（失败缓存 10 分钟）。
+ * 在线查询仅发送 IP，不发送账号或会话信息。
+ */
+async function fetchOnlineGeo(ip) {
+  const useTencent = tencentMapStatus().configured;
+  const [tencentResult, ipapiResult] = await Promise.allSettled([
+    useTencent ? tencentIpLocation(ip) : Promise.reject(Error('tencent map not configured')),
+    fetchIpApiGeo(ip),
+  ]);
+  const tencent = tencentResult.status === 'fulfilled' ? tencentResult.value : null;
+  const ipapi = ipapiResult.status === 'fulfilled' ? ipapiResult.value : null;
+  if (!tencent && !ipapi) throw Error('geo lookup failed');
+
+  return {
+    country: tencent?.country || ipapi?.country || '',
+    region: tencent?.province || ipapi?.region || '',
+    city: tencent?.city || ipapi?.city || '',
+    district: tencent?.district || '',
+    adcode: tencent?.adcode || '',
+    lat: tencent?.lat ?? null,
+    lng: tencent?.lng ?? null,
+    isp: ipapi?.isp || '',
+    org: ipapi?.org || '',
+    asn: ipapi?.asn || '',
+    mobile: !!ipapi?.mobile,
+    proxy: !!ipapi?.proxy,
+    hosting: !!ipapi?.hosting,
+    provider: tencent && ipapi ? 'tencent+ip-api' : tencent ? 'tencent' : 'ip-api',
   };
 }
 
@@ -628,9 +666,14 @@ function mergeOnline(local, online) {
     country: online.country || local.geo?.country || '',
     region: online.region || local.geo?.region || '',
     city: online.city || local.geo?.city || '',
+    district: online.district || '',
+    adcode: online.adcode || '',
+    lat: online.lat ?? null,
+    lng: online.lng ?? null,
     isp: online.isp || local.geo?.isp || '',
     asn: online.asn || local.geo?.asn || '',
     source: 'online',
+    provider: online.provider || 'ip-api',
   };
   let network = local.network;
   if (network.type === 'residential' || network.type === 'unknown') {
@@ -642,7 +685,13 @@ function mergeOnline(local, online) {
     ...local,
     geo,
     network,
-    online: { proxy: !!online.proxy, hosting: !!online.hosting, mobile: !!online.mobile, org: online.org || '' },
+    online: {
+      proxy: !!online.proxy,
+      hosting: !!online.hosting,
+      mobile: !!online.mobile,
+      org: online.org || '',
+      provider: online.provider || 'ip-api',
+    },
     proxyLikely: ['tor', 'proxy', 'vpn'].includes(network.type) || !!online.proxy,
   };
 }
@@ -993,6 +1042,7 @@ export function intelStats() {
     customNetworks: custom.networks.length,
     customError: custom.error || '',
     online: onlineEnabled(),
+    tencentMap: tencentMapStatus().configured,
     cacheSize: geoCache ? Object.keys(geoCache).length : 0,
   };
 }
@@ -1007,7 +1057,7 @@ export function intelTags(intel) {
   }
   if (intel.proxyLikely) tags.push('代理风险');
   if (intel.geo && (intel.geo.country || intel.geo.city)) {
-    const parts = [intel.geo.country, intel.geo.region, intel.geo.city].filter(Boolean);
+    const parts = [intel.geo.country, intel.geo.region, intel.geo.city, intel.geo.district].filter(Boolean);
     tags.push(parts.join(' '));
   }
   return tags;
