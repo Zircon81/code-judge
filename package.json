@@ -16,6 +16,8 @@
     "local:ai": "python tools/local-ai/restore.py --setup && npm run local",
     "dev": "node --watch server/index.js",
     "verify": "node tools/verify.js",
+    "check": "node tools/check-harness.js && node tools/check-docs.js && node tools/check-statement.js && node tools/check-offline-workspace.js",
+    "smoke": "node tools/smoke.js",
     "build:cm": "esbuild vendor/codemirror-entry.js --bundle --format=esm --target=es2020 --minify --outfile=public/vendor/codemirror.js",
     "build:monaco": "esbuild vendor/monaco-entry.js --bundle --format=esm --target=es2020 --minify --outfile=public/vendor/monaco.js --loader:.ttf=file --log-level=warning && esbuild node_modules/monaco-editor/esm/vs/editor/editor.worker.js --bundle --format=iife --target=es2020 --minify --outfile=public/vendor/monaco.worker.js --log-level=warning",
     "build:katex": "esbuild vendor/katex-entry.js --bundle --format=esm --target=es2020 --minify --outfile=public/vendor/katex.js --log-level=warning",

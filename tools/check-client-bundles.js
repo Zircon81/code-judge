@@ -159,7 +159,7 @@ check('安装器位图为 4x 高 DPI 高清版本，许可协议为按语言分�
   && !read('desktop/nsis/custom-pages.nsh').includes('NSD_CreateRichEdit')
   && !read('desktop/nsis/custom-pages.nsh').includes('CJ_FINISH_PGDN')
   && read('desktop/nsis/VERIFY.txt').includes('4 倍分辨率')
-  && !read('desktop/nsis/VERIFY.txt').includes('MUI_INNERTEXT_LICENSE_TOP'));
+  && !read('desktop/nsis/VERIFY.txt').includes('MUI_INNERTEXT_LICENSE_TOP'));
 
 /* ---------------- 许可协议与向导文案排版（修复不恰当换行） ---------------- */
 const licenseLayout = await import('../desktop/nsis/make-license-pages.mjs');
@@ -507,6 +507,14 @@ check('桌面可执行文件与安装包已嵌入 Authenticode 发布者签名�
       && release.branding?.header?.includes('600x228') && release.branding?.sidebar?.includes('656x1256');
   })()
   && readBuf('快捷方式/桌面安装包.lnk').includes(Buffer.from('Code Judge_0.10.10_x64-setup.exe', 'utf16le')));
+const desktopRelease = JSON.parse(read('desktop/target/release/bundle/nsis/RELEASE.json'));
+const setupAsset = desktopRelease.artifacts.find(item => item.name.includes('setup'));
+const shortcutScript = read('tools/create-shortcuts.py');
+check('快捷方式下载脚本跟随桌面版本并校验当前安装包哈希',
+  shortcutScript.includes('desktop/tauri.conf.json')
+  && shortcutScript.includes('f"Code-Judge-{VERSION}-x64-setup.exe"')
+  && Boolean(setupAsset) && shortcutScript.includes(setupAsset.sha256)
+  && shortcutScript.includes('CodeJudge-Harmony-0.2.1.hap'));
 
 /* ---------------- 4. Android ---------------- */
 const manifest = read('mobile/android/app/src/main/AndroidManifest.xml');

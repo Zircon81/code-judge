@@ -22,7 +22,7 @@ import { registerInstance } from './windows-instance.js';
 import { ensureCertificate, PFX_PASSPHRASE } from './cert.js';
 import { createDownloadHandler, startDownloadServer, resolveDownloadPort } from './client-download.js';
 import {networkIdentity,startDiscovery,startLocalDns} from './pwa-network.js';
-import { detectPython, runPython, judge } from './judge.js';
+import { detectPython, runPython, warmPython, judge } from './judge.js';
 import { createGate, judgeConcurrency } from './gate.js';
 import { LIMITS, judgeLimits, limitSummary } from './limits.js';
 import { availableLanguages, normalizeLanguage, prepare, LANGUAGE_IDS, isolationInfo } from './runtime.js';
@@ -1051,6 +1051,11 @@ try {
   console.error('提交存储初始化失败：', error.message);
   process.exit(1);
 }
+
+// 预热 Python，避免首条提交撞上解释器冷启动而误判超时；预热失败不阻塞启动。
+try {
+  await warmPython();
+} catch { /* 目录不可写、解释器异常等由判题时的错误提示处理 */ }
 
 if (USE_HTTPS) {
   // SAN 里要写全所有入口，否则用局域网 IP 打开时浏览器会报"名称不匹配"

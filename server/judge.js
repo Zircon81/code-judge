@@ -245,6 +245,19 @@ export async function runPython(code, stdin, { timeoutMs = LIMITS.timeoutMs } = 
   });
 }
 
+/**
+ * 预热 Python 解释器：启动时跑一次空脚本。
+ *
+ * 首次拉起解释器、加载 sandbox.py 与标准库在慢机器或带实时扫描的 Windows 上
+ * 可能超过单个测试点的时限，表现为「第一条提交莫名超时，之后正常」。
+ * 把这次冷启动成本移到服务启动阶段。
+ */
+export async function warmPython() {
+  if (!(await detectPython())) return false;
+  const r = await runPython('pass\n', '', { timeoutMs: 15000 });
+  return r.exit === 0;
+}
+
 /** 归一化比较：统一换行、去掉行尾空白、忽略末尾空行。 */
 export function normalize(text) {
   return String(text ?? '')

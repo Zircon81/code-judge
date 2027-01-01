@@ -1,5 +1,6 @@
 """Generate portable Windows links with relative targets and no host metadata."""
 from pathlib import Path, PureWindowsPath
+import json
 import os
 import hashlib
 import struct
@@ -8,15 +9,18 @@ import uuid
 
 
 ROOT = Path(__file__).resolve().parents[1]
-RELEASE = "https://github.com/Zircon81/code-judge/releases/download/v0.10.8/"
+# 版本以桌面端配置为准，发行标签、下载文件名与快捷方式目标不会各自漂移。
+VERSION = json.loads((ROOT / "desktop/tauri.conf.json").read_text(encoding="utf-8"))["version"]
+RELEASE = f"https://github.com/Zircon81/code-judge/releases/download/v{VERSION}/"
+SETUP_FILE = f"Code Judge_{VERSION}_x64-setup.exe"
 CLIENTS = {
-    "Code-Judge-0.10.8-x64-setup.exe": (
-        "desktop/target/release/bundle/nsis/Code Judge_0.10.8_x64-setup.exe",
-        "6bd25e73cfd9ccafb5a17c0d8707584f64fa5347d1590aa9fec205b269fab922",
+    f"Code-Judge-{VERSION}-x64-setup.exe": (
+        f"desktop/target/release/bundle/nsis/{SETUP_FILE}",
+        "c57424ee8710a734e48a6fcb20aed5bb691fbaee5f95a70eb170febb0a7f7cb4",
     ),
     "code-judge-desktop.exe": (
         "desktop/target/release/code-judge-desktop.exe",
-        "a6c3918ec6fb2443e2f606faad42fa8ea287e71195720a106d68734ab02e0e94",
+        "d9be63a152e2e4767e558a480ba9a90500038debdd887b85810b771c87d7fcaf",
     ),
     "CodeJudge-debug.apk": (
         "mobile/android/build/CodeJudge-debug.apk",
@@ -32,7 +36,7 @@ LINKS = {
     "快捷方式/启动判题平台.lnk": "start.bat",
     "快捷方式/停止判题平台.lnk": "stop.bat",
     "快捷方式/桌面客户端程序.lnk": "desktop/target/release/code-judge-desktop.exe",
-    "快捷方式/桌面安装包.lnk": "desktop/target/release/bundle/nsis/Code Judge_0.10.8_x64-setup.exe",
+    "快捷方式/桌面安装包.lnk": f"desktop/target/release/bundle/nsis/{SETUP_FILE}",
     "快捷方式/Android 安装包.lnk": "mobile/android/build/CodeJudge-debug.apk",
     "快捷方式/鸿蒙安装包.lnk": "mobile/harmony/entry/build/default/outputs/default/entry-default-signed.hap",
 }

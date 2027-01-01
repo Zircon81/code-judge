@@ -49,11 +49,14 @@ async function launch() {
   let log = '';
   child.stdout.on('data', d => { log += d; });
   child.stderr.on('data', d => { log += d; });
+  // 横幅是逐行打印的，「机考训练」只是第一行；等到末行后再发请求，
+  // 否则可能读到半截横幅（提交存储还没打印）并在启动探测未完成时抢跑。
   for (let i = 0; i < 120; i++) {
     await sleep(250);
-    if (/机考训练/.test(log)) break;
+    if (/停止：Ctrl/.test(log)) break;
+    if (child.exitCode !== null) break;
   }
-  await sleep(800);
+  await sleep(300);
   return { child, log: () => log };
 }
 
