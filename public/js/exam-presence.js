@@ -13,8 +13,10 @@ const SESSION_KEY = 'pyexam:exam-session';
 /** 每个标签页独立的会话标识（刷新保持，新标签页/新设备不同）。 */
 function sessionId() {
   const fresh = () => {
-    const raw = globalThis.crypto?.randomUUID?.()
-      || ('s-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10));
+    const bytes = new Uint8Array(12);
+    if (globalThis.crypto?.getRandomValues) globalThis.crypto.getRandomValues(bytes);
+    const fallback = 's-' + Date.now().toString(36) + '-' + Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('');
+    const raw = globalThis.crypto?.randomUUID?.() || fallback;
     return String(raw).replace(/[^A-Za-z0-9_-]/g, '').slice(0, 60);
   };
   try {

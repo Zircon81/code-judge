@@ -362,6 +362,13 @@ export function searchTerms(question) {
 
 /* ---------------- URL 与结果清洗 ---------------- */
 
+/** 判断主机名是否属于指定域名（包含其子域名），不使用子串匹配。 */
+function hostInDomain(hostname, domain) {
+  const host = String(hostname || '').toLowerCase();
+  const base = String(domain || '').toLowerCase();
+  return host === base || host.endsWith('.' + base);
+}
+
 export function publicUrl(value) {
   try {
     const u=new URL(value);
@@ -594,7 +601,7 @@ export function parseBingVideos(html) {
       if (typeof candidate !== 'string' || !candidate) continue;
       let href = candidate.startsWith('//') ? 'https:' + candidate : candidate;
       const url = publicUrl(href);
-      if (url && !url.hostname.endsWith('bing.com')) { pageUrl = url; break; }
+      if (url && !hostInDomain(url.hostname, 'bing.com')) { pageUrl = url; break; }
     }
     if (!pageUrl || seen.has(pageUrl.href)) continue;
     seen.add(pageUrl.href);
@@ -623,7 +630,7 @@ export function parseResults(html) {
       const field=name=>text(tags(entry,name)[0]||entry);
       const url=publicUrl(field('link'));
       const title=stripTags(field('title')).slice(0,180);
-      if(url&&title&&!url.hostname.endsWith('.bing.com'))results.push({title,url:url.href,text:stripTags(field('description')).slice(0,400),kind:url.hostname,part:'搜索摘要'});
+      if(url&&title&&!hostInDomain(url.hostname,'bing.com'))results.push({title,url:url.href,text:stripTags(field('description')).slice(0,400),kind:url.hostname,part:'搜索摘要'});
     }
     return results;
   }
@@ -637,7 +644,7 @@ export function parseResults(html) {
       const target=url.searchParams.get('u');
       if(target?.startsWith('a1'))url=publicUrl(Buffer.from(target.slice(2),'base64url').toString());
     }
-    if(!url||url.hostname.endsWith('.bing.com'))continue;
+    if(!url||hostInDomain(url.hostname,'bing.com'))continue;
     const title=text(anchor).slice(0,180);
     const summary=tags(entry,'p').map(text).join(' ').slice(0,400);
     if(title)results.push({title,url:url.href,text:summary,kind:url.hostname,part:'搜索摘要'});
@@ -666,7 +673,7 @@ export function parseDuckDuckGo(html) {
       href = target ? decodeURIComponent(target) : u.href;
     } catch { continue; }
     const url = publicUrl(href);
-    if (!url || url.hostname.includes('duckduckgo.com')) continue;
+    if (!url || hostInDomain(url.hostname, 'duckduckgo.com')) continue;
     const title = text(anchor).slice(0, 180);
     if (!title) continue;
     let snippet = '';

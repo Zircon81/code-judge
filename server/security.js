@@ -13,7 +13,7 @@
  * 状态持久化在 data/security.json（与 users.json 分开，避免每次登录写大文件）。
  * 本机回环地址（127.0.0.1 / ::1）不参与自动封禁与验证挑战，避免本机运维被锁死。
  */
-import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
+import { createHmac, randomBytes, randomInt, timingSafeEqual } from 'node:crypto';
 import { readFile, writeFile, mkdir, rename, unlink } from 'node:fs/promises';
 import { isIP } from 'node:net';
 import path from 'node:path';
@@ -873,9 +873,9 @@ function signChallenge(id) {
 export async function createChallenge({ ip: rawIp, username = '' } = {}) {
   const now = Date.now();
   const id = randomBytes(12).toString('hex');
-  const a = 10 + (randomBytes(1)[0] % 40);
-  const b = 10 + (randomBytes(1)[0] % 40);
-  const multiply = randomBytes(1)[0] % 2 === 0;
+  const a = randomInt(10, 50);
+  const b = randomInt(10, 50);
+  const multiply = randomInt(0, 2) === 0;
   const answer = String(multiply ? a * b : a + b);
   const question = `请计算：${a} ${multiply ? '×' : '+'} ${b} = ?`;
   pendingChallenges.set(id, {

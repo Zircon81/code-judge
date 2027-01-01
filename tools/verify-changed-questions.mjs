@@ -5,11 +5,12 @@
  * 前两项可能影响判题结果，必须重跑。
  */
 import { spawn } from 'node:child_process';
+import { randomInt, randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 
 const ROOT = process.cwd();
-const PORT = 8660 + Math.floor(Math.random() * 10);
+const PORT = 8660 + randomInt(10);
 const BASE = 'http://127.0.0.1:' + PORT;
 const DATA_TEST = path.join(ROOT, 'data-test');
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -66,7 +67,7 @@ try {
   }
 
   const reg = await api(null, '/api/auth/register', {
-    username: 'vc_' + Math.random().toString(36).slice(2, 6),
+    username: 'vc_' + randomBytes(2).toString('hex'),
     password: 'pass1234',
   });
   const token = reg.data?.token;

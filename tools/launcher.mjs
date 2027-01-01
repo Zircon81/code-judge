@@ -1,4 +1,5 @@
 import { existsSync, readFileSync, statSync } from 'node:fs';
+import { X509Certificate } from 'node:crypto';
 import { createServer } from 'node:net';
 import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
@@ -231,11 +232,28 @@ async function portFree(port,host='127.0.0.1') {
   });
 }
 
+function localCaPem() {
+  const dir = join(process.env.PYEXAM_DATA_DIR || 'data', 'certs');
+  for (const name of ['ca.crt', 'ca.cer']) {
+    const file = join(dir, name);
+    if (!existsSync(file)) continue;
+    try {
+      const raw = readFileSync(file);
+      return raw[0] === 0x30 ? new X509Certificate(raw).toString() : raw.toString('utf8');
+    } catch { /* 尝试下一种证书格式 */ }
+  }
+  return undefined;
+}
+
 function probeHealth(item) {
   return new Promise(resolve => {
     const secure = item.scheme === 'https';
     const requestOptions = { host:'127.0.0.1', port:item.port, path:'/api/health', method:'GET', timeout:3000 };
-    if (secure) requestOptions.rejectUnauthorized = false;
+    if (secure) {
+      const ca = localCaPem();
+      if (!ca) return resolve({ ok:false, text:'未找到本机 CA 证书（data/certs）' });
+      requestOptions.ca = ca;
+    }
     const req = (secure ? httpsRequest : httpRequest)(requestOptions, res => {
       let body = '';
       res.setEncoding('utf8');

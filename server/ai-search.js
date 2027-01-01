@@ -32,8 +32,9 @@ export function applyModes(body, admin) {
   return '';
 }
 
-const plain = value => String(value||'').replace(/<[^>]*>/g,' ').replace(/&amp;/g,'&')
-  .replace(/&lt;/g,'<').replace(/&gt;/g,'>').replace(/&#39;/g,"'").replace(/&quot;/g,'"').replace(/\s+/g,' ').trim();
+// 先解码具名实体、最后处理 &amp;，避免 &amp;lt; 被二次反转义成 '<'。
+const plain = value => String(value||'').replace(/<[^>]*>/g,' ')
+  .replace(/&lt;/g,'<').replace(/&gt;/g,'>').replace(/&#39;/g,"'").replace(/&quot;/g,'"').replace(/&amp;/g,'&').replace(/\s+/g,' ').trim();
 
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0 Safari/537.36 CodeJudge/1.0';
 async function fetchText(url, signal, timeoutMs = 5500) {

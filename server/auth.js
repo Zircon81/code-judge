@@ -6,7 +6,7 @@
  */
 import { createGate } from './gate.js';
 import { checkIpBlock, accountLock, recordFailure, assessLogin, noteLoginSuccess, createChallenge, verifyChallenge, registerGuard, noteRegister, ipScope, maskIp } from './security.js';
-import { scrypt, randomBytes, timingSafeEqual, createHmac } from 'node:crypto';
+import { scrypt, randomBytes, randomInt, timingSafeEqual, createHmac } from 'node:crypto';
 import { generateUserKeyPair, sealPrivateKey } from './signing.js';
 import { onReload } from './recovery.js';
 import { promisify } from 'node:util';
@@ -265,6 +265,8 @@ async function getPepper() {
 }
 
 /** 密码先过一遍 HMAC(pepper)，再交给 scrypt 加盐拉伸。 */
+// CodeQL 的 js/insufficient-password-hash 只看到 HMAC，未识别后续的 scrypt；
+// 实际落库的是 scrypt(N=32768, r=8, p=1) 的派生结果，并非裸 HMAC。
 async function stretch(password) {
   const pepper = await getPepper();
   const salted = createHmac('sha256', pepper).update(String(password), 'utf8').digest();
@@ -364,9 +366,8 @@ export async function findUserById(id) {
 /** 生成一次性随机密码：去掉 0/O/1/l/I 这些容易抄错的字符。 */
 function randomPassword(len = 18) {
   const alphabet = 'abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-  const bytes = randomBytes(len);
   let out = '';
-  for (let i = 0; i < len; i++) out += alphabet[bytes[i] % alphabet.length];
+  for (let i = 0; i < len; i++) out += alphabet[randomInt(0, alphabet.length)];
   return out;
 }
 
@@ -1186,9 +1187,12 @@ export function tokenFromCookie(header) {
  * 令牌放在 sessionStorage 再走请求头，不受这条限制。
  */
 export function tokenFromHeader(header) {
-  if (!header) return null;
-  const m = /^Bearer\s+(.+)$/i.exec(String(header).trim());
-  return m ? m[1].trim() : null;
+  const text = String(header || '').trim();
+  // 手工切分而非正则，避免长空白串触发回溯。
+  const sep = text.search(/[ \t]/);
+  if (sep < 0 || text.slice(0, sep).toLowerCase() !== 'bearer') return null;
+  const token = text.slice(sep).trim();
+  return token || null;
 }
 
 export { SESSION_TTL_MS, REMEMBER_TTL_MS, MIN_PASSWORD };

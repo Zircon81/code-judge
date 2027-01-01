@@ -6,6 +6,7 @@
  * 所以脚本先注册一个一次性学生账号，后续请求都带上它的令牌。
  */
 import { spawn } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -74,7 +75,7 @@ async function main() {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
-      username: 'smoke_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5),
+      username: 'smoke_' + Date.now().toString(36) + randomBytes(2).toString('hex'),
       password: 'smoke-test-1234',
     }),
   });

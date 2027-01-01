@@ -56,6 +56,11 @@ export function isSupportedFile(name) {
   return TEXT_EXT.has(ext) || BINARY_EXT.has(ext);
 }
 
+function markdownCell(value) {
+  // Markdown 表格中反斜杠必须先转义，否则 | 前的转义符会被下一轮处理吞掉。
+  return String(value ?? '').replace(/\\/g, '\\\\').replace(/\|/g, '\\|').replace(/\r?\n/g, ' ');
+}
+
 function cleanFileName(name) {
   return String(name || 'file').split(/[\\/]/).pop().replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, 120) || 'file';
 }
@@ -68,8 +73,8 @@ const decodeEntities = text => String(text || '')
 
 function stripMarkup(html) {
   return decodeEntities(String(html || '')
-    .replace(/<script[\s\S]*?<\/script>/gi, ' ')
-    .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+    .replace(/<script[\s\S]*?<\/script\s*>/gi, ' ')
+    .replace(/<style[\s\S]*?<\/style\s*>/gi, ' ')
     .replace(/<!--[\s\S]*?-->/g, ' ')
     .replace(/<\/(p|div|li|tr|h[1-6]|section|article|pre|blockquote|table|ul|ol)[^>]*>/gi, '\n')
     .replace(/<br\s*\/?>/gi, '\n')
@@ -210,7 +215,7 @@ function parseXlsx(buffer) {
     if (!rows.length) continue;
     const cols = Math.min(12, Math.max(...rows.map(row => row.length)));
     const lines = [`### ${sheet.name}`, '', '| ' + Array.from({ length: cols }, (_, i) => rows[0][i] || ('列' + (i + 1))).join(' | ') + ' |', '| ' + Array.from({ length: cols }, () => '---').join(' | ') + ' |'];
-    for (const row of rows.slice(1)) lines.push('| ' + Array.from({ length: cols }, (_, i) => String(row[i] ?? '').replace(/\|/g, '\\|')).join(' | ') + ' |');
+    for (const row of rows.slice(1)) lines.push('| ' + Array.from({ length: cols }, (_, i) => markdownCell(row[i])).join(' | ') + ' |');
     blocks.push(lines.join('\n'));
   }
   return blocks.join('\n\n');
@@ -292,7 +297,7 @@ function parseTable(text, delimiter) {
   const sample = rows.slice(0, 41);
   if (!sample.length || !cols) return { text: text.slice(0, 1200), kind: 'table', kindLabel: KIND_LABEL.table };
   const lines = ['| ' + Array.from({ length: cols }, (_, i) => sample[0][i] || ('列' + (i + 1))).join(' | ') + ' |', '| ' + Array.from({ length: cols }, () => '---').join(' | ') + ' |'];
-  for (const item of sample.slice(1)) lines.push('| ' + Array.from({ length: cols }, (_, i) => String(item[i] ?? '').replace(/\|/g, '\\|')).join(' | ') + ' |');
+  for (const item of sample.slice(1)) lines.push('| ' + Array.from({ length: cols }, (_, i) => markdownCell(item[i])).join(' | ') + ' |');
   const note = `\n\n（表格共 ${totalRows} 行、${cols} 列${totalRows > 41 ? '，以上为前 40 行' : ''}）`;
   return { text: lines.join('\n') + note, kind: 'table', kindLabel: KIND_LABEL.table };
 }

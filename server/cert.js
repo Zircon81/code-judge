@@ -13,7 +13,7 @@
  */
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { mkdir, readFile, writeFile, stat } from 'node:fs/promises';
+import { mkdir, readFile, writeFile, stat, rm } from 'node:fs/promises';
 import path from 'node:path';
 
 const exec = promisify(execFile);
@@ -209,7 +209,7 @@ async function makeWithPowerShell(dir, { wanted, caExists }) {
     console.error('[cert] 生成失败：' + detail);
     return false;
   } finally {
-    try { await exec('cmd.exe', ['/c', 'del', '/q', scriptPath], { windowsHide: true }); } catch { /* 忽略 */ }
+    try { await rm(scriptPath, { force: true }); } catch { /* 临时文件清理失败不影响证书结果 */ }
   }
 }
 
