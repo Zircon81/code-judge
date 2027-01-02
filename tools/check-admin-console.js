@@ -189,6 +189,28 @@ try {
   assert.ok(JSON.stringify(auditForbidden.data || {}).includes('admin.forbidden'), '越权请求应写入审计（admin.forbidden）');
   summary.checks.push('permissions', 'forbidden-audit');
 
+  /* ①b 反作弊复核工作台：员工可读，教师/助教/监考员可提交复核；学生不可访问 */
+  for (const token of [adminToken, teacher.token, assistant.token, proctor.token]) {
+    const r = await GET(token, '/api/admin/proctor-review');
+    assert.equal(r.status, 200, '后台员工应能读取复核队列：' + (r.data?.error || ''));
+    assert.ok(Array.isArray(r.data?.items) && r.data?.summary && Array.isArray(r.data?.examOptions),
+      '复核队列应返回 items / summary / examOptions');
+  }
+  const studentReview = await GET(student.token, '/api/admin/proctor-review');
+  assert.equal(studentReview.status, 403, '学生不可访问复核工作台');
+  const fakeClue = { examId: 'no-such-exam', uid: 'none', kind: 'geo-anomaly', at: 1234567890, status: 'confirmed', note: '不存在的线索' };
+  for (const token of [teacher.token, assistant.token, proctor.token]) {
+    const r = await POST(token, '/api/admin/proctor-review', fakeClue);
+    assert.equal(r.status, 404, '通过权限校验后应因线索不存在返回 404');
+    assert.notEqual(r.data?.code, 'ADMIN_FORBIDDEN', '员工提交复核不应被权限层拦截');
+  }
+  const badReviewStatus = await POST(proctor.token, '/api/admin/proctor-review', { ...fakeClue, status: 'weird' });
+  assert.equal(badReviewStatus.status, 400, '非法复核结论应返回 400');
+  const missingClue = await POST(proctor.token, '/api/admin/proctor-review', { status: 'pending' });
+  assert.equal(missingClue.status, 400);
+  assert.match(missingClue.data?.error || '', /线索标识/);
+  summary.checks.push('proctor-review');
+
   /* ② 危险操作保护：用户删除 */
   const deleteTarget = assistant;
   {

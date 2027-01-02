@@ -25,6 +25,7 @@ export const TIERS = {
     'check-config.js',
     'check-windows-instance.js',
     'check-admin-console.js',
+    'check-proctor-review.js',
     'check-sqlite-store.js',
     'check-submissions-archive.js',
     'check-incremental-backup.js',

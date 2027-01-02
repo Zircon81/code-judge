@@ -6,6 +6,7 @@ import { mountAdminKnowledge } from './admin-knowledge.js';
 import { auditLabel } from './audit-labels.js';
 import { catalog, metrics, badge, pager, dateRange, subRow, auditRow, draw, bindWatermark } from './records.js';
 import { questionCode, internalId } from './question-codes.js';
+import { VIOLATION_LABEL } from './conduct-labels.js';
 import { groupOfTopic, groupTopics } from './topic-groups.js';
 /**
  * 管理后台：概览、用户、提交、题库四块。
@@ -50,7 +51,7 @@ const knowledgeView = mountAdminKnowledge();
  *
  * 地址栏用 hash 记录当前区块：刷新、分享、前进后退都能回到同一处。
  */
-const VIEWS = ['overview', 'dashboard', 'events', 'ranking', 'submissions', 'publish', 'exams', 'assignments', 'classes', 'questions', 'quality', 'edit', 'import', 'knowledge', 'users', 'security', 'audit', 'watermark', 'system'];
+const VIEWS = ['overview', 'dashboard', 'events', 'ranking', 'submissions', 'publish', 'exams', 'proctor', 'assignments', 'classes', 'questions', 'quality', 'edit', 'import', 'knowledge', 'users', 'security', 'audit', 'watermark', 'system'];
 
 let navigationReady = false;
 const loadedViews = new Set();
@@ -230,6 +231,7 @@ const navIcons = {
   dashboard:'M3 21h18 M6 17V9 M11 17V4 M16 17v-6 M21 17V7',
   events:'M13 2L4 14h7l-1 8 9-12h-7z',
   quality:'M4 20V4 M4 20h16 M8 16l3-5 3 3 5-7',
+  proctor:'M12 3L2 21h20L12 3z M12 9v6 M12 18h.01',
 };
 
 /* 视图元信息：[分组, 标题, 说明] —— 用于页面头部的面包屑、标题与描述 */
@@ -241,6 +243,7 @@ const VIEW_META = {
   submissions: ['工作台', '最近提交', '按考生、题目、结果与日期检索全站提交'],
   publish: ['教学', '发布考试', '组卷、应考范围、时间与监考规则配置'],
   exams: ['教学', '考试记录', '考试结果、监考面板、看板与导出'],
+  proctor: ['教学', '异常复核', '汇总各场考试的监考异常线索，逐条确认违规或排除误报'],
   assignments: ['教学', '作业', '布置作业、检查完成度与结算'],
   classes: ['教学', '班级', '班级成员、学情分析与名单导入'],
   questions: ['题库', '题库', '题目上下架、专题分布与单题统计'],
@@ -5146,6 +5149,215 @@ async function loadExams() {
   examCatalog(['名称','状态','题数','时长','开始时间','已交卷','操作'],rows);
 }
 
+/* ================= 反作弊复核工作台 ================= */
+let proctorState = null;
+let proctorSeq = 0;
+
+const REVIEW_STATUS_TEXT = { pending: '待复核', confirmed: '确认违规', dismissed: '排除误报' };
+
+function proctorKindLabel(kind) {
+  return VIOLATION_LABEL[kind] || String(kind || '异常线索');
+}
+
+/** 保留当前选择的前提下重建下拉选项（筛选值变化后仍能保持选中） */
+function setProctorSelect(select, entries, placeholder) {
+  if (!select) return;
+  const current = select.value;
+  select.replaceChildren(new Option(placeholder, ''));
+  for (const [value, label] of entries) select.append(new Option(label, value));
+  if ([...select.options].some(option => option.value === current)) select.value = current;
+}
+
+async function loadProctorReview() {
+  const seq = ++proctorSeq;
+  const params = { limit: 300 };
+  const status = $('proctorStatus')?.value || '';
+  const kind = $('proctorKind')?.value || '';
+  const examId = $('proctorExam')?.value || '';
+  const term = ($('proctorQuery')?.value || '').trim();
+  if (status) params.status = status;
+  if (kind) params.kind = kind;
+  if (examId) params.examId = examId;
+  if (term) params.q = term;
+
+  const data = await api.adminProctorReview(params);
+  if (seq !== proctorSeq) return;
+  proctorState = data;
+
+  const summary = data.summary || {};
+  metrics('proctor', [
+    ['线索总数', summary.total ?? 0, 'all'],
+    ['待复核', summary.pending ?? 0, 'time'],
+    ['确认违规', summary.confirmed ?? 0, 'fail'],
+    ['排除误报', summary.dismissed ?? 0, 'ok'],
+  ]);
+
+  setProctorSelect($('proctorExam'),
+    (data.examOptions || []).map(item => [item.id, item.title]), '全部考试');
+  const kinds = Object.entries(summary.byKind || {})
+    .sort((a, b) => b[1] - a[1])
+    .map(([value, count]) => [value, `${proctorKindLabel(value)}（${count}）`]);
+  setProctorSelect($('proctorKind'), kinds, '全部类型');
+
+  const count = $('proctorCount');
+  if (count) {
+    count.textContent = `显示 ${data.items?.length || 0} / 命中 ${data.total ?? 0} 条`
+      + (summary.total && data.total !== summary.total ? `（共 ${summary.total} 条线索）` : '');
+  }
+  renderProctorReview();
+}
+
+function renderProctorReview() {
+  const box = $('proctorList');
+  if (!box) return;
+  const items = proctorState?.items || [];
+  if (!items.length) {
+    const empty = document.createElement('p');
+    empty.className = 'rv-empty';
+    empty.textContent = (proctorState?.summary?.total || 0) > 0
+      ? '当前筛选下没有线索，可调整筛选或点击「重置」'
+      : '还没有监考异常线索';
+    box.replaceChildren(empty);
+    return;
+  }
+  box.replaceChildren(...items.map(item => proctorCard(item)));
+}
+
+function proctorPenaltyText(item) {
+  if (!item.penalty) return '';
+  if (item.penalty === 'deduct') return item.points != null ? `扣分 ${item.points} 分` : '扣分';
+  return ({ warn: '警告', freeze: '冻结', submit: '强制交卷' })[item.penalty] || item.penalty;
+}
+
+function proctorCard(item) {
+  const card = document.createElement('article');
+  card.className = `rv-item is-${item.status}`;
+  card.dataset.id = item.id;
+
+  const head = document.createElement('div');
+  head.className = 'rv-head';
+  const kind = document.createElement('span');
+  kind.className = 'rv-kind';
+  kind.textContent = proctorKindLabel(item.kind);
+  const status = document.createElement('span');
+  status.className = `rv-status is-${item.status}`;
+  status.textContent = REVIEW_STATUS_TEXT[item.status] || item.status;
+  const time = document.createElement('time');
+  time.className = 'rv-time';
+  time.textContent = fmtTime(item.at);
+  head.append(kind, status, time);
+
+  const who = document.createElement('p');
+  who.className = 'rv-who';
+  const name = document.createElement('strong');
+  name.textContent = item.nickname || '(未知考生)';
+  const account = document.createElement('span');
+  account.className = 'rv-account';
+  account.textContent = item.username ? '@' + item.username : '';
+  who.append(name, account);
+
+  const meta = document.createElement('p');
+  meta.className = 'rv-meta';
+  const flags = [];
+  flags.push(item.counted ? `计入监考计次${item.weight ? '（权重 ' + item.weight + '）' : ''}` : '仅供复核（未计次）');
+  if (item.penalty) flags.push('处罚：' + proctorPenaltyText(item));
+  if (item.cleared) flags.push('已清除');
+  if (item.submitted) flags.push('已交卷');
+  if (!item.userExists) flags.push('账号已删除');
+  meta.textContent = `${item.examTitle || item.examId} · ${flags.join(' · ')}`;
+
+  const review = document.createElement('p');
+  review.className = 'rv-review' + (item.review ? '' : ' is-empty');
+  review.textContent = item.review
+    ? `${item.review.actor || '—'} 于 ${fmtTime(item.review.reviewedAt)} ${REVIEW_STATUS_TEXT[item.review.status] || item.review.status}：${item.review.note || ''}`
+    : '尚未复核';
+
+  const input = document.createElement('textarea');
+  input.className = 'rv-input';
+  input.rows = 2;
+  input.maxLength = 200;
+  input.placeholder = '复核依据（1～200 字；确认或排除时必填）';
+  input.setAttribute('aria-label', `${item.nickname || item.username || item.uid} · ${proctorKindLabel(item.kind)} 的复核依据`);
+  if (item.review?.note) input.value = item.review.note;
+
+  const error = document.createElement('p');
+  error.className = 'rv-error';
+  error.hidden = true;
+  error.setAttribute('role', 'alert');
+
+  const actions = document.createElement('div');
+  actions.className = 'rv-actions';
+  const action = (label, nextStatus, cls) => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'btn small ' + cls;
+    btn.textContent = label;
+    btn.addEventListener('click', () => submitProctorReview(item, nextStatus, input, error, actions));
+    return btn;
+  };
+  actions.append(
+    action('确认违规', 'confirmed', 'rv-confirm'),
+    action('排除误报', 'dismissed', 'rv-dismiss'),
+    action('恢复待复核', 'pending', 'btn-quiet'),
+  );
+
+  card.append(head, who, meta, review, input, error, actions);
+  return card;
+}
+
+async function submitProctorReview(item, nextStatus, input, error, actions) {
+  const note = input.value.trim();
+  if (nextStatus !== 'pending' && !note) {
+    error.textContent = '确认或排除需要填写复核依据（1～200 字）';
+    error.hidden = false;
+    input.focus();
+    return;
+  }
+  if (note.length > 200) {
+    error.textContent = '复核依据不能超过 200 字';
+    error.hidden = false;
+    return;
+  }
+  error.hidden = true;
+  const buttons = [...actions.querySelectorAll('button')];
+  for (const btn of buttons) btn.disabled = true;
+  try {
+    await api.adminProctorDecision({
+      examId: item.examId, uid: item.uid, kind: item.kind, at: item.at,
+      status: nextStatus, note,
+    });
+    say(nextStatus === 'pending' ? '已恢复为待复核'
+      : nextStatus === 'confirmed' ? '已确认违规并记录依据' : '已排除为误报', 'ok');
+    await loadProctorReview();
+  } catch (err) {
+    error.textContent = err.message || '保存失败';
+    error.hidden = false;
+    for (const btn of buttons) btn.disabled = false;
+  }
+}
+
+function bindProctorReview() {
+  const reload = () => loadProctorReview().catch(err => say(err.message || '加载复核队列失败', 'bad'));
+  $('proctorRefresh')?.addEventListener('click', () => {
+    loadProctorReview().then(() => say('复核队列已刷新', 'ok')).catch(err => say(err.message || '刷新失败', 'bad'));
+  });
+  for (const id of ['proctorExam', 'proctorKind', 'proctorStatus']) {
+    $(id)?.addEventListener('change', reload);
+  }
+  let timer = null;
+  $('proctorQuery')?.addEventListener('input', () => {
+    clearTimeout(timer);
+    timer = setTimeout(reload, 300);
+  });
+  $('proctorReset')?.addEventListener('click', () => {
+    for (const id of ['proctorExam', 'proctorKind', 'proctorStatus', 'proctorQuery']) {
+      const el = $(id);
+      if (el) el.value = '';
+    }
+    reload();
+  });
+}
+
 /* ================= 后台洞察：事件中心 / 数据大屏 / 题库质量 / 自动备份 ================= */
 
 /* ---------------- 事件中心 ---------------- */
@@ -5567,13 +5779,14 @@ function bindInsights() {
     if (currentView() === 'events') renderEvents();
     scheduleRealtimeRefresh();
   });
+  bindProctorReview();
 }
 
 const lastUpdate = new Map();
 function paintSyncStatus() {
   const view = currentView();
   const stamp = lastUpdate.get(view);
-  const local = ['import', 'publish', 'edit', 'watermark'].includes(view);
+  const local = ['import', 'publish', 'edit', 'watermark', 'proctor'].includes(view);
   $('footNote').textContent = local ? '表单不会自动刷新'
     : document.hidden ? '自动刷新已暂停' : '每 ' + (liveExam ? 5 : 15) + ' 秒自动刷新';
   $('footerTime').textContent = stamp ? '数据更新于 ' + stamp.toLocaleTimeString('zh-CN', {hour12:false}) : '';
@@ -5590,6 +5803,7 @@ async function refresh({ entering = false, automatic = false } = {}) {
     assignments: loadAssignments, classes: loadClasses, audit: loadAudit,
     security: loadSecurity,
     dashboard: loadDashboard, events: loadEvents, quality: loadQuality,
+    proctor: (entering || !loadedViews.has('proctor')) ? loadProctorReview : null,
     system: async () => { await loadSystem(); await loadAutoBackups().catch(() => null); },
     knowledge: () => knowledgeView.load(),
     edit: loadedViews.has('edit') ? null : initEditor,

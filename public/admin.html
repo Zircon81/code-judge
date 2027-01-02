@@ -89,6 +89,7 @@
     <p class="nav-group">教学</p>
     <button type="button" class="nav-item" data-view="publish">发布考试</button>
     <button type="button" class="nav-item" data-view="exams">考试记录</button>
+    <button type="button" class="nav-item" data-view="proctor">异常复核</button>
     <button type="button" class="nav-item" data-view="assignments">作业</button>
     <button type="button" class="nav-item" data-view="classes">班级</button>
 
@@ -158,6 +159,31 @@
     </div>
     <p class="note" id="evStatus"></p>
     <div id="evList" class="ev-list" aria-live="polite"></div>
+  </section>
+
+  <section class="card records" data-view="proctor" hidden>
+    <div class="card-head">
+      <strong>异常线索</strong>
+      <div class="rec-actions">
+        <button id="proctorRefresh" class="btn small" type="button">刷新</button>
+      </div>
+    </div>
+    <div class="rec-metrics" id="proctorMetrics"></div>
+    <div class="filter-bar">
+      <select id="proctorExam" class="filter-input filter-select" aria-label="按考试筛选"><option value="">全部考试</option></select>
+      <select id="proctorKind" class="filter-input filter-select" aria-label="按线索类型筛选"><option value="">全部类型</option></select>
+      <select id="proctorStatus" class="filter-input filter-select" aria-label="按复核状态筛选">
+        <option value="">全部状态</option>
+        <option value="pending">待复核</option>
+        <option value="confirmed">确认违规</option>
+        <option value="dismissed">排除误报</option>
+      </select>
+      <input id="proctorQuery" class="filter-input" type="search" placeholder="搜索考生或考试…" autocomplete="off" aria-label="搜索线索">
+      <button id="proctorReset" class="btn small" type="button">重置</button>
+      <span class="filter-count" id="proctorCount" aria-live="polite"></span>
+    </div>
+    <p class="note" id="proctorNote">复核结论只记录判定与依据，不会自动修改成绩或撤销处罚；需要处置请到「考试记录」打开对应场次的监考面板。</p>
+    <div id="proctorList" class="rv-list" aria-live="polite"></div>
   </section>
 
   <section class="card records" data-view="quality" hidden>

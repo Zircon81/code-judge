@@ -4,6 +4,7 @@
  */
 import { buildExamGeoMap } from '../../exam-geo.js';
 import { requireDanger } from '../../admin-guard.js';
+import { removeExamReviews } from '../../proctor-review.js';
 
 export function createAdminExamRoutes($ctx) {
   const { loadQuestions, stats, abort, listExams, reviewConduct, buildSummary, resultsForExam, toCsv, removeExam, updateExam, getExamDetail, comparison, setPolicy, setKnownStudents, findSimilar, listUsers, sendJson, sendCsv, sendText, readBody, audit, getScreen } = $ctx;
@@ -54,6 +55,7 @@ export function createAdminExamRoutes($ctx) {
       const all = await loadQuestions();
       const info = await getExamDetail(parts[2], all).catch(() => null);
       await removeExam(parts[2]);
+      await removeExamReviews(parts[2]).catch(() => null);
       audit(req, 'exam.delete', info?.exam?.title || parts[2],
         (info ? `${(info.rows || []).length} 人作答` : '') + (req.adminReason ? ` · 原因：${req.adminReason}` : ''));
       return sendJson(res, 200, { ok: true, id: parts[2] });

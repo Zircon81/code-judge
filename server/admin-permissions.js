@@ -130,8 +130,9 @@ export const VIEW_SCOPES = Object.freeze({
   system: 'system',
 });
 
-/** 监考员可以做的写操作：仅限监考动作，不能发布/删除考试。 */
+/** 监考员可以做的写操作：监考动作（提醒/冻结/恢复…）与异常线索的复核结论；不能发布/删除考试。 */
 function proctorWriteAllowed(action, method, parts) {
+  if (action === 'proctor-review') return method === 'POST' && !parts[2];
   if (action !== 'exams' || method !== 'POST') return false;
   return parts[3] === 'conduct';
 }

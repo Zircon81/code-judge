@@ -259,6 +259,19 @@ export function adminEventsClear() {
   return request('/admin/events/clear', { method: 'POST', body: {}, timeoutMs: 10000 });
 }
 
+/** 反作弊复核工作台：跨考试线索队列与复核结论 */
+export function adminProctorReview(params = {}) {
+  const q = new URLSearchParams();
+  for (const key of ['status', 'kind', 'examId', 'q', 'limit']) {
+    if (params[key] !== undefined && params[key] !== null && params[key] !== '') q.set(key, String(params[key]));
+  }
+  const tail = q.toString();
+  return request('/admin/proctor-review' + (tail ? '?' + tail : ''), { timeoutMs: 15000 });
+}
+export function adminProctorDecision(body) {
+  return request('/admin/proctor-review', { method: 'POST', body, timeoutMs: 10000 });
+}
+
 /** 题库质量分析、数据驾驶舱与自动备份 */
 export function adminQuality() {
   return request('/admin/quality', { timeoutMs: 30000 });
