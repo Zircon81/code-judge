@@ -269,6 +269,15 @@ function localOutlineShape(hit, fallbackName = '') {
   return result;
 }
 
+/** 在指定 POI 位置附近做一次离线库建筑吸附（用于把腾讯 POI 坐标对齐到真实建筑轮廓）。 */
+function localOutlineNear(point, { radiusM = OUTLINE.matchRadiusM, fallbackName = '' } = {}) {
+  const hits = findLocalBuildings(point.lat, point.lng, {
+    radiusM: Math.max(OUTLINE.matchRadiusM, radiusM), keyword: '', limit: 3,
+  });
+  if (!hits.length) return null;
+  return localOutlineShape(hits[0], fallbackName);
+}
+
 /* ---------------- 地图数据估算轮廓（无官方 / OSM 轮廓时的兜底） ---------------- */
 
 function convexHull(points) {
@@ -293,37 +302,58 @@ function convexHull(points) {
   return lower.concat(upper);
 }
 
-/** 凸多边形沿外法线均匀外扩 paddingM（米），返回局部米制坐标顶点。 */
-function offsetConvexHull(hull, paddingM) {
+/**
+ * 凸包的最小面积外接旋转矩形（局部米制坐标），并四周外扩 paddingM。
+ * 相比凸包直连，估算边界始终是规整的 4 顶点矩形，避免同名地点沿街分布时出现细长菱形。
+ */
+function minAreaRect(hull, paddingM) {
   const n = hull.length;
-  if (n < 3 || paddingM <= 0) return hull.map(p => ({ ...p }));
-  let area = 0;
-  for (let i = 0; i < n; i += 1) {
-    const a = hull[i];
-    const b = hull[(i + 1) % n];
-    area += a.x * b.y - b.x * a.y;
-  }
-  if (area < 0) hull = hull.slice().reverse();
-  const normals = [];
+  if (n < 3) return null;
+  let best = null;
   for (let i = 0; i < n; i += 1) {
     const a = hull[i];
     const b = hull[(i + 1) % n];
     const dx = b.x - a.x;
     const dy = b.y - a.y;
-    const len = Math.hypot(dx, dy) || 1;
-    normals.push({ x: dy / len, y: -dx / len });
+    const len = Math.hypot(dx, dy);
+    if (len < 1e-6) continue;
+    const ux = dx / len;
+    const uy = dy / len;
+    const vx = -uy;
+    const vy = ux;
+    let minU = Infinity, maxU = -Infinity, minV = Infinity, maxV = -Infinity;
+    for (const p of hull) {
+      const u = p.x * ux + p.y * uy;
+      const v = p.x * vx + p.y * vy;
+      if (u < minU) minU = u;
+      if (u > maxU) maxU = u;
+      if (v < minV) minV = v;
+      if (v > maxV) maxV = v;
+    }
+    const w = maxU - minU;
+    const h = maxV - minV;
+    const area = w * h;
+    if (!best || area < best.area) best = { area, ux, uy, vx, vy, minU, maxU, minV, maxV, w, h };
   }
-  return hull.map((p, i) => {
-    const n1 = normals[(i - 1 + n) % n];
-    const n2 = normals[i];
-    let bx = n1.x + n2.x;
-    let by = n1.y + n2.y;
-    const blen = Math.hypot(bx, by);
-    if (blen < 0.1) { bx = n2.x; by = n2.y; } else { bx /= blen; by /= blen; }
-    const dot = Math.max(0.35, bx * n2.x + by * n2.y);
-    const scale = paddingM / dot;
-    return { x: p.x + bx * scale, y: p.y + by * scale };
-  });
+  if (!best) return null;
+  const corners = [
+    [best.minU - paddingM, best.minV - paddingM],
+    [best.maxU + paddingM, best.minV - paddingM],
+    [best.maxU + paddingM, best.maxV + paddingM],
+    [best.minU - paddingM, best.maxV + paddingM],
+  ];
+  return corners.map(([u, v]) => ({
+    x: u * best.ux + v * best.vx,
+    y: u * best.uy + v * best.vy,
+  }));
+}
+
+/** 估算轮廓只吸纳标题与名称对应（互为前缀）的地点，排除「名称+店」等无关商铺，避免边界被拉长。 */
+function estimateTitleMatches(nameNorm, title) {
+  if (!nameNorm) return true;
+  if (!title) return false;
+  if (title === nameNorm || title.startsWith(nameNorm)) return true;
+  return title.length >= 3 && nameNorm.startsWith(title);
 }
 
 /** 用地图同名地点范围估算一个可编辑的封闭轮廓（明确标记 estimated，不冒充官方轮廓）。 */
@@ -342,10 +372,7 @@ function estimateOutline({ name, center, candidates }) {
     if (!item || !Number.isFinite(Number(item.lat)) || !Number.isFinite(Number(item.lng))) continue;
     if (!normName) { addPoint(item.lat, item.lng); continue; }
     const title = normalizeName(item.title);
-    const address = normalizeName(item.address);
-    const matched = (title && (title.includes(normName) || normName.includes(title)))
-      || (address && address.includes(normName));
-    if (matched) addPoint(item.lat, item.lng);
+    if (estimateTitleMatches(normName, title)) addPoint(item.lat, item.lng);
   }
   const ref = center;
   const local = points.map(p => localXY(ref.lat, ref.lng, p.lat, p.lng));
@@ -374,9 +401,20 @@ function estimateOutline({ name, center, candidates }) {
       { x: cx - halfW, y: cy + halfD },
     ].map(p => localToLatLng(ref.lat, ref.lng, p.x, p.y));
   } else {
-    const hull = convexHull(local);
-    const expanded = offsetConvexHull(hull, pad);
-    vertices = expanded.map(p => localToLatLng(ref.lat, ref.lng, p.x, p.y));
+    const rect = minAreaRect(convexHull(local), pad);
+    vertices = (rect || []).map(p => localToLatLng(ref.lat, ref.lng, p.x, p.y));
+    if (vertices.length < 3) {
+      const halfW = Math.max(OUTLINE.estimateWidthM / 2, spanX / 2 + pad);
+      const halfD = Math.max(OUTLINE.estimateDepthM / 2, spanY / 2 + pad);
+      const cx = (minX + maxX) / 2;
+      const cy = (minY + maxY) / 2;
+      vertices = [
+        { x: cx - halfW, y: cy - halfD },
+        { x: cx + halfW, y: cy - halfD },
+        { x: cx + halfW, y: cy + halfD },
+        { x: cx - halfW, y: cy + halfD },
+      ].map(p => localToLatLng(ref.lat, ref.lng, p.x, p.y));
+    }
   }
   const title = clean(name || '估算范围', 60) || '估算范围';
   return outlineShape({
@@ -573,20 +611,36 @@ export async function searchBuildingCandidates(body = {}) {
     remoteError = err;
     if (!localRows.length) throw err;
   }
-  remote.sort((a, b) => {
-    const ca = BUILDING_CATEGORY_RE.test(a.category || '') ? 0 : 1;
-    const cb = BUILDING_CATEGORY_RE.test(b.category || '') ? 0 : 1;
-    if (ca !== cb) return ca - cb;
-    return (a.distanceM ?? 1e9) - (b.distanceM ?? 1e9);
-  });
-  const merged = [...localRows, ...remote];
+  /* 统一排序：名称相关度优先，其次距离；离线 / 在线来源不参与偏置，避免远处未命名离线建筑压过身边的同名地点 */
+  const kwNorm = normalizeName(keyword);
+  function candidateRank(item) {
+    const title = normalizeName(item.title);
+    let rel = 0;
+    if (kwNorm) {
+      if (title === kwNorm) rel = 0;
+      else if (title.startsWith(kwNorm) || kwNorm.startsWith(title)) rel = 1;
+      else if (title.includes(kwNorm) || kwNorm.includes(title)) rel = 2;
+      else rel = 3;
+    } else {
+      const buildingLike = BUILDING_CATEGORY_RE.test(item.category || '') || item.source === 'local-index';
+      if (!buildingLike) rel = 2;
+      else if (item.source === 'local-index' && item.title === '未命名建筑') rel = 1;
+    }
+    return rel * 1e7 + (item.distanceM ?? 1e9);
+  }
+  const merged = [...localRows, ...remote].sort((a, b) => candidateRank(a) - candidateRank(b));
   const seen = new Set();
   const unique = [];
   for (const item of merged) {
-    const dedupeKey = item.source === 'local-index' ? null : `${item.title}|${Math.round((item.lat || 0) * 1e5)}|${Math.round((item.lng || 0) * 1e5)}`;
-    if (dedupeKey) {
-      if (seen.has(dedupeKey)) continue;
-      seen.add(dedupeKey);
+    const titleKey = normalizeName(item.title);
+    const dedupeKey = `${titleKey}|${Math.round((item.lat || 0) * 1e4)}|${Math.round((item.lng || 0) * 1e4)}`;
+    if (titleKey && seen.has(dedupeKey)) continue;
+    if (titleKey) seen.add(dedupeKey);
+    /* 同名且相距 80 米以内的在线候选不重复展示离线库已有的建筑 */
+    if (item.source !== 'local-index' && titleKey) {
+      const dupLocal = localRows.some(local => normalizeName(local.title) === titleKey
+        && distanceMeters(local, item) < 80);
+      if (dupLocal) continue;
     }
     unique.push(item);
     if (unique.length >= limit) break;
@@ -633,7 +687,7 @@ export async function resolveBuildingOutline(body = {}) {
     let candidates = [];
     try {
       candidates = await placeSearch({
-        lat: center.lat, lng: center.lng, keyword: searchName, radius: OUTLINE.searchRadiusM, limit: 6,
+        lat: center.lat, lng: center.lng, keyword: searchName, radius: OUTLINE.searchRadiusM, limit: 20,
       });
     } catch (err) {
       notes.push('腾讯地点搜索：' + (err?.message || '查询失败'));
@@ -641,6 +695,9 @@ export async function resolveBuildingOutline(body = {}) {
     const hit = candidates.find(item => item && Number.isFinite(Number(item.lat)) && Number.isFinite(Number(item.lng)));
     if (hit) {
       const hitCenter = { lat: hit.lat, lng: hit.lng };
+      /* 地点搜索拿到准确坐标后，先在离线库里吸附实际建筑轮廓 */
+      const snapped = localOutlineNear(hitCenter, { fallbackName: hit.title || searchName });
+      if (snapped) return { ...snapped, address: snapped.address || hit.address || '' };
       const aoi = await tryTencentAoi(hit.id, hit.title || searchName, notes);
       if (aoi) return { ...aoi, address: aoi.address || hit.address };
       const searchRadius = Math.min(2000, Math.max(radiusM, OUTLINE.matchRadiusM * 4));
@@ -661,7 +718,7 @@ export async function resolveBuildingOutline(body = {}) {
     /* 再取附近建筑类 POI，逐个尝试 AOI 与 OSM 轮廓 */
     let candidates = [];
     try {
-      candidates = await placeSearch({ lat: center.lat, lng: center.lng, keyword: '', radius: Math.min(200, OUTLINE.searchRadiusM), limit: 10 });
+      candidates = await placeSearch({ lat: center.lat, lng: center.lng, keyword: '', radius: Math.min(200, OUTLINE.searchRadiusM), limit: 20 });
     } catch (err) {
       notes.push('腾讯地点搜索：' + (err?.message || '查询失败'));
     }
@@ -676,6 +733,8 @@ export async function resolveBuildingOutline(body = {}) {
       .slice(0, 2);
     for (const item of buildingish) {
       const itemCenter = { lat: item.lat, lng: item.lng };
+      const snapped = localOutlineNear(itemCenter, { fallbackName: item.title });
+      if (snapped) return { ...snapped, address: snapped.address || item.address || '', buildingName: snapped.buildingName || item.title };
       const aoi = await tryTencentAoi(item.id, item.title, notes);
       if (aoi) return { ...aoi, address: aoi.address || item.address, buildingName: aoi.buildingName || item.title };
       const itemRadius = Math.min(2000, Math.max(radiusM, OUTLINE.matchRadiusM * 4));

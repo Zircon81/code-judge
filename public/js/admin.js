@@ -2352,15 +2352,53 @@ function syncCampusMapPreview(values) {
   });
 }
 
+/** 生成「范围与处置」链路的步骤节点（详情卡片与表单草稿预览共用）。 */
+function buildCampusPolicyChain(type, radiusM, warnM, submitM) {
+  const nodes = [];
+  const step = (text, cls) => nodes.push(cNode('span', 'cp-step ' + cls, text));
+  const arrow = () => nodes.push(cNode('span', 'cp-arrow', '→'));
+  if (type === 'circle') {
+    const warn = warnM > 0 ? warnM : radiusM;
+    step(`校区内 ≤ ${fmtMeters(radiusM)}`, 'is-ok');
+    if (warn > radiusM) {
+      arrow();
+      step(`${fmtMeters(radiusM)}–${fmtMeters(warn)} 仅复核`, 'is-dim');
+    }
+    arrow();
+    step(`超 ${fmtMeters(warn)} 警告`, 'is-warn');
+    arrow();
+    if (submitM > 0) step(`超 ${fmtMeters(submitM)} 直接交卷`, 'is-bad');
+    else step('不自动交卷', 'is-dim');
+  } else {
+    step(`${CAMPUS_BOUNDARY_LABELS[type] || '多边形'}边界内允许`, 'is-ok');
+    arrow();
+    step(warnM > 0 ? `超出边界 ${fmtMeters(warnM)} 警告` : '超出边界即警告', 'is-warn');
+    arrow();
+    if (submitM > 0) step(`超出边界 ${fmtMeters(submitM)} 直接交卷`, 'is-bad');
+    else step('不自动交卷', 'is-dim');
+  }
+  return nodes;
+}
+
+/** 实时同步详情卡片里的处置链路（未保存时为草稿预览，保存后恢复常态说明）。 */
+function syncCampusPolicyPreview(values, valid) {
+  const chain = $('campusPolicyChain');
+  if (!chain || !valid) return;
+  chain.replaceChildren(...buildCampusPolicyChain(values.boundaryType, values.radiusM, values.warnM, values.submitM));
+  const note = $('campusPolicyNote');
+  if (note) note.textContent = campusDirty ? '草稿预览 · 保存后生效' : '按最近的启用校区判定';
+}
+
 function updateCampusPreview() {
   const el = $('campusRulePreview');
   const values = readCampusForm();
+  const error = validateCampusDraft(values);
   syncCampusFields(values);
   updateCampusCoordsDisplay();
   updateCampusVertexInfo();
   syncCampusModeButtons();
+  syncCampusPolicyPreview(values, !error);
   if (el) {
-    const error = validateCampusDraft(values);
     if (error) {
       el.textContent = '当前规则：' + error + '。';
     } else if (values.boundaryType === 'circle') {
@@ -2658,6 +2696,19 @@ async function searchCampusBuildings() {
   }
 }
 
+/** 点是否位于草稿边界多边形内（经纬度平面射线法，用于自动标记时判断能否保留原起始点定位）。 */
+function pointInCampusPolygon(lat, lng, vertices) {
+  let inside = false;
+  for (let i = 0, j = vertices.length - 1; i < vertices.length; j = i, i += 1) {
+    const a = vertices[i];
+    const b = vertices[j];
+    const hit = ((a.lat > lat) !== (b.lat > lat))
+      && (lng < (b.lng - a.lng) * (lat - a.lat) / ((b.lat - a.lat) || 1e-12) + a.lng);
+    if (hit) inside = !inside;
+  }
+  return inside;
+}
+
 function applyBuildingOutline(outline, candidate = null) {
   if (!outline || !Array.isArray(outline.vertices) || outline.vertices.length < 3) {
     setCampusBuildingStatus('返回的建筑轮廓无效，请重试或手动绘制', 'bad');
@@ -2670,15 +2721,19 @@ function applyBuildingOutline(outline, candidate = null) {
     setCampusBuildingStatus('返回的建筑轮廓无效，请重试或手动绘制', 'bad');
     return;
   }
-  const center = outline.center && Number.isFinite(Number(outline.center.lat)) && Number.isFinite(Number(outline.center.lng))
+  const centroid = outline.center && Number.isFinite(Number(outline.center.lat)) && Number.isFinite(Number(outline.center.lng))
     ? { lat: Number(outline.center.lat), lng: Number(outline.center.lng) }
     : {
       lat: vertices.reduce((sum, v) => sum + v.lat, 0) / vertices.length,
       lng: vertices.reduce((sum, v) => sum + v.lng, 0) / vertices.length,
     };
+  /* 优化定位：原起始点若已落在新边界内则保持不动（避免自动标记把校区定位平移到几何重心）；否则才移到边界重心 */
+  const currentAnchor = campusDraftAnchor();
+  const keepAnchor = !!currentAnchor && pointInCampusPolygon(currentAnchor.lat, currentAnchor.lng, vertices);
+  const center = keepAnchor ? { lat: currentAnchor.lat, lng: currentAnchor.lng } : centroid;
   const title = outline.buildingName || outline.title || candidate?.title || '建筑物';
   if ($('campusBoundaryType')) $('campusBoundaryType').value = 'building';
-  campusPoint = center;
+  if (!keepAnchor || campusPoint) campusPoint = center;
   campusVertices = vertices;
   campusVerticesFromRect = false;
   campusOutlineDistrict = outline.district && outline.district.adcode ? { ...outline.district } : null;
@@ -2687,6 +2742,7 @@ function applyBuildingOutline(outline, candidate = null) {
   campusDirty = true;
   renderCampusBuildingCandidates([]);
   updateCampusPreview();
+  campusMapCtl?.fit?.();
   syncCampusButtons();
   const sourceLabel = outline.sourceLabel || (outline.source === 'tencent-aoi' ? '腾讯位置服务 AOI' : (outline.source === 'local-index' ? '离线建筑库（OpenStreetMap）' : 'OpenStreetMap'));
   const areaText = Number(outline.areaM2) > 0 ? ` · 约 ${Math.round(Number(outline.areaM2)).toLocaleString('zh-CN')} ㎡` : '';
@@ -3151,33 +3207,16 @@ function renderCampusDetail(data) {
 
   const policy = cNode('section', 'campus-policy');
   const pHead = cNode('div', 'cp-head');
-  pHead.append(cNode('strong', '', '范围与处置'), cNode('span', 'note', '按最近的启用校区判定'));
+  const policyNote = cNode('span', 'note', '按最近的启用校区判定');
+  policyNote.id = 'campusPolicyNote';
+  pHead.append(cNode('strong', '', '范围与处置'), policyNote);
   policy.append(pHead);
   const chain = cNode('div', 'cp-chain');
+  chain.id = 'campusPolicyChain';
   const radiusM = Number(loc.radiusM) || 0;
   const warnM = Number(loc.warnM) || 0;
   const submitM = Number(loc.submitM) || 0;
-  if (type === 'circle') {
-    const warn = warnM || radiusM;
-    chain.append(cNode('span', 'cp-step is-ok', `校区内 ≤ ${fmtMeters(radiusM)}`));
-    if (warn > radiusM) {
-      chain.append(cNode('span', 'cp-arrow', '→'), cNode('span', 'cp-step is-dim', `${fmtMeters(radiusM)}–${fmtMeters(warn)} 仅复核`));
-    }
-    chain.append(cNode('span', 'cp-arrow', '→'), cNode('span', 'cp-step is-warn', `超 ${fmtMeters(warn)} 警告`));
-    if (submitM > 0) {
-      chain.append(cNode('span', 'cp-arrow', '→'), cNode('span', 'cp-step is-bad', `超 ${fmtMeters(submitM)} 直接交卷`));
-    } else {
-      chain.append(cNode('span', 'cp-arrow', '→'), cNode('span', 'cp-step is-dim', '不自动交卷'));
-    }
-  } else {
-    chain.append(cNode('span', 'cp-step is-ok', `${campusBoundaryLabel(loc)}边界内允许`));
-    chain.append(cNode('span', 'cp-arrow', '→'), cNode('span', 'cp-step is-warn', warnM > 0 ? `超出边界 ${fmtMeters(warnM)} 警告` : '超出边界即警告'));
-    if (submitM > 0) {
-      chain.append(cNode('span', 'cp-arrow', '→'), cNode('span', 'cp-step is-bad', `超出边界 ${fmtMeters(submitM)} 直接交卷`));
-    } else {
-      chain.append(cNode('span', 'cp-arrow', '→'), cNode('span', 'cp-step is-dim', '不自动交卷'));
-    }
-  }
+  chain.append(...buildCampusPolicyChain(type, radiusM, warnM, submitM));
   policy.append(chain);
   policy.append(cNode('p', 'note', '位置优先采用考生设备在考试期间上报的高精度定位，并按定位误差半径保守判定（扣除误差后仍超出阈值才处置）；定位不可用时回退来源 IP。警告会推送给考生并记入事件中心，自动交卷可在监考面板撤销或恢复作答。'));
   insights.append(weather, policy);

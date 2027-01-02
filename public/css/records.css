@@ -1045,9 +1045,10 @@
 .cm-circle { vector-effect: non-scaling-stroke; }
 .cm-shape { vector-effect: non-scaling-stroke; }
 .cm-shape-allow {
-  fill: color-mix(in srgb, var(--ok) 16%, transparent);
+  fill: color-mix(in srgb, var(--ok) 18%, transparent);
   stroke: var(--ok);
-  stroke-width: 2;
+  stroke-width: 2.4;
+  filter: drop-shadow(0 0 1px rgba(255, 255, 255, .9));
 }
 .cm-shape-warn {
   fill: color-mix(in srgb, var(--warn) 8%, transparent);

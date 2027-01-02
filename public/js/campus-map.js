@@ -379,8 +379,9 @@ export function createCampusMap(container, options = {}) {
       const d = metersBetween(anchor, v);
       if (d > max) max = d;
     }
-    /* 非圆形边界按边界本体取景（留出边距），避免继承的大警告 / 交卷缓冲把视野拉得过大 */
-    return Math.max(max * 1.5, 40);
+    /* 非圆形边界：取景包含边界本体与一小段缓冲带（封顶，避免继承的超大警告 / 交卷距离把建筑缩成小点） */
+    const buffer = Math.min(Math.max(data.warnM || 0, data.submitM || 0), Math.max(max * 0.9, 60));
+    return Math.max((max + buffer) * 1.12, 40);
   }
 
   function fitZoom() {
@@ -1022,6 +1023,7 @@ export function createCampusMap(container, options = {}) {
 
   return {
     update,
+    fit: () => { fitted = false; render(); },
     reset: resetView,
     zoomIn: () => zoomCenter(1),
     zoomOut: () => zoomCenter(-1),

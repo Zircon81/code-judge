@@ -566,7 +566,7 @@ try {
   assert.equal(estCluster.estimated, true);
   assert.equal(estCluster.sourceLabel, '地图数据估算');
   assert.equal(estCluster.buildingName, '估算园区');
-  assert.ok(estCluster.vertexCount >= 3 && estCluster.vertexCount <= 64);
+  assert.equal(estCluster.vertexCount, 4, '同名地点群估算应为规整的 4 顶点旋转矩形');
   assert.ok(estCluster.sizeM.widthM > 60 && estCluster.sizeM.depthM > 60, '同名地点群估算尺寸：' + JSON.stringify(estCluster.sizeM));
   assert.ok(estCluster.areaM2 > 2000, '估算面积：' + estCluster.areaM2);
   outline.resetOutlineState();
@@ -941,7 +941,17 @@ try {
     && outlineSrc.includes('tryTencentAoi') && outlineSrc.includes('fetchOverpass') && outlineSrc.includes('matchOsmElements')
     && outlineSrc.includes('tencent-aoi') && outlineSrc.includes("source: 'osm'") && outlineSrc.includes('OpenStreetMap')
     && outlineSrc.includes('estimateOutline') && outlineSrc.includes("source: 'estimated'")
-    && outlineSrc.includes('convexHull') && outlineSrc.includes('地图数据估算'));
+    && outlineSrc.includes('convexHull') && outlineSrc.includes('地图数据估算')
+    && outlineSrc.includes('minAreaRect') && outlineSrc.includes('estimateTitleMatches')
+    && outlineSrc.includes('candidateRank') && outlineSrc.includes('localOutlineNear'),
+  '建筑轮廓模块应使用最小面积旋转矩形估算、标题匹配过滤、候选相关度排序与 POI 离线吸附');
+  const adminJsForGeo = read('public/js/admin.js');
+  assert.ok(adminJsForGeo.includes('pointInCampusPolygon') && adminJsForGeo.includes('keepAnchor')
+    && adminJsForGeo.includes('campusMapCtl?.fit?.()') && adminJsForGeo.includes('syncCampusPolicyPreview')
+    && adminJsForGeo.includes('buildCampusPolicyChain'),
+  '后台应保留边界内原定位、自动适配取景并实时同步处置链路草稿预览');
+  assert.ok(read('public/js/campus-map.js').includes('fit: () => { fitted = false; render(); }'),
+    '交互地图应提供显式重新取景方法');
   const locationRoute = read('server/routes/admin/location.js');
   assert.ok(locationRoute.includes("act === 'building-search'") && locationRoute.includes("act === 'building-outline'"));
   const geoJs = read('server/exam-geo.js');
@@ -971,7 +981,7 @@ try {
       'tile-proxy', 'tile-cache', 'snapshot-hd', 'nearest-campus', 'warn-distance', 'submit-distance', 'monitor-map',
       'shapes-polygon-rect-building', 'map-pick-reverse-geocode', 'position-accuracy', 'device-overrides-ip',
       'building-auto-outline', 'building-search', 'building-aoi', 'building-osm-fallback', 'building-estimated-fallback',
-      'osm-gcj-alignment',
+      'osm-gcj-alignment', 'outline-rect-preview',
       'server-warn', 'server-submit', 'server-device-position', 'events', 'wiring',
     ],
   }));

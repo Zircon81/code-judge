@@ -76,9 +76,11 @@ const regions = {
 writeFileSync(path.join(indexDir, 'districts', 'regions.json'), JSON.stringify(regions), 'utf8');
 
 const t = tileXY(LAT, LNG, 12);
+const unnamedCenter = offsetPoint(LAT, LNG, 0, 0.002);
 const buildings = [
   [1001, '测试大楼', '440229', 400, ring(LAT, LNG, 10, 10)],
   [1002, '邻近楼', '440229', 900, ring(LAT + 0.0008, LNG, 15, 15)],
+  [1003, '', '440229', 225, ring(unnamedCenter[1], unnamedCenter[0], 7.5, 7.5)],
 ];
 
 const tileDoc = { v: 1, b: buildings };
@@ -120,7 +122,7 @@ try {
   /* ① 状态与区县表 */
   const status = index.buildingIndexStatus();
   assert.equal(status.ready, true);
-  assert.equal(status.buildingCount, 2);
+  assert.equal(status.buildingCount, 3);
   assert.equal(status.tileCount, 1);
   assert.equal(status.regions.provinces, 1);
   assert.equal(status.regions.districts, 2);
@@ -153,6 +155,9 @@ try {
   assert.ok(byName[0].distanceM > 60 && byName[0].distanceM < 110, '邻近楼中心约 89 米：' + byName[0].distanceM);
 
   assert.equal(index.findLocalBuildings(LAT, LNG, { radiusM: 20, keyword: '不存在' }).length, 0);
+  const unnamedHits = index.findLocalBuildings(LAT, LNG, { radiusM: 300 });
+  assert.equal(unnamedHits.length, 3);
+  assert.ok(unnamedHits[0].contains, '最近且位于点内的建筑排最前');
   assert.equal(index.findLocalBuildings(LAT + 0.02, LNG, { radiusM: 60 }).length, 0, '远处不应误匹配');
 
   /* ③ 边界解析优先离线库并带区县归属 */
@@ -180,6 +185,8 @@ try {
   assert.ok(candidates[0].id.startsWith('local:'), '离线候选应排在最前');
   assert.equal(candidates[0].source, 'local-index');
   assert.equal(candidates[0].category, '离线建筑库');
+  assert.equal(candidates[0].title, '测试大楼');
+  assert.ok(candidates.some(c => c.title === '未命名建筑'), '未命名离线建筑也应作为候选返回');
   assert.equal(candidates[0].address, '广东省 韶关市 翁源县');
   assert.equal(candidates.find(c => c.title === '邻近楼')?.source, 'local-index');
   const namedCandidates = await outline.searchBuildingCandidates({ lat: LAT, lng: LNG, keyword: '测试', radiusM: 300, limit: 5 });
@@ -214,8 +221,9 @@ try {
   const adminJs = read('public/js/admin.js');
   assert.ok(adminJs.includes('renderCampusBuildingIndex') && adminJs.includes('campusBuildingIndexNote')
     && adminJs.includes('outline.district') && adminJs.includes('离线区县表回填')
-    && adminJs.includes('离线建筑库（OpenStreetMap）'),
-  '后台应展示离线建筑库状态、区县归属并回填区域');
+    && adminJs.includes('离线建筑库（OpenStreetMap）') && adminJs.includes('keepAnchor')
+    && adminJs.includes('syncCampusPolicyPreview'),
+  '后台应展示离线建筑库状态、区县归属并回填区域，同时保留原定位与同步草稿预览');
   const adminHtml = read('public/admin.html');
   assert.ok(adminHtml.includes('id="campusBuildingIndexNote"') && adminHtml.includes('全国离线建筑库（OpenStreetMap'),
   '后台校区面板应包含离线建筑库状态与说明');
