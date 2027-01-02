@@ -22,6 +22,7 @@ data/*.json
 data/*.sqlite*
 data/*.key
 data/backups/
+data/building-index/
 data/*.db*
 data/**/*.log
 # 本地凭据、开发工具与分发包

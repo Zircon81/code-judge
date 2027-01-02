@@ -40,7 +40,7 @@ function probe(env, body = '') {
       limits: c.LIMITS, judge: c.JUDGE, bodyLimits: c.BODY_LIMITS,
       auth: c.AUTH, security: c.SECURITY_LIMITS, presence: c.PRESENCE, screen: c.SCREEN,
       seal: c.SEAL, recovery: c.RECOVERY, docker: c.DOCKER, ipIntel: c.IP_INTEL, store: c.STORE,
-      map: c.MAP, campus: c.CAMPUS, outline: c.OUTLINE, examGeo: c.EXAM_GEO, files: c.FILE_LIMITS, offline: c.OFFLINE,
+      map: c.MAP, campus: c.CAMPUS, outline: c.OUTLINE, buildingIndex: c.BUILDING_INDEX, examGeo: c.EXAM_GEO, files: c.FILE_LIMITS, offline: c.OFFLINE,
       runtime: c.RUNTIME, reminder: c.REMINDER, ai: c.AI, cert: c.CERT, client: c.CLIENT,
       clientConfig: c.clientConfig(), summary: limitSummary(),
     };
@@ -146,6 +146,9 @@ assert.equal(defaults.outline.maxVertices, 64);
 assert.equal(defaults.outline.estimatePaddingM, 15);
 assert.equal(defaults.outline.estimateWidthM, 60);
 assert.equal(defaults.outline.estimateDepthM, 40);
+assert.equal(defaults.buildingIndex.enabled, true);
+assert.equal(defaults.buildingIndex.cacheTiles, 24);
+assert.ok(defaults.buildingIndex.dir.replace(/\\/g, '/').endsWith('/building-index'), '默认索引目录位于数据目录下 building-index');
 assert.equal(defaults.map.staticSize, '640*360');
 assert.equal(defaults.map.staticScale, 2);
 assert.equal(defaults.map.staticMaxBytes, 4 * 1024 * 1024);
@@ -216,6 +219,9 @@ const overridden = readConfig({
   PYEXAM_OUTLINE_ESTIMATE_PADDING_M: '25',
   PYEXAM_OUTLINE_ESTIMATE_WIDTH_M: '80',
   PYEXAM_OUTLINE_ESTIMATE_DEPTH_M: '50',
+  PYEXAM_BUILDING_INDEX_ENABLED: '0',
+  PYEXAM_BUILDING_INDEX_DIR: 'data/custom-building-index',
+  PYEXAM_BUILDING_INDEX_CACHE_TILES: '12',
   TENCENT_MAP_STATIC_SIZE: '500*300',
   TENCENT_MAP_STATIC_SCALE: '1',
   TENCENT_MAP_TILE_HOST: 'http://127.0.0.1:9999',
@@ -302,6 +308,9 @@ assert.equal(overridden.outline.maxVertices, 40);
 assert.equal(overridden.outline.estimatePaddingM, 25);
 assert.equal(overridden.outline.estimateWidthM, 80);
 assert.equal(overridden.outline.estimateDepthM, 50);
+assert.equal(overridden.buildingIndex.enabled, false);
+assert.equal(overridden.buildingIndex.cacheTiles, 12);
+assert.ok(overridden.buildingIndex.dir.replace(/\\/g, '/').endsWith('/data/custom-building-index'), '索引目录应支持环境变量覆盖');
 assert.equal(overridden.map.staticSize, '500*300');
 assert.equal(overridden.map.staticScale, 1);
 assert.equal(overridden.client.monitorGeoMapMs, 15000);
@@ -335,6 +344,7 @@ const invalidCases = [
   ['PYEXAM_OUTLINE_TIMEOUT_MS', '100', '1000–30000'],
   ['PYEXAM_OUTLINE_MAX_VERTICES', '2', '3–200'],
   ['PYEXAM_OUTLINE_ESTIMATE_PADDING_M', '999', '0–500'],
+  ['PYEXAM_BUILDING_INDEX_CACHE_TILES', '1', '2–200'],
   ['PYEXAM_SESSION_TTL_MS', '0', '不小于 60000'],
   ['PYEXAM_CLIENT_SCREEN_JPEG_QUALITY', '2', '0.1–1'],
   ['PYEXAM_JUDGE_QUEUE_MAX_PENDING', '1.5', '整数'],
@@ -420,6 +430,11 @@ for (const [rel, needle] of [
   ['server/building-outline.js', 'OUTLINE.estimateWidthM'],
   ['server/building-outline.js', 'OUTLINE.estimateDepthM'],
   ['server/routes/admin/location.js', 'building-outline'],
+  ['server/routes/admin/location.js', 'region-search'],
+  ['server/building-outline.js', 'findLocalBuildings'],
+  ['server/building-index.js', 'findLocalBuildings'],
+  ['server/building-index.js', 'BUILDING_INDEX.cacheTiles'],
+  ['server/geo-coords.js', 'wgs84ToGcj02'],
   ['server/index.js', 'TRUST_PROXY'],
   ['server/routes/exam.js', 'SCREEN_BODY_LIMIT'],
   ['server/routes/judge.js', 'BODY_LIMITS.stdinBytes'],

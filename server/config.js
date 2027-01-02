@@ -358,6 +358,17 @@ export const OUTLINE = Object.freeze({
   estimateDepthM: envInt('PYEXAM_OUTLINE_ESTIMATE_DEPTH_M', 40, { min: 5, max: 2000 }),
 });
 
+/* ---------------- 离线建筑轮廓库与区县对应表 ---------------- */
+
+export const BUILDING_INDEX = Object.freeze({
+  /** 是否启用全国离线建筑库（OpenStreetMap 离线瓦片索引 + 离线区县归属）。 */
+  enabled: envBool('PYEXAM_BUILDING_INDEX_ENABLED', true),
+  /** 索引目录（默认 <DATA_DIR>/building-index，包含 manifest.json、tiles/、districts/）。 */
+  dir: path.resolve(envString('PYEXAM_BUILDING_INDEX_DIR', path.join(DATA_DIR, 'building-index'))),
+  /** 运行时瓦片 LRU 缓存数量（每个瓦片为 gzip JSON）。 */
+  cacheTiles: envInt('PYEXAM_BUILDING_INDEX_CACHE_TILES', 24, { min: 2, max: 200 }),
+});
+
 /* ---------------- 文件输入与离线同步 ---------------- */
 
 export const FILE_LIMITS = Object.freeze({

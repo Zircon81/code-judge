@@ -3,7 +3,7 @@
  *
  *   GET  /api/admin/location[?refresh=1&campusId=]  校区列表与选中校区的位置、天气、高清地图
  *   GET  /api/admin/location/tile/:z/:x/:y          交互地图瓦片（服务端代理腾讯地图并缓存）
- *   POST /api/admin/location              { action: 'save' | 'delete' | 'primary' | 'clear' | 'building-search' | 'building-outline', ... }
+ *   POST /api/admin/location              { action: 'save' | 'delete' | 'primary' | 'clear' | 'building-search' | 'building-outline' | 'region-search', ... }
  */
 import { fetchTile } from '../../map-tiles.js';
 
@@ -57,12 +57,14 @@ export function createAdminLocationRoutes($ctx) {
     }
 
     const mod = await import('../../campus-location.js');
+    const indexMod = await import('../../building-index.js');
+    const withIndex = data => ({ ...data, buildingIndex: indexMod.buildingIndexStatus() });
 
     if (method === 'GET') {
       try {
         const refresh = url.searchParams.get('refresh') === '1';
         const campusId = url.searchParams.get('campusId') || '';
-        return sendJson(res, 200, await mod.campusStatus({ withMap: true, refreshWeather: refresh, campusId }));
+        return sendJson(res, 200, withIndex(await mod.campusStatus({ withMap: true, refreshWeather: refresh, campusId })));
       } catch (err) {
         return sendJson(res, err.status || 500, { error: err.message });
       }
@@ -72,6 +74,10 @@ export function createAdminLocationRoutes($ctx) {
       const body = await readBody(req);
       const act = String(body?.action || '');
       try {
+        if (act === 'region-search') {
+          const regions = indexMod.searchRegions(body?.keyword || '', Math.max(1, Math.min(50, Number(body?.limit) || 20)));
+          return sendJson(res, 200, { ok: true, regions, buildingIndex: indexMod.buildingIndexStatus() });
+        }
         if (act === 'building-search') {
           const outline = await import('../../building-outline.js');
           const candidates = await outline.searchBuildingCandidates(body);
@@ -87,7 +93,7 @@ export function createAdminLocationRoutes($ctx) {
           const loc = result.location || {};
           audit(req, 'location.campus.save', loc.name || loc.address || '',
             `${loc.address || ''} · 允许 ${loc.radiusM} 米 / 警告 ${loc.warnM} 米 / 交卷 ${loc.submitM || '关闭'}`);
-          return sendJson(res, 200, { ok: true, ...result });
+          return sendJson(res, 200, { ok: true, ...withIndex(result) });
         }
         if (act === 'delete') {
           const id = String(body?.id || '').trim();
@@ -95,7 +101,7 @@ export function createAdminLocationRoutes($ctx) {
           const before = mod.readCampuses().find(c => c.id === id);
           const result = await mod.removeCampus(id);
           audit(req, 'location.campus.delete', before?.name || before?.address || id, '');
-          return sendJson(res, 200, { ok: true, ...result });
+          return sendJson(res, 200, { ok: true, ...withIndex(result) });
         }
         if (act === 'primary') {
           const id = String(body?.id || '').trim();
@@ -103,12 +109,12 @@ export function createAdminLocationRoutes($ctx) {
           const result = await mod.setPrimaryCampus(id);
           const loc = result.location || {};
           audit(req, 'location.campus.primary', loc.name || loc.address || id, '');
-          return sendJson(res, 200, { ok: true, ...result });
+          return sendJson(res, 200, { ok: true, ...withIndex(result) });
         }
         if (act === 'clear') {
           const result = await mod.clearCampus();
           audit(req, 'location.campus.clear', '', '');
-          return sendJson(res, 200, { ok: true, ...result });
+          return sendJson(res, 200, { ok: true, ...withIndex(result) });
         }
         return sendJson(res, 400, { error: '未知操作' });
       } catch (err) {

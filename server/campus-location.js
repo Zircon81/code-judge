@@ -23,6 +23,7 @@ import path from 'node:path';
 import { createGate } from './gate.js';
 import { geocode, mapStatus, reverseGeocode, staticMapDataUrl, weather as fetchWeather } from './tencent-map.js';
 import { CAMPUS, DATA_DIR, EXAM_GEO } from './config.js';
+import { regionByAdcode } from './building-index.js';
 
 const CAMPUS_FILE = path.join(DATA_DIR, 'campus-location.json');
 const MAX_CAMPUSES = CAMPUS.maxCampuses;
@@ -631,6 +632,23 @@ export async function saveCampus(input) {
         };
       }
     }
+    /* 行政区补全：腾讯逆地理编码偶发只返回 adcode（省市区为空）时，用离线区县对应表与前端传入的边界归属补全 */
+    const hint = {
+      province: clean(input?.province, 60),
+      city: clean(input?.city, 60),
+      district: clean(input?.district, 60),
+      adcode: /^[0-9]{6}$/.test(String(input?.adcode || '').trim()) ? String(input.adcode).trim() : '',
+    };
+    const adcodeFinal = String(geo.adcode || hint.adcode || existing?.adcode || '').trim();
+    const tableRegion = adcodeFinal ? regionByAdcode(adcodeFinal) : null;
+    const hintMatches = !!(hint.adcode && (!geo.adcode || String(geo.adcode) === hint.adcode));
+    geo = {
+      ...geo,
+      province: geo.province || (hintMatches ? hint.province : '') || tableRegion?.province || '',
+      city: geo.city || (hintMatches ? hint.city : '') || tableRegion?.city || '',
+      district: geo.district || (hintMatches ? hint.district : '') || tableRegion?.district || '',
+      adcode: adcodeFinal || tableRegion?.adcode || '',
+    };
     let vertices = values.vertices;
     if (values.boundaryType === 'rectangle') {
       vertices = rectangleVertices(geo.lat, geo.lng, values.widthM, values.depthM, values.rotation);

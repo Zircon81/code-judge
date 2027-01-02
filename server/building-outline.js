@@ -3,15 +3,18 @@
  * 可直接保存的校区边界顶点（WGS84 近似坐标，与校区定位一致）。
  *
  * 数据来源（按优先级自动回退）：
- *   1. 腾讯位置服务 AOI 边界查询（需 Key 开通高级付费能力）：按 POI ID 获取官方轮廓；
- *   2. OpenStreetMap Overpass API（免费公共镜像）：按名称或「所在 / 最近」匹配建筑轮廓，
- *      仅在管理员主动触发时把查询坐标发送给镜像服务；
- * 两者都不可用时返回 404 并提示手动绘制或填写宽深生成矩形轮廓。
+ *   1. 全国离线建筑库（OpenStreetMap 离线索引，GCJ-02，含区县归属，无需网络与 Key）；
+ *   2. 腾讯位置服务 AOI 边界查询（需 Key 开通高级付费能力）：按 POI ID 获取官方轮廓；
+ *   3. OpenStreetMap Overpass API（免费公共镜像）：查询前 GCJ-02→WGS-84、返回后 WGS-84→GCJ-02；
+ *   4. 地图同名地点范围估算（明确标记估算，供管理员核对调整）；
+ * 均不可用时返回 404 并提示手动绘制或填写宽深生成矩形轮廓。
  *
  * 轮廓会做闭合去重、面积校验、面积最大外环选择与顶点抽稀（默认不超过 64 个顶点）。
  */
 import { CAMPUS, OUTLINE } from './config.js';
 import { placeAoi, placeSearch } from './tencent-map.js';
+import { gcj02ToWgs84, wgs84ToGcj02 } from './geo-coords.js';
+import { findLocalBuildings, regionByAdcode } from './building-index.js';
 
 const METERS_PER_DEG = 111320;
 const BUILDING_CATEGORY_RE = /商务楼宇|住宅|教育学校|文化场馆|政府机构|公司企业|园区|楼|大厦|场馆|学校|大学|学院|图书馆|体育馆|医院|中心|基地|酒店|写字楼/;
@@ -199,6 +202,7 @@ function normalizeName(value) {
 
 const SOURCE_LABELS = Object.freeze({
   'tencent-aoi': '腾讯位置服务 AOI',
+  'local-index': '离线建筑库（OpenStreetMap）',
   osm: 'OpenStreetMap',
   estimated: '地图数据估算',
 });
@@ -236,6 +240,33 @@ function outlineShape({ title, buildingName, address, source, vertices }) {
     sizeM: ringSizeM(ring),
     vertexCount: ring.length,
   };
+}
+
+/** 离线全国建筑库命中结果 → 标准轮廓对象（附带 Offline OSM 署名与归属区县）。 */
+function localOutlineShape(hit, fallbackName = '') {
+  const name = hit.name || fallbackName || '建筑物';
+  const result = outlineShape({
+    title: name,
+    buildingName: name,
+    address: '',
+    source: 'local-index',
+    vertices: hit.vertices,
+  });
+  result.estimated = false;
+  result.osmId = hit.osmId;
+  result.sourceDetail = 'OpenStreetMap 离线索引（已转 GCJ-02）';
+  result.license = '© OpenStreetMap contributors（ODbL）';
+  const region = hit.region || regionByAdcode(hit.adcode);
+  if (region) {
+    result.district = {
+      adcode: region.adcode,
+      province: region.province,
+      city: region.city,
+      district: region.district,
+      label: region.label,
+    };
+  }
+  return result;
 }
 
 /* ---------------- 地图数据估算轮廓（无官方 / OSM 轮廓时的兜底） ---------------- */
@@ -462,12 +493,14 @@ function matchOsmElements(elements, center, name, radiusM) {
 
 async function tryOsmOutline(center, name, radiusM, notes) {
   const radius = Math.round(radiusM);
-  const latKey = Number(center.lat).toFixed(5);
-  const lngKey = Number(center.lng).toFixed(5);
-  const query = `[out:json][timeout:${Math.max(3, Math.min(15, Math.round(OUTLINE.timeoutMs / 1000)))}];way["building"](around:${radius},${Number(center.lat).toFixed(7)},${Number(center.lng).toFixed(7)});out geom;`;
+  /* 校区 / 前端传入的是 GCJ-02；OpenStreetMap 为 WGS-84，查询与匹配前先转换，避免数百米偏移 */
+  const wgsCenter = gcj02ToWgs84(center.lat, center.lng);
+  const latKey = Number(wgsCenter.lat).toFixed(5);
+  const lngKey = Number(wgsCenter.lng).toFixed(5);
+  const query = `[out:json][timeout:${Math.max(3, Math.min(15, Math.round(OUTLINE.timeoutMs / 1000)))}];way["building"](around:${radius},${Number(wgsCenter.lat).toFixed(7)},${Number(wgsCenter.lng).toFixed(7)});out geom;`;
   try {
     const elements = await fetchOverpass(query, `${latKey},${lngKey},${radius}`);
-    const hit = matchOsmElements(elements, center, name, radiusM);
+    const hit = matchOsmElements(elements, wgsCenter, name, radiusM);
     if (!hit) return null;
     const tag = hit.vertices && elements.length ? elements.find(el => {
       if (el?.type !== 'way' || !el.tags?.building || !Array.isArray(el.geometry)) return false;
@@ -476,12 +509,17 @@ async function tryOsmOutline(center, name, radiusM, notes) {
     })?.tags : null;
     const title = clean(tag?.name || tag?.['name:zh'] || name, 120) || '建筑物';
     const address = clean(tag?.['addr:full'] || [tag?.['addr:street'], tag?.['addr:housenumber']].filter(Boolean).join(' '), 160);
+    /* OSM 返回的 WGS-84 顶点转回 GCJ-02，与腾讯 / 高德底图及校区坐标对齐 */
+    const vertices = hit.vertices.map(v => {
+      const g = wgs84ToGcj02(v.lat, v.lng);
+      return { lat: Number(g.lat.toFixed(7)), lng: Number(g.lng.toFixed(7)) };
+    });
     return outlineShape({
       title,
       buildingName: title,
       address,
       source: 'osm',
-      vertices: hit.vertices,
+      vertices,
     });
   } catch (err) {
     notes.push('OSM：' + (err?.message || '查询失败'));
@@ -495,22 +533,66 @@ export async function searchBuildingCandidates(body = {}) {
   const keyword = clean(body?.keyword, 60);
   const radiusM = Math.max(20, Math.min(2000, Math.round(Number(body?.radiusM) || OUTLINE.searchRadiusM)));
   const limit = Math.max(1, Math.min(20, Math.round(Number(body?.limit) || 12)));
-  const rows = await placeSearch({
-    lat: center.lat, lng: center.lng, keyword, radius: radiusM, limit: keyword ? Math.min(20, limit) : 20,
+  /* 优先返回离线全国建筑库候选（无需网络、带区县归属）；剩余位置再由腾讯地点搜索补齐 */
+  const localRows = findLocalBuildings(center.lat, center.lng, {
+    radiusM, keyword, limit: Math.min(limit, 10),
+  }).map(hit => {
+    const region = hit.region || regionByAdcode(hit.adcode);
+    return {
+      id: 'local:' + hit.osmId,
+      title: hit.name || '未命名建筑',
+      address: region?.label || '离线建筑库',
+      category: '离线建筑库',
+      tel: '',
+      lat: Number(hit.centroid.lat.toFixed(6)),
+      lng: Number(hit.centroid.lng.toFixed(6)),
+      province: region?.province || '',
+      city: region?.city || '',
+      district: region?.district || '',
+      adcode: region?.adcode || hit.adcode || '',
+      source: 'local-index',
+      osmId: hit.osmId,
+      areaM2: hit.areaM2,
+      distanceM: hit.contains ? 0 : Math.round(distanceMeters(center, hit.centroid)),
+      region: region || null,
+    };
   });
-  let list = rows.map(item => ({
-    ...item,
-    distanceM: Number.isFinite(Number(item.lat)) && Number.isFinite(Number(item.lng))
-      ? Math.round(distanceMeters(center, { lat: item.lat, lng: item.lng })) : null,
-  }));
-  if (!keyword) list = list.filter(item => BUILDING_CATEGORY_RE.test(item.category || ''));
-  list.sort((a, b) => {
+  let remote = [];
+  let remoteError = null;
+  try {
+    const rows = await placeSearch({
+      lat: center.lat, lng: center.lng, keyword, radius: radiusM, limit: keyword ? Math.min(20, limit) : 20,
+    });
+    remote = rows.map(item => ({
+      ...item,
+      distanceM: Number.isFinite(Number(item.lat)) && Number.isFinite(Number(item.lng))
+        ? Math.round(distanceMeters(center, { lat: item.lat, lng: item.lng })) : null,
+    }));
+    if (!keyword) remote = remote.filter(item => BUILDING_CATEGORY_RE.test(item.category || ''));
+  } catch (err) {
+    remoteError = err;
+    if (!localRows.length) throw err;
+  }
+  remote.sort((a, b) => {
     const ca = BUILDING_CATEGORY_RE.test(a.category || '') ? 0 : 1;
     const cb = BUILDING_CATEGORY_RE.test(b.category || '') ? 0 : 1;
     if (ca !== cb) return ca - cb;
     return (a.distanceM ?? 1e9) - (b.distanceM ?? 1e9);
   });
-  return list.slice(0, limit);
+  const merged = [...localRows, ...remote];
+  const seen = new Set();
+  const unique = [];
+  for (const item of merged) {
+    const dedupeKey = item.source === 'local-index' ? null : `${item.title}|${Math.round((item.lat || 0) * 1e5)}|${Math.round((item.lng || 0) * 1e5)}`;
+    if (dedupeKey) {
+      if (seen.has(dedupeKey)) continue;
+      seen.add(dedupeKey);
+    }
+    unique.push(item);
+    if (unique.length >= limit) break;
+  }
+  if (remoteError && !unique.length) throw remoteError;
+  return unique;
 }
 
 /**
@@ -526,6 +608,16 @@ export async function resolveBuildingOutline(body = {}) {
   const keyword = clean(body?.keyword, 60);
   const notes = [];
   const radiusM = Math.max(5, Math.min(2000, Math.round(Number(body?.radiusM) || OUTLINE.matchRadiusM)));
+
+  /* 最高优先级：全国离线建筑库（OpenStreetMap 离线索引，GCJ-02，已含区县归属） */
+  const localKeyword = keyword || title;
+  const localRadius = localKeyword
+    ? Math.min(2000, Math.max(radiusM, OUTLINE.searchRadiusM))
+    : radiusM;
+  const localHits = findLocalBuildings(center.lat, center.lng, {
+    radiusM: localRadius, keyword: localKeyword, limit: 3,
+  });
+  if (localHits.length) return localOutlineShape(localHits[0], localKeyword);
 
   if (poiId) {
     const aoi = await tryTencentAoi(poiId, title || keyword, notes);

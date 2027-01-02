@@ -2026,6 +2026,8 @@ let campusCurrentLoc = null;
 let campusBuildingBusy = false;
 let campusBuildingCandidates = [];
 let campusBoundaryTypePrev = 'circle';
+/* 最近一次自动标记命中的离线区县归属（保存时随校区一并提交，用于补全省 / 市 / 区县） */
+let campusOutlineDistrict = null;
 
 function cNode(tag, className = '', text = '') {
   const el = document.createElement(tag);
@@ -2275,6 +2277,12 @@ function readCampusForm() {
     values.lat = campusPoint.lat;
     values.lng = campusPoint.lng;
   }
+  if (type === 'building' && campusOutlineDistrict?.adcode) {
+    values.province = campusOutlineDistrict.province || '';
+    values.city = campusOutlineDistrict.city || '';
+    values.district = campusOutlineDistrict.district || '';
+    values.adcode = campusOutlineDistrict.adcode || '';
+  }
   return values;
 }
 
@@ -2437,6 +2445,7 @@ function fillCampusForm(campus) {
   if ($('campusBuildingName')) $('campusBuildingName').value = loc?.buildingName || '';
   campusVertices = type === 'circle' ? [] : (Array.isArray(loc?.vertices) ? loc.vertices.map(v => ({ lat: Number(v.lat), lng: Number(v.lng) })) : []);
   campusVerticesFromRect = false;
+  campusOutlineDistrict = null;
   if (type === 'building' && campusVertices.length < 3 && Number(loc?.widthM) > 0 && Number(loc?.depthM) > 0 && loc) {
     campusVertices = rectangleVertices(Number(loc.lat), Number(loc.lng), Number(loc.widthM), Number(loc.depthM), Number(loc.rotation) || 0);
     campusVerticesFromRect = true;
@@ -2459,6 +2468,7 @@ function fillCampusForm(campus) {
 function handleCampusPickPoint(point) {
   if (!point || !Number.isFinite(Number(point.lat)) || !Number.isFinite(Number(point.lng))) return;
   campusPoint = { lat: Number(point.lat), lng: Number(point.lng) };
+  campusOutlineDistrict = null;
   campusDirty = true;
   const type = campusBoundaryType($('campusBoundaryType')?.value);
   const widthM = Number(($('campusShapeWidthM')?.value || '').trim());
@@ -2476,6 +2486,7 @@ function handleCampusAddVertex(point) {
   const type = campusBoundaryType($('campusBoundaryType')?.value);
   if (type === 'circle' || type === 'rectangle') return;
   if (!point || !Number.isFinite(Number(point.lat)) || !Number.isFinite(Number(point.lng))) return;
+  campusOutlineDistrict = null;
   const last = campusVertices[campusVertices.length - 1];
   if (last && Math.abs(last.lat - point.lat) < 1e-7 && Math.abs(last.lng - point.lng) < 1e-7) return;
   if (campusVertices.length >= 64) {
@@ -2521,6 +2532,7 @@ function handleCampusBoundaryTypeChange() {
   const type = campusBoundaryType($('campusBoundaryType')?.value);
   const prevType = campusBoundaryTypePrev;
   campusBoundaryTypePrev = type;
+  if (type !== 'building') campusOutlineDistrict = null;
   /* 圆形阈值按距圆心距离、非圆形按超出边界距离：切换形状时换算已有数值，保持实际允许 / 处置距离含义 */
   if (prevType !== type) {
     const warnInput = $('campusWarnM');
@@ -2560,6 +2572,27 @@ function handleCampusBoundaryTypeChange() {
   if (type === 'circle' && campusMapCtl) campusMapCtl.setEditMode('');
   campusDirty = true;
   updateCampusPreview();
+}
+
+/** 离线建筑库 / 区县表运行状态（后台自动标记面板顶部）。 */
+function renderCampusBuildingIndex(data) {
+  const el = $('campusBuildingIndexNote');
+  if (!el) return;
+  const info = data?.buildingIndex;
+  if (!info) {
+    el.textContent = '离线建筑库状态未知';
+    return;
+  }
+  if (!info.ready) {
+    el.textContent = info.message || '离线建筑库尚未构建';
+    el.classList.add('is-warn');
+    return;
+  }
+  el.classList.remove('is-warn');
+  const r = info.regions || {};
+  const count = Number(info.buildingCount || 0).toLocaleString('zh-CN');
+  const size = Number(info.sizeMB || 0) > 0 ? ` · ${info.sizeMB} MB` : '';
+  el.textContent = `离线建筑库：全国 ${r.provinces || 0} 省 / ${r.cities || 0} 市 / ${r.districts || 0} 区县 · ${count} 栋建筑${size} · 已归属 ${r.districtsWithBuildings || 0} 个区县`;
 }
 
 function setCampusBuildingStatus(text, tone = '') {
@@ -2648,14 +2681,17 @@ function applyBuildingOutline(outline, candidate = null) {
   campusPoint = center;
   campusVertices = vertices;
   campusVerticesFromRect = false;
+  campusOutlineDistrict = outline.district && outline.district.adcode ? { ...outline.district } : null;
   if ($('campusBuildingName')) $('campusBuildingName').value = title;
   if ($('campusBuildingSearch')) $('campusBuildingSearch').value = outline.title || title;
   campusDirty = true;
   renderCampusBuildingCandidates([]);
   updateCampusPreview();
   syncCampusButtons();
-  const sourceLabel = outline.sourceLabel || (outline.source === 'tencent-aoi' ? '腾讯位置服务 AOI' : 'OpenStreetMap');
+  const sourceLabel = outline.sourceLabel || (outline.source === 'tencent-aoi' ? '腾讯位置服务 AOI' : (outline.source === 'local-index' ? '离线建筑库（OpenStreetMap）' : 'OpenStreetMap'));
   const areaText = Number(outline.areaM2) > 0 ? ` · 约 ${Math.round(Number(outline.areaM2)).toLocaleString('zh-CN')} ㎡` : '';
+  const district = outline.district || null;
+  const districtText = district?.label ? ` · ${district.label}` : '';
   if (outline.estimated || outline.source === 'estimated') {
     const size = outline.sizeM && Number(outline.sizeM.widthM) > 0
       ? `约 ${Math.round(outline.sizeM.widthM)} × ${Math.round(outline.sizeM.depthM)} 米 · ${vertices.length} 个顶点`
@@ -2663,8 +2699,24 @@ function applyBuildingOutline(outline, candidate = null) {
     setCampusBuildingStatus(`未获取到官方精确轮廓，已按地图同名地点范围估算「${title}」边界：${size}${areaText} · 请拖动顶点核对调整后再保存`, 'warn');
     say('已生成估算轮廓，请核对调整', 'ok');
   } else {
-    setCampusBuildingStatus(`已自动标记「${title}」边界：${sourceLabel} · ${vertices.length} 个顶点${areaText} · 可继续拖动顶点微调`, 'ok');
-    say('已自动标记建筑物边界', 'ok');
+    setCampusBuildingStatus(`已自动标记「${title}」边界：${sourceLabel}${districtText} · ${vertices.length} 个顶点${areaText} · 可继续拖动顶点微调`, 'ok');
+    say(outline.source === 'local-index' ? '已从离线建筑库标记边界' : '已自动标记建筑物边界', 'ok');
+  }
+  /* 离线区县表回填：仅为空的城市 / 区域输入框补上归属地级市，不覆盖用户已填内容 */
+  if (district) {
+    const regionInput = $('campusRegion');
+    if (regionInput && !String(regionInput.value || '').trim()) {
+      const cityName = String(district.city || district.province || '').replace(/(市|地区|自治州|盟)$/, '');
+      if (cityName) regionInput.value = cityName;
+    }
+    if (district.label) {
+      const regionNote = $('campusRulePreview');
+      if (regionNote && !regionNote.dataset.district) regionNote.dataset.district = district.label;
+    }
+    const addrInput = $('campusAddress');
+    if (addrInput && !String(addrInput.value || '').trim() && district.label) {
+      addrInput.placeholder = `${district.label}（离线区县表归属，可补充详细地址）`;
+    }
   }
 }
 
@@ -3166,6 +3218,7 @@ function renderCampusDetail(data) {
 
 function renderCampus(data) {
   campusLast = data || {};
+  renderCampusBuildingIndex(campusLast);
   const list = campusList();
   if (data?.location?.id) campusSelectedId = data.location.id;
   else if (!list.some(c => c.id === campusSelectedId)) campusSelectedId = data?.primaryId || list[0]?.id || '';

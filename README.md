@@ -46,6 +46,7 @@ Code Judge 采用「浏览器前端 + Node.js 服务端 + 本地存储」的单�
 | 管理后台 | 概览、数据大屏、事件中心、排行榜、提交检索、考试管理、异常复核、定时任务、题库与质量分析、用户、班级、安全中心、审计、水印反查、系统状态 |
 | 安全 | 信封加密、存储加密、审计哈希链、工作量证明、提交签名、完整性校验、权限分级与危险操作二次确认 |
 | AI 助教 | 多轮对话、流式响应、深度思考、联网检索、附件摘要、OCR 与语音识别、知识库问答、AI 学情分析 |
+| 离线建筑库 | 全国 OSM 建筑轮廓离线索引（z=12 gzip 瓦片、GCJ-02、LRU 缓存）与离线区县对应表（34 省 / 392 市 / 3641 区县），建筑物边界自动标记优先本地命中，无需网络与 Key |
 | 离线工作台 | 代码草稿、速查手册、离线自测、记忆卡与账号云同步 |
 | 多端客户端 | Windows 桌面端（Tauri 2）、Android、鸿蒙；支持连接配置、离线工作台、诊断与自动更新提示 |
 
@@ -98,7 +99,9 @@ Code Judge 采用「浏览器前端 + Node.js 服务端 + 本地存储」的单�
 | `server/judge.js`、`gate.js`、`limits.js` | 判题执行、并发闸门、资源限制与编译运行 |
 | `server/exam.js`、`exam-presence.js`、`exam-screen.js`、`exam-geo.js` | 考试状态机、在线心跳与多端检测、投屏帧、地理监测、边界几何与超距处置 |
 | `server/campus-location.js` | 多校区配置、边界几何（圆形 / 矩形 / 多边形 / 建筑物）、坐标保存、天气缓存与校区地图数据 |
-| `server/building-outline.js` | 建筑物边界自动标记：POI 候选搜索、腾讯 AOI 轮廓、OpenStreetMap Overpass 回退与顶点抽稀 |
+| `server/building-outline.js` | 建筑物边界自动标记：离线全国建筑库优先，腾讯 AOI、OpenStreetMap Overpass（GCJ-02 ↔ WGS-84 转换）、同名地点估算回退与顶点抽稀 |
+| `server/building-index.js` | 全国离线建筑轮廓库运行时：瓦片 LRU 缓存、按点 / 名称匹配、离线区县表查询与索引状态 |
+| `server/geo-coords.js` | WGS-84 ↔ GCJ-02 坐标转换与球面距离计算 |
 | `server/exam-templates.js`、`exam-scheduler.js` | 考试模板与定时发布 / 收卷调度 |
 | `server/proctor-review.js`、`question-quality.js`、`admin-dashboard.js` | 异常复核队列、题库质量分析、数据大屏聚合 |
 | `server/admin-permissions.js`、`admin-guard.js`、`admin-events.js` | 后台 RBAC、危险操作确认、管理事件中心与 Webhook |
@@ -180,6 +183,40 @@ npm run local:ai
 ```
 
 该命令恢复本地模型与 Python 依赖并启动服务；也可单独执行 `npm run models` 恢复模型资源。
+
+#### 离线全国建筑库与区县对应表
+
+建筑物边界自动标记默认优先使用本地离线建筑库（OpenStreetMap 全国建筑轮廓，GCJ-02），其次才访问腾讯位置服务 / Overpass。数据位于 `data/building-index/`（已在 `.gitignore` 中忽略，不进入版本库与自动备份），按需构建：
+
+```bash
+# 1) 安装 PBF 解析绑定
+python -m pip install osmium
+
+# 2) 下载全国省 / 市 / 区县表（高德行政区划 API，需要高德 Web 服务 Key）
+#    并下载区县边界（DataV GeoAtlas 公开 GeoJSON）
+AMAP_WEB_KEY=你的高德Web服务Key node tools/fetch-regions.mjs
+
+# 3) 下载 Geofabrik 全国 OSM 数据包（约 1.68 GB）
+curl -L --retry 3 -C - -o data/building-index/raw/china-latest.osm.pbf \
+  https://download.geofabrik.de/asia/china-latest.osm.pbf
+
+# 4) 解析全国建筑轮廓（WGS-84 → GCJ-02）、归属区县并生成 z=12 gzip 瓦片索引
+python tools/build-building-index.py
+```
+
+构建产物：
+
+| 文件 / 目录 | 说明 |
+|:--|:--|
+| `data/building-index/manifest.json` | 索引元信息：瓦片级别、建筑总数、区县归属统计、数据来源与许可 |
+| `data/building-index/tiles/{x}/{y}.json.gz` | z=12 瓦片分片，每栋建筑含 OSM ID、名称、区县 adcode、面积与 GCJ-02 顶点 |
+| `data/building-index/districts/regions.json` | 全国省 / 市 / 区县三级对应表（adcode、名称、中心点） |
+| `data/building-index/districts/boundaries.json.gz` | 区县边界（简化后，用于把建筑归属到区县） |
+| `data/building-index/districts/raw/`、`raw/` | DataV 原始边界缓存与 OSM PBF 原始包，可保留用于重复构建 |
+
+运行时可调 `PYEXAM_BUILDING_INDEX_DIR` 指向其他索引目录，或设置 `PYEXAM_BUILDING_INDEX_ENABLED=0` 关闭离线库回退到在线数据源。索引缺失时后台会提示未构建，自动标记仍走原有腾讯 AOI / Overpass / 估算链路。
+
+当前构建规模（2027-01-02 数据）：全国 **4,591,971 栋建筑**、**45,117 个瓦片**、压缩后 **173.7 MB**；区县表 **34 省 / 392 市 / 3,641 区县**，其中 2,869 个区县有边界、2,874 个区县有建筑归属；全部建筑已转换为 GCJ-02 并归属到区县。
 
 ### 3.3 Docker 部署
 
@@ -302,7 +339,8 @@ stop.bat --all               停止所有匹配实例（需确认）
   - **多校区管理**：支持主校区标记、启用 / 停用、增删改与校区数量上限，按最近的启用校区参与位置判定与监考地图标注。
   - **四种边界类型**：圆形（以起始点为圆心、允许半径）、矩形（宽 × 深 + 旋转角度）、多边形（地图逐点绘制，支持拖动顶点微调）、建筑物（建筑轮廓，可填建筑物名称，支持宽深生成矩形轮廓或手绘并拖动顶点）；边界顶点数量与形状边长均由配置限制。
   - **地图选点与地址解析**：可直接在地图上点击选点作为起始点 / 圆心，服务端自动逆地理编码补全地址（地址可留空）；也可填写地址解析坐标与行政区划。
-  - **建筑物边界自动标记**：选择「建筑物」边界后，可按当前起始点附近或输入建筑名称搜索候选建筑（腾讯地点搜索），点击候选或「自动标记边界」自动获取轮廓并填入顶点、建筑物名称与起始点；轮廓来源优先腾讯位置服务 AOI（需 Key 开通高级付费能力），未授权或无数据时自动回退 OpenStreetMap Overpass 公共镜像，并按配置上限抽稀顶点；两者均无结果但已定位到该地点时，按地图同名地点范围自动估算可编辑边界（单点或同名点群过少时按默认宽深生成矩形）并明确标注「估算轮廓」提示核对调整；完全未定位到该地点时提示改用手动绘制或宽深生成矩形轮廓。
+  - **离线建筑库与区县对应表**：后台「地图建筑物自动标记」面板顶部展示离线库状态（全国 34 省 / 392 市 / 3641 区县、建筑总数与归属区县数）；候选搜索先返回离线建筑库候选（带「离线建筑库」类别、区县全称与距离），离线库未命中或未构建时再用腾讯地点搜索补齐；离线库覆盖全国 OSM 建筑轮廓，不受腾讯 AOI 权限与 Overpass 网络可用性影响。保存校区时，若腾讯逆地理编码缺失省 / 市 / 区县，会用离线区县对应表（按 adcode）自动补全。
+  - **建筑物边界自动标记**：选择「建筑物」边界后，可按当前起始点附近或输入建筑名称搜索候选建筑，点击候选或「自动标记边界」自动获取轮廓并填入顶点、建筑物名称与起始点。轮廓来源优先级：① 全国离线建筑库（OpenStreetMap 离线索引，GCJ-02，包含 `OSM ID`、`© OpenStreetMap contributors（ODbL）` 署名与归属区县）；② 腾讯位置服务 AOI（需 Key 开通高级付费能力）；③ OpenStreetMap Overpass 公共镜像（查询前 GCJ-02→WGS-84、返回后 WGS-84→GCJ-02，避免约 600 米偏移）；④ 按地图同名地点范围自动估算可编辑边界（明确标注「估算轮廓」并提示核对调整，单点或同名点群过少时按默认宽深生成矩形）；仍无结果时提示手动绘制或填写宽深生成矩形轮廓。命中后状态条显示来源与归属区县（省 / 市 / 区县全称），并可用离线区县表回填为空的城市 / 区域输入框。
   - **范围与处置阈值**：圆形边界按距圆心距离设置警告距离与直接交卷距离；非圆形边界按超出边界距离设置，地图同步绘制允许区域、警告缓冲边界与直接交卷缓冲边界。
   - **交互式位置地图**：服务端代理腾讯地图瓦片，支持拖拽移动、滚轮 / 双击 / 双指 / 按钮 / 键盘缩放与复位、地图选点、绘制与拖动边界顶点；大图弹层进一步放大查看；交互停止后自动切换为服务端按当前视野生成的 2 倍高清快照，瓦片失败时回退静态预览。
   - **反馈与状态**：保存 / 校验结果以结构化反馈条显示，数秒后自动收起并恢复 Key 来源、校区数量与主校区等常态信息；详情展示实时天气、边界类型、起始点坐标、顶点数量、面积与处置链路，并作为考试地理反作弊的判定依据。
@@ -450,6 +488,9 @@ stop.bat --all               停止所有匹配实例（需确认）
 | `PYEXAM_GEO_IP_CACHE_TTL_MS` / `PYEXAM_GEO_IP_FAIL_TTL_MS` / `PYEXAM_GEO_IP_CACHE_ENTRIES` | `21600000` / `600000` / `500` | IP 定位成功 / 失败缓存与条目上限 |
 | `PYEXAM_GEO_MAX_MARKERS` / `PYEXAM_GEO_MAP_SIZE` | `30` / `640*360` | 监考地图最多标记人数与静态图尺寸 |
 | `PYEXAM_GEO_MAP_ZOOM_MIN` / `PYEXAM_GEO_MAP_ZOOM_MAX` | `4` / `15` | 监考地图缩放范围 |
+| `PYEXAM_BUILDING_INDEX_ENABLED` | `true` | 是否启用全国离线建筑库（关闭后自动标记回退到在线数据源） |
+| `PYEXAM_BUILDING_INDEX_DIR` | `<数据目录>/building-index` | 离线建筑库与区县表目录（`manifest.json`、`tiles/`、`districts/`） |
+| `PYEXAM_BUILDING_INDEX_CACHE_TILES` | `24` | 运行时瓦片 LRU 缓存数量（2–200） |
 
 ### 5.6 后台、备份与定时任务
 
@@ -496,7 +537,7 @@ stop.bat --all               停止所有匹配实例（需确认）
 |:--|:--|
 | `LIMITS` / `JUDGE` / `BODY_LIMITS` | 判题资源与请求体限制 |
 | `AUTH` / `SECURITY_LIMITS` / `SEAL` | 账号、风控与信封会话 |
-| `PRESENCE` / `SCREEN` / `EXAM_GEO` / `MAP` / `CAMPUS` | 监考、投屏、地理与位置服务 |
+| `PRESENCE` / `SCREEN` / `EXAM_GEO` / `MAP` / `CAMPUS` / `OUTLINE` / `BUILDING_INDEX` | 监考、投屏、地理、位置服务、建筑物轮廓与离线建筑库 |
 | `ADMIN_ALERTS` / `SCHEDULER` | 后台告警、自动备份、考试模板与定时任务 |
 | `AI` / `FILE_LIMITS` / `OFFLINE` / `REMINDER` | 本地 AI、附件、离线同步与提醒 |
 | `STORE` / `IP_INTEL` / `DOCKER` / `RUNTIME` / `CERT` / `CLIENT` | 存储、IP 情报、判题容器、运行时、证书与前端参数 |
@@ -581,7 +622,7 @@ stop.bat --all               停止所有匹配实例（需确认）
 | GET / POST | `/api/admin/security`、`/api/admin/security/lookup` | 安全快照、处置与 IP 情报查询 |
 | GET | `/api/admin/audit`、`/api/admin/audit/verify`、`/api/admin/audit/export` | 审计查询、哈希链校验与导出 |
 | GET / POST | `/api/admin/backups/*`、`/api/admin/backup`、`/api/admin/restore/*` | 自动备份、手动备份、校验与恢复 |
-| GET / POST | `/api/admin/integrity/*`、`/api/admin/system`、`/api/admin/config`、`/api/admin/location`（含 `building-search` / `building-outline`）、`/api/admin/location/tile/:z/:x/:y`、`/api/admin/location/snapshot` | 完整性清单、系统状态、配置、校区位置与建筑物轮廓自动标记、交互地图瓦片（校验坐标、代理腾讯地图并缓存）与高清视野快照（按当前视野返回 2 倍静态图） |
+| GET / POST | `/api/admin/integrity/*`、`/api/admin/system`、`/api/admin/config`、`/api/admin/location`（GET 含 `buildingIndex` 离线库状态；POST 支持 `building-search` / `building-outline` / `region-search`）、`/api/admin/location/tile/:z/:x/:y`、`/api/admin/location/snapshot` | 完整性清单、系统状态、配置、校区位置与建筑物轮廓自动标记（离线建筑库优先，含离线区县表查询）、交互地图瓦片（校验坐标、代理腾讯地图并缓存）与高清视野快照（按当前视野返回 2 倍静态图） |
 | GET / POST | `/api/admin/ai-*` | AI 用量、评测批次、配额与模型管理 |
 | GET | `/api/admin/leaderboard`、`/api/admin/submissions`、`/api/admin/trace`、`/api/admin/watermark` | 排行榜、提交检索、访问追溯与水印反查 |
 
@@ -633,7 +674,7 @@ stop.bat --all               停止所有匹配实例（需确认）
 - **完整性清单**：`data/manifest.json` 记录受保护文件的 SHA-256 与 HMAC 签名，服务端定期或按需校验，后台可重签（需二次确认）。
 - **提交签名**：判题记录使用 ECDSA P-256 签名，支持结果核验与防篡改。
 - **位置数据**：地理监测仅使用来源 IP 与考生在考试期间经浏览器定位主动上报的设备坐标；设备定位仅在考试期间采集并随心跳上报，服务端仅在内存保留最近判定状态，不保存精确坐标历史，审计、管理事件与备份不包含原始坐标。
-- **第三方位置查询**：仅管理员主动触发的建筑物边界自动标记会将查询坐标发送至腾讯位置服务；回退 OpenStreetMap 时发送至配置的 Overpass 镜像，普通浏览与考试过程不访问这些服务。
+- **第三方位置查询**：建筑物边界自动标记优先在本地全国离线建筑库完成，不发送任何坐标；仅在离线库未命中、未构建或手动查看候选时，才将查询坐标发送至腾讯位置服务；回退 OpenStreetMap 时发送至配置的 Overpass 镜像，普通浏览与考试过程不访问这些服务。离线库与区县边界来源于 OpenStreetMap（ODbL）与高德行政区划 / DataV GeoAtlas（GCJ-02），仅在构建阶段下载。
 - **水印溯源**：题面与提示文本嵌入零宽字符水印，后台可按内容或截图反查访问者。
 
 ### 7.5 审计、备份与恢复
@@ -660,7 +701,7 @@ stop.bat --all               停止所有匹配实例（需确认）
 │   ├── admin-*.js          # 权限、危险操作、事件、看板
 │   ├── ai-*.js / knowledge*.js / tutor*.js
 │   ├── backup*.js / audit.js / integrity.js / seal.js / vault.js / signing.js
-│   └── tencent-map.js / map-tiles.js / campus-location.js / building-outline.js / offline-sync.js / ws.js
+│   └── tencent-map.js / map-tiles.js / campus-location.js / building-outline.js / building-index.js / geo-coords.js / offline-sync.js / ws.js
 ├── public/                 # 静态前端
 │   ├── index.html          # 学生端
 │   ├── admin.html          # 管理后台
@@ -694,6 +735,7 @@ stop.bat --all               停止所有匹配实例（需确认）
 | `data/security.json`、`data/security-geo-cache.json` | 安全状态与 IP 定位缓存 |
 | `data/ai-*.json`、`data/knowledge*.json` | AI 配置、会话、记忆、用量与知识库 |
 | `data/backups/`、`data/certs/` | 备份、证书与本地 CA |
+| `data/building-index/` | 全国离线建筑轮廓库与区县对应表（`manifest.json`、`tiles/`、`districts/regions.json`、`districts/boundaries.json.gz`、`raw/`）；由 `tools/fetch-regions.mjs` 与 `tools/build-building-index.py` 生成，已忽略且不进入备份 |
 | `data/*.key`、`data/pepper.key`、`data/session.key` | 密钥与敏感凭据（不纳入版本库） |
 
 ---
@@ -702,16 +744,16 @@ stop.bat --all               停止所有匹配实例（需确认）
 
 ### 9.1 测试分级
 
-`tools/` 下共 272 个 `check-*.js`，覆盖服务端模块、接口契约、无头浏览器界面、环境与诊断。按改动影响面分为四级，登记表位于 `tools/test-tiers.mjs`：
+`tools/` 下共 273 个 `check-*.js`，覆盖服务端模块、接口契约、无头浏览器界面、环境与诊断。按改动影响面分为四级，登记表位于 `tools/test-tiers.mjs`：
 
 | 级别 | 数量 | 说明 |
 |:--|:--|:--|
-| core | 100 | 服务端模块、路由契约、数据一致性、权限与安全、题库与判题、AI 与离线 |
+| core | 101 | 服务端模块、路由契约、数据一致性、权限与安全、题库与判题、AI 与离线 |
 | ui | 142 | 无头浏览器端到端交互与回归（学生端、管理后台、客户端页面） |
 | env | 16 | 环境、依赖、容器、证书与客户端构建产物检查 |
 | diag | 14 | 诊断与辅助检查脚本 |
 
-四个级别条目合计 272 个。默认执行 core、ui、env 三级，共 258 个用例。每个脚本自带隔离数据目录或独立服务实例，互不干扰。
+四个级别条目合计 273 个。默认执行 core、ui、env 三级，共 259 个用例。每个脚本自带隔离数据目录或独立服务实例，互不干扰。
 
 ### 9.2 运行测试
 
@@ -802,7 +844,10 @@ node tools/gen-hints.js
 | 水印 | 以零宽字符编码账号标识的文本标记，用于泄露溯源 |
 | 校区边界 | 地理反作弊判定使用的允许区域，支持圆形、矩形、多边形与建筑物轮廓 |
 | 定位误差 | 设备定位返回的精度半径（米），服务端按此做保守判定，仅当扣除误差后仍超阈值才处置 |
-| 建筑物轮廓 | 由地图自动标记（腾讯 AOI / OpenStreetMap）生成的封闭多边形边界，可直接作为校区边界参与判定 |
+| 建筑物轮廓 | 由地图自动标记（离线建筑库 / 腾讯 AOI / OpenStreetMap / 同名地点估算）生成的封闭多边形边界，可直接作为校区边界参与判定 |
+| 离线建筑库 | `data/building-index/` 下的全国 OSM 建筑轮廓 z=12 gzip 瓦片索引（GCJ-02），按点或名称本地匹配，无需网络与 Key |
+| 区县对应表 | 全国省 / 市 / 区县三级 adcode、名称与中心点（`districts/regions.json`）；构建时结合区县边界把建筑归属到区县，运行时可查询与回填 |
+| GCJ-02 / WGS-84 | GCJ-02 为腾讯 / 高德地图与校区使用的加密坐标；WGS-84 为 GPS 与 OpenStreetMap 使用的坐标，进入系统前需转换 |
 
 ---
 

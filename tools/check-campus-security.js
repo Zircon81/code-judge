@@ -19,6 +19,7 @@ import { mkdtempSync, rmSync, writeFileSync, readFileSync, existsSync, copyFileS
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { gcj02ToWgs84 } from '../server/geo-coords.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const dir = mkdtempSync(path.join(tmpdir(), 'judge-campus-security-'));
@@ -181,8 +182,10 @@ const mock = http.createServer((req, res) => {
         res.end(JSON.stringify({ elements: [] }));
         return;
       }
-      const lat = CAMPUS_YUEHAI.lat + 0.0001;
-      const lng = CAMPUS_YUEHAI.lng;
+      /* OSM 为 WGS-84：模拟的「开源楼」位于粤海校区偏移点在 WGS-84 下的真实位置 */
+      const wgsHit = gcj02ToWgs84(CAMPUS_YUEHAI.lat + 0.0001, CAMPUS_YUEHAI.lng);
+      const lat = wgsHit.lat;
+      const lng = wgsHit.lng;
       const dLat = 15 / 111320;
       const dLng = 20 / (111320 * Math.cos(lat * Math.PI / 180));
       const geometry = [
@@ -541,6 +544,9 @@ try {
   assert.ok(osmOutline.areaM2 > 1000 && osmOutline.areaM2 < 1400, 'OSM 约 40×30 米轮廓：' + osmOutline.areaM2);
   assert.equal(osmOutline.sourceLabel, 'OpenStreetMap');
   assert.ok(state.overpassCalls >= 1);
+  assert.ok(Math.abs(osmOutline.center.lat - (P.lat + 0.0001)) < 0.0002
+    && Math.abs(osmOutline.center.lng - P.lng) < 0.0002,
+    'OSM 轮廓 WGS-84 应转回 GCJ-02 并与校区对齐（避免约 600 米偏移）：' + JSON.stringify(osmOutline.center));
 
   outline.resetOutlineState();
   const kwOutline = await outline.resolveBuildingOutline({ lat: P.lat, lng: P.lng, keyword: '测试大楼' });
@@ -965,6 +971,7 @@ try {
       'tile-proxy', 'tile-cache', 'snapshot-hd', 'nearest-campus', 'warn-distance', 'submit-distance', 'monitor-map',
       'shapes-polygon-rect-building', 'map-pick-reverse-geocode', 'position-accuracy', 'device-overrides-ip',
       'building-auto-outline', 'building-search', 'building-aoi', 'building-osm-fallback', 'building-estimated-fallback',
+      'osm-gcj-alignment',
       'server-warn', 'server-submit', 'server-device-position', 'events', 'wiring',
     ],
   }));

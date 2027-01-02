@@ -1203,7 +1203,7 @@
       <div class="campus-head">
         <div class="campus-head-copy">
           <h3 class="ov-title">校区位置、天气与考勤范围</h3>
-          <p class="note">支持多校区与多种边界（圆形、矩形、多边形、建筑物轮廓）：按最近的启用校区判定位置。考生在考试期间上报设备高精度定位时按误差范围保守判定，未获得时回退 IP 定位；超出警告距离会提醒考生，超出直接交卷距离会自动交卷。交互地图支持地图选点、绘制/拖动边界顶点、拖拽缩放与大图查看；地图与天气来自腾讯位置服务，Key 仅保存在服务端。</p>
+          <p class="note">支持多校区与多种边界（圆形、矩形、多边形、建筑物轮廓）：按最近的启用校区判定位置。建筑物边界自动标记优先使用全国离线建筑库（OpenStreetMap 离线索引 + 离线区县对应表），并以腾讯 AOI / OSM 在线 / 同名估算回退；考生在考试期间上报设备高精度定位时按误差范围保守判定，未获得时回退 IP 定位；超出警告距离会提醒考生，超出直接交卷距离会自动交卷。交互地图支持地图选点、绘制/拖动边界顶点、拖拽缩放与大图查看；地图与天气来自腾讯位置服务，Key 仅保存在服务端。</p>
         </div>
         <div class="campus-head-actions">
           <button id="campusNew" class="btn small" type="button">新增校区</button>
@@ -1282,8 +1282,9 @@
             <div id="campusBuildingAuto" class="campus-building-auto" hidden>
               <div class="cba-head">
                 <strong>地图建筑物自动标记</strong>
-                <span class="note">按起始点附近或建筑名称自动匹配轮廓：优先腾讯 AOI，无权限或无数据时回退 OpenStreetMap，仍无结果时按地图同名地点范围估算（可调整）</span>
+                <span class="note cba-index-note" id="campusBuildingIndexNote">离线建筑库加载中…</span>
               </div>
+              <p class="note cba-head-hint">优先使用全国离线建筑库（OpenStreetMap，已归属区县，无需网络），未命中时再由腾讯 AOI / OSM 在线 / 同名地点估算兜底。</p>
               <div class="cba-row">
                 <label class="sec-field cba-search">
                   <span class="sec-field-name">建筑物名称（可选）</span>
