@@ -5,7 +5,7 @@
 import { requireDanger } from '../../admin-guard.js';
 
 export function createAdminOperationsRoutes($ctx) {
-  const { sourceMatches, auditLabel, internalId, loadQuestions, listSubmissions, getSubmission, stats, auditList, auditActions, auditVerify, checkIntegrity, updateManifest, verifyCode, fingerprint, inspectWatermark, resolveWatermark, traceList, traceViewers, listAssignments, assigneesOf, listClasses, getActiveExam, toCsv, listUsers, findUserById, sendJson, sendCsv, readBody, auditFilters, submissionFilters, classMemberMap, audit } = $ctx;
+  const { sourceMatches, auditLabel, internalId, loadQuestions, listSubmissions, countSubmissions, getSubmission, stats, auditList, auditActions, auditVerify, checkIntegrity, updateManifest, verifyCode, fingerprint, inspectWatermark, resolveWatermark, traceList, traceViewers, listAssignments, assigneesOf, listClasses, getActiveExam, toCsv, listUsers, findUserById, sendJson, sendCsv, readBody, auditFilters, submissionFilters, classMemberMap, audit } = $ctx;
   return async function adminOperationsRoutes(req, res, url, parts, route, method, action) {
     {
 
@@ -442,17 +442,35 @@ export function createAdminOperationsRoutes($ctx) {
       const userIds = query ? users.filter(user => [user.nickname, user.username].some(
         value => (value || '').toLowerCase().includes(query)
       )).map(user => user.id) : undefined;
-      const rows = await listSubmissions(url.searchParams.get('limit') || 50, {
+      const filters = {
         ...submissionFilters(url),
         userId: url.searchParams.get('userId') || undefined,
         scope: ['practice','exam'].includes(url.searchParams.get('scope')) ? url.searchParams.get('scope') : undefined,
         userIds,
         result: url.searchParams.get('result'),
-      });
-      return sendJson(res, 200, rows.map(row => ({
+      };
+      const decorate = row => ({
         ...row,
         nickname: row.userId ? (names.get(row.userId) || '(已删除)') : '匿名',
-      })));
+      });
+      const paged = url.searchParams.get('paged') === '1';
+      if (paged) {
+        const pageSize = Math.max(1, Math.min(100, Math.trunc(Number(url.searchParams.get('limit')) || 50)));
+        const page = Math.max(1, Math.trunc(Number(url.searchParams.get('page')) || 1));
+        const total = await countSubmissions(filters);
+        const totalPages = Math.max(1, Math.ceil(total / pageSize));
+        const safePage = Math.min(page, totalPages);
+        const rows = await listSubmissions(pageSize, { ...filters, offset: (safePage - 1) * pageSize });
+        return sendJson(res, 200, {
+          items: rows.map(decorate),
+          total,
+          page: safePage,
+          pageSize,
+          totalPages,
+        });
+      }
+      const rows = await listSubmissions(url.searchParams.get('limit') || 50, filters);
+      return sendJson(res, 200, rows.map(decorate));
     }
     }
   };

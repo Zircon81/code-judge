@@ -2,6 +2,8 @@
  * 由 server/index.js 的 handleApi 按领域拆分而来。
  * 路由匹配顺序、错误文案、状态码与响应封装保持与拆分前一致；共享依赖经 $ctx 注入。
  */
+import { questionRevision } from '../../question-version.js';
+
 export function createAdminJudgeRoutes($ctx) {
   const { createHash, internalId, judge, judgeLimits, getJudgeJob, startJudgeJob, summarizeVerdict, validateQuestions, loadQuestions, findQuestion, buildQuestionEdit, saveQuestion, publishValidatedQuestions, verifyCode, startExam, updateExam, getExamDetail, prepareExamQuestions, planExamRejudge, applyExamRejudge, runMaintenanceJudge, requestedLanguages, sendJson, readBody, expandExamAudience, audit } = $ctx;
   return async function adminJudgeRoutes(req, res, url, parts, route, method, action) {
@@ -42,6 +44,13 @@ export function createAdminJudgeRoutes($ctx) {
       const languages = requestedLanguages(body.language);
       const question = await findQuestion(parts[2]);
       if (!question) return sendJson(res, 404, { error: '题目不存在' });
+      /* 乐观锁：验收保存前先比对载入时的题目指纹，冲突直接 409 */
+      if (body.expectedVersion !== undefined
+        && body.expectedVersion !== questionRevision(question)
+        && body.expectedVersion !== JSON.stringify(question)
+        && body.expectedVersion !== question.version) {
+        return sendJson(res, 409, { error: '题目已被他人修改，请重新载入后再保存', code: 'CONFLICT' });
+      }
       const patch = body.save === true ? body.patch : null;
       if (body.save === true && (!patch || typeof patch !== 'object' || Array.isArray(patch))) {
         return sendJson(res, 400, { error: '缺少待保存的题目内容' });
@@ -66,6 +75,10 @@ export function createAdminJudgeRoutes($ctx) {
       if (body.examId && !previous) return sendJson(res, 404, { error: '考试不存在' });
       if (previous && previous.exam.status !== 'pending') {
         return sendJson(res, 409, { error: '只有未开始的考试可以修改题单' });
+      }
+      if (body.expectedUpdatedAt !== undefined
+        && (previous?.exam?.updatedAt ?? null) !== body.expectedUpdatedAt) {
+        return sendJson(res, 409, { error: '考试已发生变更，请重新载入后再保存', code: 'CONFLICT' });
       }
       const languages = requestedLanguages(body.language ?? previous?.exam.language);
       const snapshot = await prepareExamQuestions(body.questionIds ?? previous?.exam.questionIds, body.examId);

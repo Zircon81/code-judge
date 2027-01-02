@@ -1023,3 +1023,86 @@
   .rv-time { margin-left: 0; }
   .rv-actions .btn { flex: 1 1 auto; }
 }
+
+/* ---------------- 考试模板与定时任务 ---------------- */
+
+.tpl-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 4px 0 14px;
+  padding: 10px 12px;
+  border: 1px solid var(--line-soft);
+  border-radius: 12px;
+  background: var(--bg-soft);
+}
+
+.tpl-bar label {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--fg-label);
+}
+
+.tpl-bar .filter-select {
+  min-width: 200px;
+  max-width: 320px;
+}
+
+.exam-schedule-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px dashed var(--line);
+}
+
+.exam-schedule-row label {
+  flex: 1 1 100%;
+}
+
+.task-create {
+  margin: 6px 0 14px;
+  padding: 12px 14px;
+  border: 1px solid var(--line-soft);
+  border-radius: 12px;
+  background: var(--bg-soft);
+}
+
+.task-create .author-label {
+  margin: 0 0 8px;
+}
+
+.task-create .filter-bar {
+  margin: 0;
+}
+
+.task-status {
+  display: inline-block;
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 750;
+  background: var(--bg-chip);
+  color: var(--fg-label);
+}
+
+.task-status.is-pending { background: var(--warn-soft); color: var(--warn); }
+.task-status.is-done { background: var(--ok-soft); color: var(--ok); }
+.task-status.is-failed { background: var(--bad-soft); color: var(--bad); }
+.task-status.is-cancelled { background: var(--bg-chip); color: var(--fg-dim); }
+
+.task-error {
+  color: var(--bad);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 640px) {
+  .exam-schedule-row .filter-input,
+  .task-create .filter-input,
+  .task-create .btn { flex: 1 1 100%; width: 100%; }
+  .tpl-bar .filter-select { min-width: 0; flex: 1 1 100%; }
+}

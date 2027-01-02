@@ -12,7 +12,7 @@ import { expandTest } from './tests-gen.js';
 import { openSubmissionsDb } from './submissions-db.js';
 import { sealText, openText } from './vault.js';
 import { onReload } from './recovery.js';
-import { questionVersion } from './question-version.js';
+import { questionVersion, questionRevision } from './question-version.js';
 import { readFile, writeFile, mkdir, rename, copyFile, stat, readdir } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
@@ -755,6 +755,32 @@ export async function listMistakes(userId) {
  * @param {{withCode?:boolean, userId?:string|null}} options
  *        userId 传具体值时只返回该用户的记录；传 null 表示不限（管理员视图）。
  */
+/**
+ * 统计符合筛选条件的提交数（不读源码），给服务端分页用。
+ * 与 readSubmissions 使用同一组筛选口径。
+ */
+export async function countSubmissions(filters = {}) {
+  const db = await getSubmissionsStore();
+  if (db && typeof db.count === 'function') return db.count(filters);
+  const { userId, userIds, questionId, scope, result, since, until } = filters;
+  const users = userIds ? new Set(userIds) : null;
+  if (userIds && !userIds.length) return 0;
+  const rows = await readSubmissionsJson();
+  let count = 0;
+  for (const item of rows) {
+    if (userId && item.userId !== userId) continue;
+    if (users && !users.has(item.userId)) continue;
+    if (questionId && item.questionId !== questionId) continue;
+    if (scope && (item.scope || 'practice') !== scope) continue;
+    if (result === 'all' && !item.all) continue;
+    if (result === 'fail' && item.all) continue;
+    if (since !== undefined && (item.ts || 0) < since) continue;
+    if (until !== undefined && (item.ts || 0) >= until) continue;
+    count += 1;
+  }
+  return count;
+}
+
 export async function listSubmissions(limit = 20, filters = {}) {
   const pageSize = Math.max(1, Math.min(200, Math.trunc(Number(limit)) || 20));
   const offset = Math.max(0, Math.min(Number.MAX_SAFE_INTEGER, Math.trunc(Number(filters.offset)) || 0));
@@ -1100,8 +1126,14 @@ export function saveQuestion(id, patch = {}, expectedVersion) {
     const list = await loadQuestions();
     const index = list.findIndex(question => question.id === id);
     if (index < 0) throw Object.assign(new Error('题目不存在'), { status: 404 });
-    if (expectedVersion !== undefined && JSON.stringify(list[index]) !== expectedVersion) {
-      throw Object.assign(new Error('题目已发生变更，请重新载入后验收'), { status: 409 });
+    if (expectedVersion !== undefined) {
+      const current = list[index];
+      const stale = expectedVersion !== JSON.stringify(current)
+        && expectedVersion !== questionRevision(current)
+        && expectedVersion !== current.version;
+      if (stale) {
+        throw Object.assign(new Error('题目已发生变更，请重新载入后验收'), { status: 409, code: 'CONFLICT' });
+      }
     }
     const saved = buildQuestionEdit(list[index], patch);
     saved.question.version = questionVersion(saved.question);

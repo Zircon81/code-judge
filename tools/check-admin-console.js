@@ -426,6 +426,9 @@ try {
     const read = rel => readFileSync(path.join(ROOT, rel), 'utf8');
     const adminHtml = read('public/admin.html');
     const adminJs = read('public/js/admin.js');
+    const adminModules = readFileSync ? (await import('node:fs')).readdirSync(path.join(ROOT, 'public/js/admin'))
+      .filter(name => name.endsWith('.js')).map(name => read('public/js/admin/' + name)).join('\n') : '';
+    const adminAll = adminJs + '\n' + adminModules;
     const adminCss = read('public/css/admin.css');
     const apiJs = read('public/js/api.js');
     const realtimeJs = read('public/js/realtime.js');
@@ -436,7 +439,7 @@ try {
     assert.ok(adminHtml.includes('id="adminEventBtn"') && adminHtml.includes('id="adminViewTitle"'), '顶栏事件入口与页面头应存在');
     assert.ok(adminHtml.includes('data-bulk-user="teacher"') && adminHtml.includes('value="proctor"'), '用户视图应支持新角色');
     assert.ok(adminJs.includes('mountAdminGuard') && adminJs.includes('bindInsights') && adminJs.includes('applyAdminPermissions'));
-    assert.ok(adminJs.includes('async function loadDashboard') && adminJs.includes('async function loadQuality') && adminJs.includes('async function loadEvents'));
+    assert.ok(adminAll.includes('async function loadDashboard') && adminAll.includes('async function loadQuality') && adminAll.includes('async function loadEvents'));
     assert.ok(adminJs.includes('role-select') && adminJs.includes('function canWrite'), '用户角色切换与只读控制应存在');
     assert.ok(apiJs.includes("ADMIN_CONFIRM_REQUIRED") && apiJs.includes('setAdminGuardHandler'), '请求层应处理危险操作二次确认');
     assert.ok(realtimeJs.includes('admin.event'), '实时客户端应处理管理事件');

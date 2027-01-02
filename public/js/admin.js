@@ -20,6 +20,12 @@ import { bindTheme } from './theme.js';
 import { notify, syncPref as syncNotifyPref } from './notify.js';
 import { mountNotifyCenter } from './notify-ui.js';
 import { mountAdminGuard } from './admin-guard.js';
+import { createScheduler } from './admin/scheduler.js';
+import { createEvents } from './admin/events.js';
+import { createDashboard } from './admin/dashboard.js';
+import { createQuality } from './admin/quality.js';
+import { createBackups } from './admin/backups.js';
+import { createProctorReview } from './admin/proctor-review.js';
 import { syncSettings } from './settings.js';
 import { state as appState } from './state.js';
 import { learningReport } from './learning-report.js';
@@ -51,7 +57,7 @@ const knowledgeView = mountAdminKnowledge();
  *
  * 地址栏用 hash 记录当前区块：刷新、分享、前进后退都能回到同一处。
  */
-const VIEWS = ['overview', 'dashboard', 'events', 'ranking', 'submissions', 'publish', 'exams', 'proctor', 'assignments', 'classes', 'questions', 'quality', 'edit', 'import', 'knowledge', 'users', 'security', 'audit', 'watermark', 'system'];
+const VIEWS = ['overview', 'dashboard', 'events', 'ranking', 'submissions', 'publish', 'exams', 'proctor', 'scheduler', 'assignments', 'classes', 'questions', 'quality', 'edit', 'import', 'knowledge', 'users', 'security', 'audit', 'watermark', 'system'];
 
 let navigationReady = false;
 const loadedViews = new Set();
@@ -232,6 +238,7 @@ const navIcons = {
   events:'M13 2L4 14h7l-1 8 9-12h-7z',
   quality:'M4 20V4 M4 20h16 M8 16l3-5 3 3 5-7',
   proctor:'M12 3L2 21h20L12 3z M12 9v6 M12 18h.01',
+  scheduler:'M12 6v6l4 2 M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20',
 };
 
 /* 视图元信息：[分组, 标题, 说明] —— 用于页面头部的面包屑、标题与描述 */
@@ -244,6 +251,7 @@ const VIEW_META = {
   publish: ['教学', '发布考试', '组卷、应考范围、时间与监考规则配置'],
   exams: ['教学', '考试记录', '考试结果、监考面板、看板与导出'],
   proctor: ['教学', '异常复核', '汇总各场考试的监考异常线索，逐条确认违规或排除误报'],
+  scheduler: ['教学', '定时任务', '定时发布与定时收卷的计划、执行结果与历史'],
   assignments: ['教学', '作业', '布置作业、检查完成度与结算'],
   classes: ['教学', '班级', '班级成员、学情分析与名单导入'],
   questions: ['题库', '题库', '题目上下架、专题分布与单题统计'],
@@ -2493,7 +2501,7 @@ function bindSecurity() {
     }
     $('securityPolicySave').onclick = () => {
       const strictness = strictSel.value;
-      const payload = { action: 'set-policy', strictness };
+      const payload = { action: 'set-policy', strictness, expectedPolicyRevision: lastSecurityPolicy?.revision };
       if (strictness === 'custom') {
         payload.overrides = {};
         for (const [key, inputId] of SECURITY_POLICY_FIELDS) payload.overrides[key] = Number($(inputId).value);
@@ -3210,15 +3218,20 @@ async function loadSubmissions() {
   const user = ($('subFilter')?.value || '').trim();
   const questionId = ($('subQuestion')?.value || '').trim();
   const result = $('subResult')?.value || '';
-  const items = await api.adminSubmissionsFiltered({
-    limit: SUBMISSION_PAGE_SIZE + 1,
+  /* 服务端分页：返回真实总数与总页数，不再用「多取一条」猜下一页 */
+  const data = await api.adminSubmissionsFiltered({
+    limit: SUBMISSION_PAGE_SIZE,
     offset: page * SUBMISSION_PAGE_SIZE,
+    paged: true, page: page + 1,
     user, questionId, result,
     userId: exactStudent, scope: $('subScope').value, ...dateRange('sub'),
   });
   if (requestId !== submissionRequest) return;
-  const list = items.slice(0, SUBMISSION_PAGE_SIZE);
-  pager('sub',page,items.length > SUBMISSION_PAGE_SIZE);
+  const list = Array.isArray(data.items) ? data.items : [];
+  const total = Number(data.total) || list.length;
+  const totalPages = Math.max(1, Number(data.totalPages) || 1);
+  const current = Math.max(0, Math.min(page, totalPages - 1));
+  pager('sub', current, current + 1 < totalPages, totalPages);
   const ac = list.filter(x => x.all).length;
   metrics('sub', [
     ['本页提交',list.length,'all'],['本页通过',ac,'ok'],['本页未通过',list.length-ac,'fail'],
@@ -3229,7 +3242,7 @@ async function loadSubmissions() {
     $('subQuestion').dispatchEvent(new Event('input'));
   }));
   draw('sub',renderTable,['用户','题号','通过','结果','来源','时间','核验'],rows);
-  $('subCount').textContent = '第 ' + (page + 1) + ' 页 · ' + list.length + ' 条';
+  $('subCount').textContent = '第 ' + (current + 1) + ' / ' + totalPages + ' 页 · 共 ' + total + ' 条';
 }
 
 /* ---------------- 题目预览 ---------------- */
@@ -3865,6 +3878,8 @@ function bankRow(q) {
 
 let editorDirty = false;
 let editingQuestion = '';
+/* 载入编辑器时的题目指纹：保存时带回，服务端不一致说明他人已改过 → 409 */
+let editingRevision = '';
 function hasEditorChanges() {
   return editorDirty || $('editReference').value !== (reference?.code || '');
 }
@@ -3975,6 +3990,7 @@ async function loadIntoForm(id) {
   const q = await api.getQuestion(id);
   if ($('editPick').value !== id) return;
   editingQuestion = id;
+  editingRevision = q.revision || '';
   editorDirty = false;
   $('editTitle').value = q.title || '';
   $('editScore').value = q.score ?? '';
@@ -4068,10 +4084,17 @@ async function saveEdit() {
       throw new Error('单点时限须为 200～5000 的整数，内存限制须为 16～512 的整数');
     }
     const saved = patch.published
-      ? await runValidation(await api.adminValidateQuestion(id, { save: true, patch }), status)
-      : await api.adminSaveQuestion(id, patch);
+      ? await runValidation(await api.adminValidateQuestion(id, {
+        save: true, patch, ...(editingRevision ? { expectedVersion: editingRevision } : {}),
+      }), status)
+      : await api.adminSaveQuestion(id, editingRevision ? { ...patch, expectedVersion: editingRevision } : patch);
     status.className = 'status ok';
     status.textContent = '已保存：' + (saved.applied || []).join('、');
+    /* 保存成功后刷新题目指纹，连续保存同一题时不会被自己的上一次写入误判冲突 */
+    try {
+      const fresh = await api.getQuestion(id);
+      if (fresh?.revision) editingRevision = fresh.revision;
+    } catch { /* 取不到新指纹时保留旧值，下次保存会提示重新载入 */ }
     const option = [...$('editPick').options].find(item => item.value === id);
     if (option) option.textContent = questionCode(id) + ' · ' + patch.title;
     if ($('editPick').value === id) editorDirty = false;
@@ -4079,7 +4102,9 @@ async function saveEdit() {
     await loadQuestions();
   } catch (err) {
     status.className = 'status bad';
-    status.textContent = '保存失败：' + (err.message || err);
+    status.textContent = err.status === 409
+      ? '保存失败：' + (err.message || '题目已被他人修改') + '（请点击「重新载入」后重试）'
+      : '保存失败：' + (err.message || err);
   } finally {
     btn.disabled = false;
   }
@@ -4451,10 +4476,13 @@ function updateScopeInfo() {
 
 /** 当前正在编辑的考试 id；为空表示「发布新模式」。 */
 let editingExamId = null;
+/* 编辑已有考试时载入的 updatedAt，用于提交时做乐观锁校验 */
+let editingExamUpdatedAt = null;
 
 function setEditMode(exam) {
   if (!exam) {
     editingExamId = null;
+    editingExamUpdatedAt = null;
     $('newExamTitle').value = '模拟考试';
     $('newExamStart').value = '';
     $('newExamDuration').value = '3600000';
@@ -4468,6 +4496,7 @@ function setEditMode(exam) {
   }
 
   editingExamId = exam.id;
+  editingExamUpdatedAt = exam.updatedAt ?? null;
   $('newExamTitle').value = exam.title || '';
   $('newExamStart').value = toLocalInput(new Date(exam.startAt));
   $('newExamDuration').value = String(exam.durationMs);
@@ -4519,6 +4548,7 @@ async function publishExam() {
     const classIds = [...examClassIds];
     const result = await runValidation(await api.adminValidateAndPublish({
       examId: editingExamId || undefined,
+      expectedUpdatedAt: isEdit ? editingExamUpdatedAt : undefined,
       title,
       durationMs,
       questionIds: ids,
@@ -4544,6 +4574,157 @@ async function publishExam() {
   } catch (err) {
     status.className = 'status bad';
     status.textContent = (isEdit ? '保存失败：' : '发布失败：') + (err.message || err);
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+/* ---------------- 考试模板与定时发布 ---------------- */
+
+let templateItems = [];
+let schedulerView = null;
+
+function setTplStatus(text, cls = 'note') {
+  const el = $('tplStatus');
+  if (!el) return;
+  el.className = cls;
+  el.textContent = text || '';
+}
+
+function syncTemplateButtons() {
+  const has = !!($('tplSelect')?.value);
+  if ($('tplApply')) $('tplApply').disabled = !has;
+  if ($('tplDelete')) $('tplDelete').disabled = !has;
+}
+
+async function loadTemplates() {
+  try {
+    const data = await api.adminTemplates();
+    templateItems = Array.isArray(data.items) ? data.items : [];
+  } catch { templateItems = []; }
+  const sel = $('tplSelect');
+  if (!sel) return;
+  const current = sel.value;
+  sel.replaceChildren(new Option('不使用模板', ''),
+    ...templateItems.map(t => new Option(
+      `${t.name}（${(t.questionIds || []).length ? t.questionIds.length + ' 题' : '全部题目'} · ${Math.round((t.durationMs || 0) / 60000)} 分钟）`, t.id)));
+  if (templateItems.some(t => t.id === current)) sel.value = current;
+  syncTemplateButtons();
+}
+
+function applyTemplateToForm(tpl) {
+  $('newExamTitle').value = tpl.title || tpl.name || '模拟考试';
+  const dur = $('newExamDuration');
+  for (const opt of [...dur.options]) if (opt.dataset.custom) opt.remove();
+  const ms = Number(tpl.durationMs) || 3600000;
+  if (![...dur.options].some(o => Number(o.value) === ms)) {
+    const opt = new Option(`${Math.round(ms / 60000)} 分钟`, String(ms));
+    opt.dataset.custom = '1';
+    dur.append(opt);
+  }
+  dur.value = String(ms);
+  $('newExamLang').value = tpl.language || '';
+  const ids = new Set(tpl.questionIds || []);
+  $('newExamScope').querySelectorAll('.q-cb').forEach(cb => { cb.checked = ids.has(cb.value); });
+  syncTopicHeads();
+  updateScopeInfo();
+  const people = new Set(tpl.participants || []);
+  document.querySelectorAll('#newExamPeople input.people-cb').forEach(cb => { cb.checked = people.has(cb.value); });
+  examClassIds = new Set(tpl.classIds || []);
+  document.querySelectorAll('#newExamClasses .exam-class-chip').forEach(chip => {
+    chip.classList.toggle('is-on', examClassIds.has(chip.dataset.classId));
+  });
+  syncExamPeopleInfo();
+}
+
+async function saveCurrentTemplate() {
+  const title = $('newExamTitle').value.trim() || '模拟考试';
+  const input = window.prompt('模板名称（同名模板会被覆盖）', title);
+  if (input === null) return;
+  const name = input.trim().slice(0, 80);
+  if (!name) { setTplStatus('模板名称不能为空', 'task-error'); return; }
+  const existing = templateItems.find(t => t.name === name);
+  try {
+    const res = await api.adminSaveTemplate({
+      id: existing?.id,
+      name,
+      title,
+      questionIds: pickedQuestionIds(),
+      durationMs: Number($('newExamDuration').value) || 3600000,
+      language: $('newExamLang').value,
+      participants: pickedParticipants(),
+      classIds: [...examClassIds],
+    });
+    await loadTemplates();
+    if (res?.template?.id) $('tplSelect').value = res.template.id;
+    syncTemplateButtons();
+    setTplStatus(`已保存模板「${name}」`);
+    say(`已保存模板「${name}」`, 'ok');
+  } catch (err) {
+    setTplStatus(err.message || '保存模板失败', 'task-error');
+    say(err.message || '保存模板失败', 'bad');
+  }
+}
+
+async function deleteSelectedTemplate() {
+  const id = $('tplSelect')?.value;
+  if (!id) return;
+  const tpl = templateItems.find(t => t.id === id);
+  if (!window.confirm(`删除模板「${tpl?.name || id}」？已排定的定时任务不受影响。`)) return;
+  try {
+    await api.adminDeleteTemplate(id);
+    setTplStatus('已删除模板');
+    await loadTemplates();
+    say('已删除模板', 'ok');
+  } catch (err) {
+    setTplStatus(err.message || '删除失败', 'task-error');
+    say(err.message || '删除失败', 'bad');
+  }
+}
+
+async function scheduleExamPublish() {
+  const status = $('scheduleStatus');
+  const btn = $('scheduleExamBtn');
+  const fail = text => {
+    status.hidden = false;
+    status.className = 'status bad';
+    status.textContent = text;
+  };
+  if (editingExamId) {
+    fail('正在编辑已有考试，请先取消编辑或直接保存修改');
+    return;
+  }
+  const raw = $('newExamScheduleAt')?.value || '';
+  const at = raw ? new Date(raw).getTime() : NaN;
+  if (!Number.isFinite(at)) { fail('请选择定时发布的日期与时间'); return; }
+  if (at <= Date.now()) { fail('定时发布时间必须晚于当前时间'); return; }
+  const ids = pickedQuestionIds();
+  if (!ids.length && $('scopeSearch').value.trim()) {
+    fail('请先勾选题目，或清空搜索后使用全部题目');
+    return;
+  }
+  btn.disabled = true;
+  status.hidden = false;
+  status.className = 'status busy';
+  status.textContent = '正在创建定时任务…';
+  try {
+    await api.adminCreateTask({
+      kind: 'publish',
+      at,
+      payload: {
+        title: $('newExamTitle').value.trim() || '模拟考试',
+        durationMs: Number($('newExamDuration').value) || 3600000,
+        questionIds: ids,
+        language: $('newExamLang').value,
+        participants: pickedParticipants(),
+        classIds: [...examClassIds],
+      },
+    });
+    status.className = 'status ok';
+    status.textContent = `已排定定时发布：${new Date(at).toLocaleString('zh-CN', { hour12: false })}（可在「定时任务」查看）`;
+    $('newExamScheduleAt').value = '';
+  } catch (err) {
+    fail('排定失败：' + (err.message || err));
   } finally {
     btn.disabled = false;
   }
@@ -5149,638 +5330,8 @@ async function loadExams() {
   examCatalog(['名称','状态','题数','时长','开始时间','已交卷','操作'],rows);
 }
 
-/* ================= 反作弊复核工作台 ================= */
-let proctorState = null;
-let proctorSeq = 0;
-
-const REVIEW_STATUS_TEXT = { pending: '待复核', confirmed: '确认违规', dismissed: '排除误报' };
-
-function proctorKindLabel(kind) {
-  return VIOLATION_LABEL[kind] || String(kind || '异常线索');
-}
-
-/** 保留当前选择的前提下重建下拉选项（筛选值变化后仍能保持选中） */
-function setProctorSelect(select, entries, placeholder) {
-  if (!select) return;
-  const current = select.value;
-  select.replaceChildren(new Option(placeholder, ''));
-  for (const [value, label] of entries) select.append(new Option(label, value));
-  if ([...select.options].some(option => option.value === current)) select.value = current;
-}
-
-async function loadProctorReview() {
-  const seq = ++proctorSeq;
-  const params = { limit: 300 };
-  const status = $('proctorStatus')?.value || '';
-  const kind = $('proctorKind')?.value || '';
-  const examId = $('proctorExam')?.value || '';
-  const term = ($('proctorQuery')?.value || '').trim();
-  if (status) params.status = status;
-  if (kind) params.kind = kind;
-  if (examId) params.examId = examId;
-  if (term) params.q = term;
-
-  const data = await api.adminProctorReview(params);
-  if (seq !== proctorSeq) return;
-  proctorState = data;
-
-  const summary = data.summary || {};
-  metrics('proctor', [
-    ['线索总数', summary.total ?? 0, 'all'],
-    ['待复核', summary.pending ?? 0, 'time'],
-    ['确认违规', summary.confirmed ?? 0, 'fail'],
-    ['排除误报', summary.dismissed ?? 0, 'ok'],
-  ]);
-
-  setProctorSelect($('proctorExam'),
-    (data.examOptions || []).map(item => [item.id, item.title]), '全部考试');
-  const kinds = Object.entries(summary.byKind || {})
-    .sort((a, b) => b[1] - a[1])
-    .map(([value, count]) => [value, `${proctorKindLabel(value)}（${count}）`]);
-  setProctorSelect($('proctorKind'), kinds, '全部类型');
-
-  const count = $('proctorCount');
-  if (count) {
-    count.textContent = `显示 ${data.items?.length || 0} / 命中 ${data.total ?? 0} 条`
-      + (summary.total && data.total !== summary.total ? `（共 ${summary.total} 条线索）` : '');
-  }
-  renderProctorReview();
-}
-
-function renderProctorReview() {
-  const box = $('proctorList');
-  if (!box) return;
-  const items = proctorState?.items || [];
-  if (!items.length) {
-    const empty = document.createElement('p');
-    empty.className = 'rv-empty';
-    empty.textContent = (proctorState?.summary?.total || 0) > 0
-      ? '当前筛选下没有线索，可调整筛选或点击「重置」'
-      : '还没有监考异常线索';
-    box.replaceChildren(empty);
-    return;
-  }
-  box.replaceChildren(...items.map(item => proctorCard(item)));
-}
-
-function proctorPenaltyText(item) {
-  if (!item.penalty) return '';
-  if (item.penalty === 'deduct') return item.points != null ? `扣分 ${item.points} 分` : '扣分';
-  return ({ warn: '警告', freeze: '冻结', submit: '强制交卷' })[item.penalty] || item.penalty;
-}
-
-function proctorCard(item) {
-  const card = document.createElement('article');
-  card.className = `rv-item is-${item.status}`;
-  card.dataset.id = item.id;
-
-  const head = document.createElement('div');
-  head.className = 'rv-head';
-  const kind = document.createElement('span');
-  kind.className = 'rv-kind';
-  kind.textContent = proctorKindLabel(item.kind);
-  const status = document.createElement('span');
-  status.className = `rv-status is-${item.status}`;
-  status.textContent = REVIEW_STATUS_TEXT[item.status] || item.status;
-  const time = document.createElement('time');
-  time.className = 'rv-time';
-  time.textContent = fmtTime(item.at);
-  head.append(kind, status, time);
-
-  const who = document.createElement('p');
-  who.className = 'rv-who';
-  const name = document.createElement('strong');
-  name.textContent = item.nickname || '(未知考生)';
-  const account = document.createElement('span');
-  account.className = 'rv-account';
-  account.textContent = item.username ? '@' + item.username : '';
-  who.append(name, account);
-
-  const meta = document.createElement('p');
-  meta.className = 'rv-meta';
-  const flags = [];
-  flags.push(item.counted ? `计入监考计次${item.weight ? '（权重 ' + item.weight + '）' : ''}` : '仅供复核（未计次）');
-  if (item.penalty) flags.push('处罚：' + proctorPenaltyText(item));
-  if (item.cleared) flags.push('已清除');
-  if (item.submitted) flags.push('已交卷');
-  if (!item.userExists) flags.push('账号已删除');
-  meta.textContent = `${item.examTitle || item.examId} · ${flags.join(' · ')}`;
-
-  const review = document.createElement('p');
-  review.className = 'rv-review' + (item.review ? '' : ' is-empty');
-  review.textContent = item.review
-    ? `${item.review.actor || '—'} 于 ${fmtTime(item.review.reviewedAt)} ${REVIEW_STATUS_TEXT[item.review.status] || item.review.status}：${item.review.note || ''}`
-    : '尚未复核';
-
-  const input = document.createElement('textarea');
-  input.className = 'rv-input';
-  input.rows = 2;
-  input.maxLength = 200;
-  input.placeholder = '复核依据（1～200 字；确认或排除时必填）';
-  input.setAttribute('aria-label', `${item.nickname || item.username || item.uid} · ${proctorKindLabel(item.kind)} 的复核依据`);
-  if (item.review?.note) input.value = item.review.note;
-
-  const error = document.createElement('p');
-  error.className = 'rv-error';
-  error.hidden = true;
-  error.setAttribute('role', 'alert');
-
-  const actions = document.createElement('div');
-  actions.className = 'rv-actions';
-  const action = (label, nextStatus, cls) => {
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = 'btn small ' + cls;
-    btn.textContent = label;
-    btn.addEventListener('click', () => submitProctorReview(item, nextStatus, input, error, actions));
-    return btn;
-  };
-  actions.append(
-    action('确认违规', 'confirmed', 'rv-confirm'),
-    action('排除误报', 'dismissed', 'rv-dismiss'),
-    action('恢复待复核', 'pending', 'btn-quiet'),
-  );
-
-  card.append(head, who, meta, review, input, error, actions);
-  return card;
-}
-
-async function submitProctorReview(item, nextStatus, input, error, actions) {
-  const note = input.value.trim();
-  if (nextStatus !== 'pending' && !note) {
-    error.textContent = '确认或排除需要填写复核依据（1～200 字）';
-    error.hidden = false;
-    input.focus();
-    return;
-  }
-  if (note.length > 200) {
-    error.textContent = '复核依据不能超过 200 字';
-    error.hidden = false;
-    return;
-  }
-  error.hidden = true;
-  const buttons = [...actions.querySelectorAll('button')];
-  for (const btn of buttons) btn.disabled = true;
-  try {
-    await api.adminProctorDecision({
-      examId: item.examId, uid: item.uid, kind: item.kind, at: item.at,
-      status: nextStatus, note,
-    });
-    say(nextStatus === 'pending' ? '已恢复为待复核'
-      : nextStatus === 'confirmed' ? '已确认违规并记录依据' : '已排除为误报', 'ok');
-    await loadProctorReview();
-  } catch (err) {
-    error.textContent = err.message || '保存失败';
-    error.hidden = false;
-    for (const btn of buttons) btn.disabled = false;
-  }
-}
-
-function bindProctorReview() {
-  const reload = () => loadProctorReview().catch(err => say(err.message || '加载复核队列失败', 'bad'));
-  $('proctorRefresh')?.addEventListener('click', () => {
-    loadProctorReview().then(() => say('复核队列已刷新', 'ok')).catch(err => say(err.message || '刷新失败', 'bad'));
-  });
-  for (const id of ['proctorExam', 'proctorKind', 'proctorStatus']) {
-    $(id)?.addEventListener('change', reload);
-  }
-  let timer = null;
-  $('proctorQuery')?.addEventListener('input', () => {
-    clearTimeout(timer);
-    timer = setTimeout(reload, 300);
-  });
-  $('proctorReset')?.addEventListener('click', () => {
-    for (const id of ['proctorExam', 'proctorKind', 'proctorStatus', 'proctorQuery']) {
-      const el = $(id);
-      if (el) el.value = '';
-    }
-    reload();
-  });
-}
-
-/* ================= 后台洞察：事件中心 / 数据大屏 / 题库质量 / 自动备份 ================= */
-
-/* ---------------- 事件中心 ---------------- */
-let adminEventsState = { items: [], unread: 0, total: 0, webhook: null };
-let evUnreadOnly = false;
-let dashDays = 14;
-let qualityState = null;
-let qualityPage = 0;
-const QUALITY_PAGE_SIZE = 50;
-let realtimeRefreshTimer = null;
-
-function levelLabel(level) { return level === 'critical' ? '严重' : level === 'warn' ? '提醒' : '信息'; }
-
-function paintEventBadge() {
-  const btn = $('adminEventBtn');
-  if (btn) btn.dataset.unread = String(adminEventsState.unread || 0);
-}
-
-function renderEvents() {
-  const box = $('evList');
-  if (!box) return;
-  const level = $('evLevel')?.value || '';
-  const items = adminEventsState.items.filter(e => (!level || e.level === level) && (!evUnreadOnly || !e.read));
-  const unreadBtn = $('evUnread');
-  if (unreadBtn) {
-    unreadBtn.setAttribute('aria-pressed', String(evUnreadOnly));
-    unreadBtn.classList.toggle('is-active', evUnreadOnly);
-  }
-  const status = $('evStatus');
-  if (status) {
-    const hook = adminEventsState.webhook;
-    status.textContent = `${adminEventsState.total} 条事件 · ${adminEventsState.unread} 条未读`
-      + (hook?.enabled ? ` · Webhook 已启用（${hook.format}，≥${hook.minLevel}）` : ' · 未配置 Webhook（PYEXAM_ADMIN_WEBHOOK_URL）');
-  }
-  if (!items.length) {
-    const empty = document.createElement('p');
-    empty.className = 'ev-empty';
-    empty.textContent = evUnreadOnly ? '没有未读事件' : '暂无事件';
-    box.replaceChildren(empty);
-    return;
-  }
-  box.replaceChildren(...items.map(event => {
-    const card = document.createElement('article');
-    card.className = 'ev-item is-' + event.level + (event.read ? ' is-read' : '');
-    card.dataset.id = event.id;
-    const dot = document.createElement('span');
-    dot.className = 'ev-dot';
-    dot.setAttribute('aria-hidden', 'true');
-    const main = document.createElement('div');
-    main.className = 'ev-main';
-    const top = document.createElement('div');
-    top.className = 'ev-top';
-    const title = document.createElement('strong');
-    title.className = 'ev-title';
-    title.textContent = event.title || '事件';
-    const tag = document.createElement('span');
-    tag.className = 'ev-level';
-    tag.textContent = levelLabel(event.level);
-    const time = document.createElement('time');
-    time.className = 'ev-time';
-    time.textContent = fmtTime(event.at);
-    time.dateTime = new Date(event.at).toISOString();
-    top.append(title, tag, time);
-    main.append(top);
-    if (event.detail) {
-      const detail = document.createElement('p');
-      detail.className = 'ev-detail';
-      detail.textContent = event.detail;
-      main.append(detail);
-    }
-    const meta = document.createElement('p');
-    meta.className = 'ev-meta';
-    meta.textContent = [event.type, event.scope ? '模块 ' + event.scope : ''].filter(Boolean).join(' · ');
-    main.append(meta);
-    card.append(dot, main);
-    if (event.view && canView(event.view)) {
-      const go = document.createElement('button');
-      go.type = 'button';
-      go.className = 'btn small ev-go';
-      go.textContent = '查看';
-      go.addEventListener('click', () => {
-        if (!event.read) markEventRead(event.id);
-        showView(event.view);
-      });
-      card.append(go);
-    }
-    if (!event.read) card.append(tinyBtn('标记已读', () => markEventRead(event.id), 'tiny ev-read'));
-    return card;
-  }));
-}
-
-async function markEventRead(id) {
-  try {
-    await api.adminEventsRead([id]);
-    const hit = adminEventsState.items.find(e => e.id === id);
-    if (hit && !hit.read) {
-      hit.read = true;
-      adminEventsState.unread = Math.max(0, adminEventsState.unread - 1);
-    }
-    paintEventBadge();
-    renderEvents();
-  } catch (err) {
-    say(err.message || '标记失败', 'bad');
-  }
-}
-
-async function loadEvents() {
-  const data = await api.adminEvents({ limit: 100 });
-  adminEventsState = {
-    items: data.items || [],
-    unread: data.unread || 0,
-    total: data.total || 0,
-    webhook: data.webhook || null,
-  };
-  paintEventBadge();
-  renderEvents();
-}
-
-/* ---------------- 数据大屏 ---------------- */
-async function loadDashboard() {
-  const data = await api.adminDashboard(dashDays);
-  const t = data.totals || {};
-  metrics('dash', [
-    ['区间提交', t.submissions ?? 0, 'all'],
-    ['通过率', (t.passRate ?? 0) + '%', 'ok'],
-    ['活跃用户', t.activeUsers ?? 0, 'active'],
-    ['新增用户', t.newUsers ?? 0, 'time'],
-    ['考试场次', t.exams ?? 0, 'time'],
-  ]);
-  const note = $('dashNote');
-  if (note) note.textContent = `近 ${data.days} 天：提交 ${t.submissions ?? 0} 次，通过率 ${t.passRate ?? 0}%，活跃用户 ${t.activeUsers ?? 0} 人`;
-  const rows = data.rows || [];
-  const chart = $('dashChart');
-  if (chart) {
-    const maxSub = Math.max(1, ...rows.map(r => r.submissions));
-    const maxActive = Math.max(1, ...rows.map(r => r.activeUsers));
-    chart.replaceChildren(...rows.map(r => {
-      const col = document.createElement('div');
-      col.className = 'dash-col';
-      col.title = `${r.date}：提交 ${r.submissions} · 通过 ${r.accepted} · 活跃 ${r.activeUsers}`;
-      const bar = document.createElement('div');
-      bar.className = 'dash-bar';
-      const sub = document.createElement('i');
-      sub.className = 'dash-sub';
-      sub.style.height = Math.max(r.submissions ? 3 : 0, (r.submissions / maxSub) * 100) + '%';
-      const ok = document.createElement('i');
-      ok.className = 'dash-ok';
-      ok.style.height = (r.accepted / maxSub) * 100 + '%';
-      const active = document.createElement('i');
-      active.className = 'dash-active';
-      active.style.bottom = (r.activeUsers / maxActive) * 100 + '%';
-      bar.append(sub, ok, active);
-      const label = document.createElement('span');
-      label.textContent = r.date.slice(5);
-      col.append(bar, label);
-      return col;
-    }));
-  }
-  const table = $('dashTable');
-  if (table) {
-    table.replaceChildren();
-    renderTable(table, ['日期', '提交', '通过', '通过率', '活跃用户', '新增用户', '考试'], [...rows].reverse().map(r => [
-      r.date, r.submissions, r.accepted, r.passRate + '%', r.activeUsers, r.newUsers, r.exams,
-    ]));
-  }
-}
-
-/* ---------------- 题库质量 ---------------- */
-async function loadQuality() {
-  qualityState = await api.adminQuality();
-  const s = qualityState.summary || {};
-  const topicSel = $('qualityTopic');
-  if (topicSel) {
-    const current = topicSel.value;
-    const topics = [...new Set(qualityState.rows.map(r => r.topic).filter(Boolean))].sort();
-    topicSel.replaceChildren(new Option('全部专题', ''), ...topics.map(t => new Option(t, t)));
-    if (topics.includes(current)) topicSel.value = current;
-  }
-  metrics('quality', [
-    ['题库总题数', s.total ?? 0, 'all'],
-    ['已作答', s.attempted ?? 0, 'active'],
-    ['偏难题', s.hard ?? 0, 'fail'],
-    ['偏易题', s.easy ?? 0, 'ok'],
-    ['无人作答', s.unattempted ?? 0, 'time'],
-  ]);
-  qualityPage = 0;
-  renderQuality();
-}
-
-function qualityFiltered() {
-  if (!qualityState) return [];
-  const key = ($('qualityFilter')?.value || '').trim().toLowerCase();
-  const topic = $('qualityTopic')?.value || '';
-  const status = $('qualityStatus')?.value || '';
-  const sort = $('qualitySort')?.value || 'attempts';
-  const rows = qualityState.rows.filter(r => (
-    (!topic || r.topic === topic)
-    && (!status || r.status === status)
-    && (!key || (r.code + ' ' + r.title).toLowerCase().includes(key))
-  ));
-  const sorters = {
-    attempts: (a, b) => b.attempts - a.attempts || b.accepted - a.accepted,
-    passAsc: (a, b) => a.passRate - b.passRate || b.attempts - a.attempts,
-    passDesc: (a, b) => b.passRate - a.passRate || b.attempts - a.attempts,
-    code: (a, b) => a.code.localeCompare(b.code),
-  };
-  return [...rows].sort(sorters[sort] || sorters.attempts);
-}
-
-function renderQuality() {
-  const box = $('qualityTable');
-  if (!box) return;
-  const rows = qualityFiltered();
-  const total = rows.length;
-  const pages = Math.max(1, Math.ceil(total / QUALITY_PAGE_SIZE));
-  if (qualityPage >= pages) qualityPage = pages - 1;
-  const pageRows = rows.slice(qualityPage * QUALITY_PAGE_SIZE, (qualityPage + 1) * QUALITY_PAGE_SIZE);
-  const count = $('qualityCount');
-  if (count) count.textContent = `显示 ${total} / ${qualityState?.rows.length || 0} 题`;
-  const statusLabels = { hard: '偏难', easy: '偏易', unattempted: '无人作答', normal: '正常' };
-
-  const cells = pageRows.map(r => {
-    const title = document.createElement('div');
-    title.className = 'qcell';
-    const code = document.createElement('span');
-    code.className = 'qcode';
-    code.textContent = r.code;
-    const name = document.createElement('span');
-    name.className = 'qname';
-    name.textContent = r.title;
-    title.append(code, name);
-
-    const rate = document.createElement('div');
-    rate.className = 'rate';
-    const track = document.createElement('span');
-    track.className = 'rate-track';
-    const fill = document.createElement('i');
-    fill.style.width = Math.round(r.passRate * 100) + '%';
-    track.append(fill);
-    const value = document.createElement('b');
-    value.textContent = Math.round(r.passRate * 100) + '%';
-    rate.append(track, value);
-
-    const tag = document.createElement('span');
-    tag.className = 'qstatus is-' + r.status;
-    tag.textContent = statusLabels[r.status] || r.status;
-    return [
-      title, r.topic || '—', r.level || '—',
-      r.attempts, `${r.solvedUsers} / ${r.learners}`, rate,
-      r.avgAttempts ? String(r.avgAttempts) : '—', tag,
-    ];
-  });
-
-  box.replaceChildren();
-  renderTable(box, ['题目', '专题', '难度', '提交', '通过 / 作答人数', '通过率', '通过者平均尝试', '状态'], cells);
-
-  const pagerEl = document.createElement('div');
-  pagerEl.className = 'rec-pages';
-  const prev = document.createElement('button');
-  prev.type = 'button';
-  prev.className = 'btn small';
-  prev.textContent = '上一页';
-  prev.disabled = qualityPage <= 0;
-  prev.addEventListener('click', () => { qualityPage -= 1; renderQuality(); });
-  const next = document.createElement('button');
-  next.type = 'button';
-  next.className = 'btn small';
-  next.textContent = '下一页';
-  next.disabled = qualityPage >= pages - 1;
-  next.addEventListener('click', () => { qualityPage += 1; renderQuality(); });
-  const label = document.createElement('span');
-  label.textContent = `第 ${qualityPage + 1} / ${pages} 页`;
-  pagerEl.append(prev, label, next);
-  box.append(pagerEl);
-}
-
-function exportQualityCsv() {
-  if (!qualityState) return;
-  const rows = qualityFiltered();
-  const esc = v => {
-    const s = String(v ?? '');
-    return /[",\r\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
-  };
-  /* 公式注入防护：题面/标题以 = + - @ 开头时前面补单引号 */
-  const safe = v => {
-    const s = String(v ?? '');
-    return /^[=+\-@]/.test(s) ? "'" + s : s;
-  };
-  const lines = [['题号', '标题', '专题', '难度', '已发布', '提交次数', '通过次数', '通过率%', '作答人数', '通过人数', '通过者平均尝试', '最近提交', '状态']];
-  for (const r of rows) {
-    lines.push([
-      r.code, r.title, r.topic, r.level, r.published ? '是' : '否',
-      r.attempts, r.accepted, Math.round(r.passRate * 100),
-      r.learners, r.solvedUsers, r.avgAttempts,
-      r.lastAt ? fmtTime(r.lastAt) : '', r.status,
-    ]);
-  }
-  const csv = '\ufeff' + lines.map(row => row.map(cell => esc(safe(cell))).join(',')).join('\r\n');
-  const stamp = new Date().toLocaleDateString('sv-SE');
-  downloadText(`题库质量-${stamp}.csv`, csv, 'text/csv;charset=utf-8');
-}
-
-/* ---------------- 自动备份 ---------------- */
-function fmtDuration(ms) {
-  if (!ms) return '—';
-  if (ms % 3600000 === 0) return ms / 3600000 + ' 小时';
-  if (ms % 60000 === 0) return ms / 60000 + ' 分钟';
-  return Math.round(ms / 1000) + ' 秒';
-}
-
-async function loadAutoBackups() {
-  const list = $('autoBackupList');
-  if (!list) return;
-  const data = await api.adminBackups();
-  const note = $('autoBackupNote');
-  if (note) note.textContent = `每 ${fmtDuration(data.intervalMs)} 检查一次 · 保留最近 ${data.keep} 份 · 当前 ${data.items.length} 份`;
-  const rows = (data.items || []).map(item => {
-    const dl = document.createElement('button');
-    dl.type = 'button';
-    dl.className = 'tiny';
-    dl.textContent = '下载';
-    dl.addEventListener('click', () => api.adminDownloadBackup(item.name).catch(err => say(err.message || '下载失败', 'bad')));
-    return [item.name, fmtTime(item.at), fmtBytes(item.size), dl];
-  });
-  list.replaceChildren();
-  if (!rows.length) {
-    const empty = document.createElement('p');
-    empty.className = 'note';
-    empty.textContent = '还没有自动备份，可点击「立即备份」生成第一份。';
-    list.append(empty);
-    return;
-  }
-  renderTable(list, ['文件', '生成时间', '大小', '操作'], rows);
-}
-
-/* ---------------- 实时事件与绑定 ---------------- */
-function scheduleRealtimeRefresh() {
-  if (!navigationReady) return;
-  if (['edit', 'import', 'publish', 'knowledge'].includes(currentView())) return;
-  clearTimeout(realtimeRefreshTimer);
-  realtimeRefreshTimer = setTimeout(() => {
-    if (!document.hidden) refresh({ automatic: true }).catch(() => null);
-  }, 2500);
-}
-
-function bindInsights() {
-  $('adminEventBtn')?.addEventListener('click', () => showView('events'));
-
-  $('evLevel')?.addEventListener('change', renderEvents);
-  $('evUnread')?.addEventListener('click', () => { evUnreadOnly = !evUnreadOnly; renderEvents(); });
-  $('evReadAll')?.addEventListener('click', async () => {
-    try {
-      await api.adminEventsRead();
-      adminEventsState.items.forEach(e => { e.read = true; });
-      adminEventsState.unread = 0;
-      paintEventBadge();
-      renderEvents();
-      say('已全部标记已读', 'ok');
-    } catch (err) {
-      say(err.message || '操作失败', 'bad');
-    }
-  });
-  $('evRefresh')?.addEventListener('click', () => {
-    loadEvents().then(() => say('事件已刷新', 'ok')).catch(err => say(err.message || '刷新失败', 'bad'));
-  });
-
-  for (const btn of document.querySelectorAll('[data-dash-days]')) {
-    btn.addEventListener('click', () => {
-      dashDays = Number(btn.dataset.dashDays) || 14;
-      for (const b of document.querySelectorAll('[data-dash-days]')) {
-        const on = b === btn;
-        b.classList.toggle('is-active', on);
-        b.setAttribute('aria-pressed', String(on));
-      }
-      loadDashboard().catch(err => say(err.message || '加载失败', 'bad'));
-    });
-  }
-
-  for (const id of ['qualityFilter', 'qualityStatus', 'qualitySort']) {
-    $(id)?.addEventListener(id === 'qualityFilter' ? 'input' : 'change', () => { qualityPage = 0; renderQuality(); });
-  }
-  $('qualityTopic')?.addEventListener('change', () => { qualityPage = 0; renderQuality(); });
-  $('qualityReset')?.addEventListener('click', () => {
-    if ($('qualityFilter')) $('qualityFilter').value = '';
-    if ($('qualityTopic')) $('qualityTopic').value = '';
-    if ($('qualityStatus')) $('qualityStatus').value = '';
-    if ($('qualitySort')) $('qualitySort').value = 'attempts';
-    qualityPage = 0;
-    renderQuality();
-  });
-  $('qualityExport')?.addEventListener('click', exportQualityCsv);
-
-  $('autoBackupRun')?.addEventListener('click', async () => {
-    const btn = $('autoBackupRun');
-    if (!btn || btn.disabled) return;
-    const label = btn.textContent;
-    btn.disabled = true;
-    btn.textContent = '备份中…';
-    try {
-      const r = await api.adminRunBackup();
-      say('已生成自动备份：' + (r.result?.name || ''), 'ok');
-      await loadAutoBackups();
-    } catch (err) {
-      say(err.message || '备份失败', 'bad');
-    } finally {
-      btn.disabled = false;
-      btn.textContent = label;
-    }
-  });
-
-  document.addEventListener('admin-event', evt => {
-    const event = evt?.detail;
-    if (!event) return;
-    adminEventsState.items.unshift(event);
-    if (adminEventsState.items.length > 200) adminEventsState.items.length = 200;
-    adminEventsState.total = Math.max(adminEventsState.total || 0, adminEventsState.items.length);
-    adminEventsState.unread = (adminEventsState.unread || 0) + 1;
-    paintEventBadge();
-    if (currentView() === 'events') renderEvents();
-    scheduleRealtimeRefresh();
-  });
-  bindProctorReview();
-}
+/* 反作弊复核、事件中心、数据大屏、题库质量、自动备份与定时任务
+ * 已拆分为 public/js/admin/*.js，由 main() 通过 ctx 注入公共能力后绑定。 */
 
 const lastUpdate = new Map();
 function paintSyncStatus() {
@@ -5794,6 +5345,21 @@ function paintSyncStatus() {
   $('reloadBtn').hidden = view === 'edit' || view === 'import' || view === 'watermark';
 }
 
+let eventsView = null;
+let dashboardView = null;
+let qualityView = null;
+let backupsView = null;
+let proctorView = null;
+
+/** 绑定拆分出去的各视图模块（事件中心 / 大屏 / 质量 / 备份 / 复核）。 */
+function bindInsights() {
+  eventsView?.bindEvents();
+  dashboardView?.bindDashboard();
+  qualityView?.bindQuality();
+  backupsView?.bindBackups();
+  proctorView?.bindProctorReview();
+}
+
 // Only fetch the visible view. Polls never reset an editor or an exam draft.
 async function refresh({ entering = false, automatic = false } = {}) {
   const key = currentView();
@@ -5802,12 +5368,15 @@ async function refresh({ entering = false, automatic = false } = {}) {
     submissions: loadSubmissions, questions: loadQuestions, exams: loadExams,
     assignments: loadAssignments, classes: loadClasses, audit: loadAudit,
     security: loadSecurity,
-    dashboard: loadDashboard, events: loadEvents, quality: loadQuality,
-    proctor: (entering || !loadedViews.has('proctor')) ? loadProctorReview : null,
-    system: async () => { await loadSystem(); await loadAutoBackups().catch(() => null); },
+    dashboard: () => dashboardView ? dashboardView.loadDashboard() : Promise.resolve(),
+    events: () => eventsView ? eventsView.loadEvents() : Promise.resolve(),
+    quality: () => qualityView ? qualityView.loadQuality() : Promise.resolve(),
+    proctor: (entering || !loadedViews.has('proctor')) ? () => proctorView ? proctorView.loadProctorReview() : Promise.resolve() : null,
+    scheduler: () => schedulerView ? schedulerView.loadTasks() : Promise.resolve(),
+    system: async () => { await loadSystem(); await backupsView?.loadAutoBackups().catch(() => null); },
     knowledge: () => knowledgeView.load(),
     edit: loadedViews.has('edit') ? null : initEditor,
-    publish: entering || !loadedViews.has('publish') ? syncPublishScope : null,
+    publish: entering || !loadedViews.has('publish') ? async () => { await syncPublishScope(); await loadTemplates(); } : null,
   };
   const load = loaders[key];
   if (entering) paintSyncStatus();
@@ -5935,6 +5504,17 @@ async function main() {
   });
 
   $('publishExamBtn').addEventListener('click', publishExam);
+  $('tplSelect')?.addEventListener('change', () => { syncTemplateButtons(); setTplStatus(''); });
+  $('tplApply')?.addEventListener('click', () => {
+    const id = $('tplSelect')?.value;
+    const tpl = templateItems.find(t => t.id === id);
+    if (!tpl) return;
+    applyTemplateToForm(tpl);
+    setTplStatus(`已套用模板「${tpl.name}」`);
+  });
+  $('tplSave')?.addEventListener('click', saveCurrentTemplate);
+  $('tplDelete')?.addEventListener('click', deleteSelectedTemplate);
+  $('scheduleExamBtn')?.addEventListener('click', scheduleExamPublish);
   $('importBtn').addEventListener('click', importQuestionsFromBox);
   $('importFormatBtn').addEventListener('click', fillImportSample);
   $('importPickFile').addEventListener('click', pickImportFile);
@@ -6956,7 +6536,17 @@ async function main() {
     };
   }
 
+  eventsView = createEvents({
+    api, $, say, fmtTime, tinyBtn, canView, showView, currentView, refresh,
+    isNavigationReady: () => navigationReady,
+  });
+  dashboardView = createDashboard({ api, $, say, metrics, renderTable });
+  qualityView = createQuality({ api, $, say, metrics, renderTable, downloadText, fmtTime });
+  backupsView = createBackups({ api, $, say, fmtTime, fmtBytes, renderTable });
+  proctorView = createProctorReview({ api, $, say, fmtTime, metrics });
+  schedulerView = createScheduler({ api, $, say, metrics, renderTable, tinyBtn, canWrite });
   bindInsights();
+  schedulerView.bindScheduler();
   applyAdminPermissions();
   /* 地址栏指向无权限的视图（收藏夹/分享链接）时，切回第一个可用视图 */
   if (adminPerms && !adminPerms.views.includes(currentView())) {
@@ -6965,7 +6555,7 @@ async function main() {
     showView(fallback, { scroll: false });
   }
   navigationReady = true;
-  loadEvents().catch(() => null);
+  eventsView?.loadEvents().catch(() => null);
   installNavigator(() => $('qPreview').hidden, () =>
     [...document.querySelectorAll('.nav-item[data-view]')].filter(btn => !btn.hidden)
       .map(btn => ['后台', btn.textContent.trim(), () => btn.click()]));

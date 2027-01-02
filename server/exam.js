@@ -418,6 +418,8 @@ async function startExamUnlocked({
     durationMs: unlimited ? 0 : span,
     createdBy: String(createdBy || ''),
     createdAt: now,
+    /* 乐观锁版本：每次修改考试（含名称/时间/题单）都会更新 */
+    updatedAt: now,
     answers: {},
   };
 

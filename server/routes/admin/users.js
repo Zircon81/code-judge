@@ -35,7 +35,52 @@ export function createAdminUsersRoutes($ctx) {
         }
       } catch { /* 班级表读不到时字段为空数组，不该影响用户列表 */ }
 
-      return sendJson(res, 200, users);
+      /* 服务端分页与检索（paged=1 或带 page 参数时）；默认仍返回完整数组兼容旧调用 */
+      const paged = url.searchParams.get('paged') === '1' || url.searchParams.has('page');
+      if (!paged) return sendJson(res, 200, users);
+
+      const qtext = (url.searchParams.get('q') || '').trim().toLowerCase();
+      const role = (url.searchParams.get('role') || '').trim();
+      const classId = (url.searchParams.get('classId') || '').trim();
+      const active = (url.searchParams.get('active') || '').trim();
+      const sort = (url.searchParams.get('sort') || 'createdAtDesc').trim();
+      const pageSize = Math.max(1, Math.min(100, Math.trunc(Number(url.searchParams.get('pageSize')) || 20)));
+      const page = Math.max(1, Math.trunc(Number(url.searchParams.get('page')) || 1));
+      const week = Date.now() - 7 * 86400000;
+
+      let filtered = users.filter(u => {
+        if (qtext && !`${u.nickname || ''} ${u.username || ''}`.toLowerCase().includes(qtext)) return false;
+        if (role && u.role !== role) return false;
+        if (classId === '-') {
+          if (u.role !== 'student' || (u.classes && u.classes.length)) return false;
+        } else if (classId && !(u.classes || []).some(c => c.id === classId)) return false;
+        if (active === 'week' && !(u.lastLoginAt >= week)) return false;
+        if (active === 'never' && u.lastLoginAt) return false;
+        return true;
+      });
+      const sorters = {
+        createdAtDesc: (a, b) => (b.createdAt || 0) - (a.createdAt || 0),
+        createdAt: (a, b) => (b.createdAt || 0) - (a.createdAt || 0),
+        lastLoginAt: (a, b) => (b.lastLoginAt || 0) - (a.lastLoginAt || 0),
+        username: (a, b) => String(a.username || '').localeCompare(String(b.username || '')),
+      };
+      filtered = filtered.slice().sort(sorters[sort] || sorters.createdAtDesc);
+      const total = filtered.length;
+      const totalPages = Math.max(1, Math.ceil(total / pageSize));
+      const safePage = Math.min(page, totalPages);
+      return sendJson(res, 200, {
+        items: filtered.slice((safePage - 1) * pageSize, safePage * pageSize),
+        total,
+        page: safePage,
+        pageSize,
+        totalPages,
+        summary: {
+          total: users.length,
+          students: users.filter(u => u.role === 'student').length,
+          week: users.filter(u => u.lastLoginAt >= week).length,
+          never: users.filter(u => !u.lastLoginAt).length,
+        },
+      });
     }
 
 

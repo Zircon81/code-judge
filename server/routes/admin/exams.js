@@ -36,10 +36,12 @@ export function createAdminExamRoutes($ctx) {
     // 修改考试：/api/admin/exams/:id
     if (action === 'exams' && parts[2] && !parts[3] && method === 'PATCH') {
       const body = await readBody(req);
-      const exam = await updateExam(parts[2], body);
+      /* 乐观锁：expectedUpdatedAt 是载入时的 updatedAt，不写入考试字段 */
+      const { expectedUpdatedAt, ...patch } = body || {};
+      const exam = await updateExam(parts[2], patch, undefined, expectedUpdatedAt);
       /* 只记「改了哪些字段名」，不记具体值 —— 值可能很长（题单数组） */
       audit(req, 'exam.update', exam?.title || parts[2],
-        `字段：${Object.keys(body || {}).join(', ') || '无'}`);
+        `字段：${Object.keys(patch).join(', ') || '无'}`);
       return sendJson(res, 200, exam);
     }
 

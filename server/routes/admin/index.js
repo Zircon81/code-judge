@@ -19,6 +19,7 @@ import { createAdminLocationRoutes } from './location.js';
 import { createAdminEventsRoutes } from './events.js';
 import { createAdminInsightsRoutes } from './insights.js';
 import { createAdminProctorReviewRoutes } from './proctor-review.js';
+import { createAdminSchedulerRoutes } from './scheduler.js';
 import { canAdmin, permissionsFor, roleLabelOf } from '../../admin-permissions.js';
 
 export function createAdminRoutes($ctx) {
@@ -35,6 +36,7 @@ export function createAdminRoutes($ctx) {
     createAdminEventsRoutes($ctx),
     createAdminInsightsRoutes($ctx),
     createAdminProctorReviewRoutes($ctx),
+    createAdminSchedulerRoutes($ctx),
     createAdminQuestionsRoutes($ctx),
     createAdminExamRoutes($ctx),
     createAdminLeaderboardRoutes($ctx),

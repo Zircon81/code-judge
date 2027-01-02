@@ -20,6 +20,12 @@ const indexHtml = read('public/index.html');
 const adminHtml = read('public/admin.html');
 const mainJs = read('public/js/main.js');
 const adminJs = read('public/js/admin.js');
+/* 后台按视图拆分到 public/js/admin/*.js：DOM id 与 API 方法检查需一并覆盖 */
+const adminJsAll = adminJs + '\n' + (() => {
+  const dir = path.join(ROOT, 'public/js/admin');
+  if (!fs.existsSync(dir)) return '';
+  return fs.readdirSync(dir).filter(name => name.endsWith('.js')).map(name => read('public/js/admin/' + name)).join('\n');
+})();
 const apiJs = read('public/js/api.js');
 const stateJs = read('public/js/state.js');
 
@@ -66,9 +72,9 @@ function idsCreatedIn(js) {
 
 // 2) admin.js 用到的 id 必须都在 admin.html 里
 {
-  const used = idsUsedIn(adminJs);
+  const used = idsUsedIn(adminJsAll);
   const defined = idsDefinedIn(adminHtml);
-  for (const id of idsCreatedIn(adminJs)) defined.add(id);
+  for (const id of idsCreatedIn(adminJsAll)) defined.add(id);
   const missing = [...used].filter(id => !defined.has(id));
   if (missing.length) problems.push('admin.html 缺少 id：' + missing.join(', '));
   else ok.push(`admin.js 引用的 ${used.size} 个 id 在 admin.html 中全部存在`);
@@ -77,7 +83,7 @@ function idsCreatedIn(js) {
 // 3) api.adminXxx 调用必须在 api.js 里导出
 {
   const used = new Set();
-  for (const m of adminJs.matchAll(/api\.([A-Za-z0-9_]+)\s*\(/g)) used.add(m[1]);
+  for (const m of adminJsAll.matchAll(/api\.([A-Za-z0-9_]+)\s*\(/g)) used.add(m[1]);
   const exported = exportedFns(apiJs);
   const missing = [...used].filter(fn => !exported.has(fn));
   if (missing.length) problems.push('api.js 未导出：' + missing.join(', '));

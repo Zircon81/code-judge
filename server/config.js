@@ -383,6 +383,19 @@ export const ADMIN_ALERTS = Object.freeze({
   autoBackupKeep: envInt('PYEXAM_AUTO_BACKUP_KEEP', 7, { min: 1, max: 60 }),
 });
 
+/* ---------------- 考试模板与定时任务 ---------------- */
+
+export const SCHEDULER = Object.freeze({
+  /** 是否启用后台定时任务调度（定时发布 / 定时收卷）。 */
+  enabled: envBool('PYEXAM_SCHEDULER_ENABLED', true),
+  /** 调度轮询间隔（毫秒）。 */
+  tickMs: envInt('PYEXAM_SCHEDULER_TICK_MS', 15 * SECOND, { min: 250, max: 10 * MINUTE }),
+  /** 任务历史保留条数（含待执行任务）。 */
+  keepHistory: envInt('PYEXAM_SCHEDULER_KEEP', 200, { min: 10, max: 2000 }),
+  /** 考试模板数量上限。 */
+  maxTemplates: envInt('PYEXAM_EXAM_TEMPLATE_MAX', 100, { min: 1, max: 500 }),
+});
+
 /* ---------------- 前端运行时参数 ---------------- */
 
 /**

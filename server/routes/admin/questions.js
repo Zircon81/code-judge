@@ -83,36 +83,84 @@ export function createAdminQuestionsRoutes($ctx) {
         }
       } catch { /* 同上 */ }
 
+      const items = list.map(q => {
+        const st = statsById.get(q.id) || { attempts: 0, solved: 0 };
+        return {
+          id: q.id,
+          topic: q.topic,
+          // 发布表单按专题分组显示，需要中文专题名
+          chapter: q.chapter || q.topic,
+          title: q.title,
+          level: q.level,
+          questionCode: questionCode(q.id),
+          questionType: /^\*\*题型\*\*：([^\r\n]{1,60})/.exec(q.description || '')?.[1] || '',
+          difficulty: q.difficulty,
+          score: q.score,
+          testCount: Array.isArray(q.tests) ? q.tests.length : 0,
+          // 缺这个字段的话，题库表的「状态」列拿到的永远是 undefined，
+          // 一律显示「已发布」，点了切换也看不出变化（其实已经写进去了）
+          published: q.published !== false,
+
+          /* 作答统计：没人做过时 attempts 为 0，前端显示「—」而不是 0% */
+          attempts: st.attempts,
+          solved: st.solved,
+          /* 通过率按「通过次数 / 提交次数」，没提交过时给 null */
+          passRate: st.attempts ? Math.round((st.solved / st.attempts) * 100) : null,
+
+          /* 被哪些作业/考试引用 */
+          refs: refById.get(q.id) || [],
+        };
+      });
+
+      /*
+       * 服务端分页与检索（paged=1 时启用）。
+       * 默认仍返回完整数组以兼容既有的组卷、编辑与人名映射调用；
+       * 题库列表页数据量大时走分页，避免每次拉全量 1260 题。
+       */
+      const paged = url.searchParams.get('paged') === '1' || url.searchParams.has('page');
+      if (!paged) {
+        return sendJson(res, 200, { examActive: mode.mode === 'exam', questions: items });
+      }
+      const qtext = (url.searchParams.get('q') || '').trim().toLowerCase();
+      const topic = (url.searchParams.get('topic') || '').trim();
+      const level = (url.searchParams.get('level') || '').trim();
+      const status = (url.searchParams.get('status') || '').trim();
+      const sort = (url.searchParams.get('sort') || 'code').trim();
+      const pageSize = Math.max(1, Math.min(100, Math.trunc(Number(url.searchParams.get('pageSize')) || 20)));
+      const page = Math.max(1, Math.trunc(Number(url.searchParams.get('page')) || 1));
+
+      let filtered = items.filter(item => (
+        (!topic || item.topic === topic)
+        && (!level || item.level === level)
+        && (!status || (status === 'published' ? item.published : !item.published))
+        && (!qtext || `${item.questionCode} ${item.title} ${item.topic} ${item.chapter} ${item.questionType}`.toLowerCase().includes(qtext))
+      ));
+      const sorters = {
+        code: (a, b) => String(a.questionCode).localeCompare(String(b.questionCode)),
+        title: (a, b) => String(a.title).localeCompare(String(b.title), 'zh'),
+        attempts: (a, b) => b.attempts - a.attempts || String(a.questionCode).localeCompare(String(b.questionCode)),
+        passRate: (a, b) => (b.passRate ?? -1) - (a.passRate ?? -1),
+        refs: (a, b) => (b.refs?.length || 0) - (a.refs?.length || 0),
+        difficulty: (a, b) => (Number(a.difficulty) || 0) - (Number(b.difficulty) || 0),
+      };
+      filtered = filtered.slice().sort(sorters[sort] || sorters.code);
+      const total = filtered.length;
+      const totalPages = Math.max(1, Math.ceil(total / pageSize));
+      const safePage = Math.min(page, totalPages);
+      const slice = filtered.slice((safePage - 1) * pageSize, safePage * pageSize);
       return sendJson(res, 200, {
         examActive: mode.mode === 'exam',
-        questions: list.map(q => {
-          const st = statsById.get(q.id) || { attempts: 0, solved: 0 };
-          return {
-            id: q.id,
-            topic: q.topic,
-            // 发布表单按专题分组显示，需要中文专题名
-            chapter: q.chapter || q.topic,
-            title: q.title,
-            level: q.level,
-            questionCode: questionCode(q.id),
-            questionType: /^\*\*题型\*\*：([^\r\n]{1,60})/.exec(q.description || '')?.[1] || '',
-            difficulty: q.difficulty,
-            score: q.score,
-            testCount: Array.isArray(q.tests) ? q.tests.length : 0,
-            // 缺这个字段的话，题库表的「状态」列拿到的永远是 undefined，
-            // 一律显示「已发布」，点了切换也看不出变化（其实已经写进去了）
-            published: q.published !== false,
-
-            /* 作答统计：没人做过时 attempts 为 0，前端显示「—」而不是 0% */
-            attempts: st.attempts,
-            solved: st.solved,
-            /* 通过率按「通过次数 / 提交次数」，没提交过时给 null */
-            passRate: st.attempts ? Math.round((st.solved / st.attempts) * 100) : null,
-
-            /* 被哪些作业/考试引用 */
-            refs: refById.get(q.id) || [],
-          };
-        }),
+        questions: slice,
+        total,
+        page: safePage,
+        pageSize,
+        totalPages,
+        summary: {
+          total: items.length,
+          published: items.filter(i => i.published).length,
+          draft: items.filter(i => !i.published).length,
+        },
+        topics: [...new Set(items.map(i => i.topic).filter(Boolean))].sort(),
       });
     }
 
@@ -173,10 +221,12 @@ export function createAdminQuestionsRoutes($ctx) {
     // 在线编辑题目：/api/admin/questions/:id
     if (action === 'questions' && parts[2] && method === 'PUT') {
       const body = await readBody(req);
-      const saved = await saveQuestion(parts[2], body);
+      /* 乐观锁：expectedVersion 是载入时的题目指纹，不写入题目字段 */
+      const { expectedVersion, ...patch } = body || {};
+      const saved = await saveQuestion(parts[2], patch, expectedVersion);
       /* 记改了哪些字段：题目内容可能很长，只留字段名 */
       audit(req, 'question.update', saved?.title || parts[2],
-        `字段：${Object.keys(body || {}).join(', ') || '无'}`);
+        `字段：${Object.keys(patch).join(', ') || '无'}`);
       return sendJson(res, 200, saved);
     }
 

@@ -925,6 +925,15 @@ pepper 丢失将导致全部口令无法验证。迁移环境时 `data/pepper.ke
 - **历史考试列表缺少 `questionIds` 空值保护（`server/exam.js`）**：旧数据缺 `questionIds` 时 `historyForUser` 直接读 `.length` 会抛错，导致「我的考试」列表 500。改为空值兜底。
 - **回归**：`check-draft-sync` 增加 stdin 跨地址恢复断言；`check-realtime` 验证送达才落标记与 `marksForUser`/`markReminded`；`check-assignment` 增加 PATCH classIds 收窄名单与拒绝失效名单；`check-assignment-remind` 增加前端回写服务端标记断言；`check-session-fixes` 增加上述接线断言；`check-csv-encoding`、`check-class-rate`、`check-admin-records`、`check-exam-admin`、`check-docs`、`check-harness` 通过；测试规模保持 259 个（core 87 / ui 142 / env 16 / diag 14），默认 245。
 
+**后台遗留项收尾：考试模板与定时任务、乐观锁、服务端分页、视图模块化（2027-01-02）**
+
+- **考试模板（2.73）**：新增 `server/exam-templates.js`：模板保存名称/标题/题单/时长/技术栈/应考人与班级/备注，落盘 `data/exam-templates.json`（原子写 + 写锁）；同名提交覆盖更新、题单去重、空名称与非法题单 400、数量上限 `PYEXAM_EXAM_TEMPLATE_MAX`。接口 `GET/POST /api/admin/templates`、`DELETE /api/admin/templates/:id`（权限域 exams；学生 403，监考员只读）。发布考试页新增模板栏：选择模板、套用（回填标题/时长/技术栈/题单/应考人/班级）、保存为模板、删除模板。
+- **定时任务与调度（2.73）**：新增 `server/exam-scheduler.js`、`server/routes/admin/scheduler.js`、`pyexam_scheduler` 配置组 `SCHEDULER`（`PYEXAM_SCHEDULER_ENABLED/TICK_MS/KEEP`）。`POST /api/admin/tasks` 支持 `publish`（到点自动创建并开考，可指定 `templateId` 展开为快照）与 `end`（到点自动收卷）；`GET /api/admin/tasks` 返回待执行与历史、汇总；`DELETE /api/admin/tasks/:id` 仅可取消待执行任务。服务端按 `tickMs` 轮询（启动先补跑错过的任务），任务落盘 `data/exam-tasks.json`，执行结果/失败原因写入历史并产生管理事件（`task.done` / `task.failed`）。发布页新增「定时发布」，后台新增「教学 → 定时任务」视图（指标卡、筛选、新建定时收卷、取消、错误展示）。
+- **乐观锁（2.74）**：`server/question-version.js` 新增整题指纹 `questionRevision()`；`saveQuestion` 支持幂等指纹/版本号/旧快照三种 `expectedVersion`，不一致返回 409 `CONFLICT`。管理员题目详情下发 `revision`，`PUT /api/admin/questions/:id` 与 `/validate` 保存均校验 `expectedVersion`；考试 PATCH 与验收发布修改校验 `expectedUpdatedAt`（新建考试写入 `updatedAt`）；安全策略快照含 `policy.revision`，`set-policy` 校验 `expectedPolicyRevision`。编辑题目/考试/策略的前端均携带版本字段，冲突时提示重新载入。
+- **服务端分页与检索（2.75）**：`GET /api/admin/questions?paged=1`（page/pageSize≤100/q/topic/level/status/sort → `{questions,total,page,pageSize,totalPages,summary,topics}`，不带 paged 保持原数组）；`GET /api/admin/users?paged=1`（q/role/classId/active/sort → `{items,total,page,pageSize,totalPages,summary}`）；`GET /api/admin/submissions?paged=1`（真实 total/totalPages，新增 `countSubmissions` 与 SQLite `count`）；提交记录视图切换为服务端分页并显示总条数。新增前端 API `adminQuestionsPaged` / `adminUsersPaged` 与分页参数。
+- **视图模块化（2.76）**：`public/js/admin/` 新增 `events.js`（事件中心与实时刷新）、`dashboard.js`（数据大屏）、`quality.js`（题库质量与导出）、`backups.js`（自动备份面板）、`proctor-review.js`（反作弊复核）、`scheduler.js`（定时任务），均由 `admin.js` 以 `ctx` 注入公共能力后实例化与绑定；`admin.js` 保留核心框架与其余既有视图，体积由约 256 KB 降至约 233 KB。
+- **回归**：新增 core `tools/check-exam-templates.js`（模板 CRUD/权限/任务校验与取消/真实调度发布与收卷/失败记录/接线）、`tools/check-admin-concurrency.js`（题目/考试/策略冲突 409 与接线）、`tools/check-admin-pagination.js`（题库/用户/提交/审计分页与兼容数组）；`check-admin-console` 与 `check-proctor-review` 改为同时检查拆分模块；`check-wiring2` 覆盖 `public/js/admin/*.js` 的 DOM id 与 API 调用；测试 271 个（core 99 / ui 142 / env 16 / diag 14），默认 257。
+
 **反作弊复核工作台（2027-01-02）**
 
 - **功能**：新增「教学 → 异常复核」视图与 `GET/POST /api/admin/proctor-review`。把各场考试（不含不限时自测卷）的监考异常线索 `exam.violations` 聚合为统一队列，支持按状态（待复核 / 确认违规 / 排除误报）、类型、考试与关键词筛选；每条线索显示考生、考试、是否计次与处罚（中文显示）、是否已交卷/已清除，并可填写 1–200 字复核依据后「确认违规 / 排除误报 / 恢复待复核」。复核结论落盘 `data/proctor-reviews.json`（原子写 + 写锁），不修改成绩与处罚（处置仍在监考面板）。
@@ -2735,18 +2744,18 @@ PYEXAM_DISABLE_DOCKER=1 npm start
 
 ### 16.1 用例分级
 
-`tools/` 下共 268 个 `check-*.js`，每个自带服务实例与无头浏览器，互不干扰。按改动影响面分为四级，登记表位于 `tools/test-tiers.mjs`：
+`tools/` 下共 271 个 `check-*.js`，每个自带服务实例与无头浏览器，互不干扰。按改动影响面分为四级，登记表位于 `tools/test-tiers.mjs`：
 
 | 级别 | 数量 | 适用场景 |
 |:--|--:|:--|
-| core | 96 | 判题、认证、沙箱、题库、组卷、考试状态、作业、班级、加密、编辑器接入、降级链、护栏自检、SQLite 后端、题版、班级学情、提交归档、增量备份、AI 工作台、外部 API 与个人 Key、智能检索与深度思考、路由契约、账号安全中心（IP 封禁/异常登录/会话漂移）、腾讯位置服务接入（IP 定位/地理编码/天气/静态地图/校区位置）、教学资料组织、评测批次归档、附件摘要、离线工作台静态数据、记住我会话与三端权限清单、客户端资源本地化与内置、面向对象建模检测（封装/继承/多态识别与建模要求核对）、文件操作专题（读写/定位/二进制/三语言答案）、考试在线监控（心跳/多端检测/接口鉴权）、会话与监考面板修复（名单 CSV/文件解析/接线断言）、统一配置（环境变量覆盖/非法值报错/前端注入/数据目录去重）、考试地理监控（IP 位置解析/校区偏离/跨城突变/位置分布地图）、2027 扩容专题（指针/结构体/链表/分治/异常生成器/字典树/正则文本）、编码与校验专题（进制/Base64/URL/校验码/游程与变长/UTF-8/莫斯/BCD）、2028 七大进阶专题（高精度/概率期望/矩阵/解析器/字符串匹配/树状数组线段树/网络流匹配）、后台权限与危险操作保护、管理事件中心、题库质量分析、数据大屏与自动备份、Windows 服务实例登记（启动核对退出码与降级）、反作弊复核工作台（异常线索聚合/复核结论/删除清理）。后端改动必执行 |
+| core | 99 | 判题、认证、沙箱、题库、组卷、考试状态、作业、班级、加密、编辑器接入、降级链、护栏自检、SQLite 后端、题版、班级学情、提交归档、增量备份、AI 工作台、外部 API 与个人 Key、智能检索与深度思考、路由契约、账号安全中心（IP 封禁/异常登录/会话漂移）、腾讯位置服务接入（IP 定位/地理编码/天气/静态地图/校区位置）、教学资料组织、评测批次归档、附件摘要、离线工作台静态数据、记住我会话与三端权限清单、客户端资源本地化与内置、面向对象建模检测（封装/继承/多态识别与建模要求核对）、文件操作专题（读写/定位/二进制/三语言答案）、考试在线监控（心跳/多端检测/接口鉴权）、会话与监考面板修复（名单 CSV/文件解析/接线断言）、统一配置（环境变量覆盖/非法值报错/前端注入/数据目录去重）、考试地理监控（IP 位置解析/校区偏离/跨城突变/位置分布地图）、2027 扩容专题（指针/结构体/链表/分治/异常生成器/字典树/正则文本）、编码与校验专题（进制/Base64/URL/校验码/游程与变长/UTF-8/莫斯/BCD）、2028 七大进阶专题（高精度/概率期望/矩阵/解析器/字符串匹配/树状数组线段树/网络流匹配）、后台权限与危险操作保护、管理事件中心、题库质量分析、数据大屏与自动备份、Windows 服务实例登记（启动核对退出码与降级）、反作弊复核工作台（异常线索聚合/复核结论/删除清理）、考试模板与定时任务（模板 CRUD/定时发布收卷/调度与历史）、后台乐观锁（题目/考试/策略冲突 409）、后台服务端分页检索（题库/用户/提交）。后端改动必执行 |
 | ui | 142 | 布局、配色、文案、页头页脚、历史面板、分栏拖动、编辑器高度、后台知识库视图、AI 看板 2.0、附件摘要界面、离线工作台、离线云同步、题库扩容端到端、专题分层导航与题库领域分组、监考实时面板（在线状态/多端提示/自动刷新）。前端改动必执行 |
 | env | 16 | 证书、启动脚本、Docker、语言探测、文档数字核对。更换机器或调整部署时执行 |
 | diag | 14 | 特定缺陷的一次性复现。默认跳过 |
 
-四个级别的条目合计 268（另有 verify-scenario-py / check-new-questions / audit-bank / check-bank-expansion 四个 .mjs 沿用同一分级，不计入 check-*.js 口径），与磁盘文件数一致，无跨级重复、无未登记脚本。`check-harness.js` 会静态检查两件事：core 脚本必须带机读结论（退出码、`node:assert` 或 FAIL 标记），以及每个脚本都登记在分级表里。
+四个级别的条目合计 271（另有 verify-scenario-py / check-new-questions / audit-bank / check-bank-expansion 四个 .mjs 沿用同一分级，不计入 check-*.js 口径），与磁盘文件数一致，无跨级重复、无未登记脚本。`check-harness.js` 会静态检查两件事：core 脚本必须带机读结论（退出码、`node:assert` 或 FAIL 标记），以及每个脚本都登记在分级表里。
 
-默认执行 core、ui、env 三级，共 254 个用例。全量执行约 50 至 60 分钟，默认三级约 25 分钟。
+默认执行 core、ui、env 三级，共 257 个用例。全量执行约 50 至 60 分钟，默认三级约 25 分钟。
 
 ### 16.2 运行方式
 
@@ -2920,6 +2929,10 @@ spanOffset 与 cbOffset 相差 1000px        位置错误
 | `PYEXAM_ADMIN_EVENT_KEEP` | `500` | 管理事件中心保留条数（20–5000） |
 | `PYEXAM_AUTO_BACKUP_INTERVAL_MS` | `86400000` | 自动备份检查间隔（毫秒，默认每天，最小 1 小时） |
 | `PYEXAM_AUTO_BACKUP_KEEP` | `7` | 自动备份保留份数（1–60） |
+| `PYEXAM_SCHEDULER_ENABLED` | `true` | 是否启用考试定时任务调度（定时发布 / 定时收卷） |
+| `PYEXAM_SCHEDULER_TICK_MS` | `15000` | 调度轮询间隔（毫秒，250–600000） |
+| `PYEXAM_SCHEDULER_KEEP` | `200` | 任务历史保留条数（10–2000，待执行任务不裁剪） |
+| `PYEXAM_EXAM_TEMPLATE_MAX` | `100` | 考试模板数量上限（1–500） |
 | `PYEXAM_CLIENT_RUN_TIMEOUT_MS` / `PYEXAM_CLIENT_AUTOSAVE_MS` | `4000` / `600` | 浏览器内执行时限、草稿自动保存间隔（毫秒） |
 | `PYEXAM_CAMPUS_WEATHER_TTL_MS` | `600000` | 校区天气缓存时间（毫秒） |
 | `PYEXAM_FILE_COUNT` / `PYEXAM_FILE_BYTES` / `PYEXAM_FILE_BASE64_BYTES` | `3` / `6291456` / `8388608` | 对话附件数量与大小限制 |

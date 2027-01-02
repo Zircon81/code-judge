@@ -133,6 +133,7 @@ function policyForClient(effective, stored) {
   return {
     strictness: effective.strictness,
     label: effective.label,
+    revision: Number(stored?.updatedAt) || 0,
     overrides: stored && typeof stored.overrides === 'object' ? stored.overrides : {},
     effective: {
       challengeScore: effective.challengeScore,
@@ -1242,13 +1243,18 @@ export async function lookupIpForAdmin(rawIp) {
 }
 
 /** 管理员手动处置：封禁/解封 IP、加白/移除白名单、锁定/解锁账号、清空事件。 */
-export async function applyAction({ action = '', ip: rawIp = '', userId = '', username = '', minutes, reason = '', strictness = '', overrides = null } = {}) {
+export async function applyAction({ action = '', ip: rawIp = '', userId = '', username = '', minutes, reason = '', strictness = '', overrides = null, expectedPolicyRevision } = {}) {
   const act = String(action || '');
   const now = Date.now();
   const text = String(reason || '').trim().slice(0, 120);
 
   return mutate(state => {
     if (act === 'set-policy') {
+      /* 乐观锁：前端载入策略时的 revision 与服务端不一致说明他人已改过策略 */
+      if (expectedPolicyRevision !== undefined && expectedPolicyRevision !== null
+        && Number(expectedPolicyRevision) !== (Number(state.policy?.updatedAt) || 0)) {
+        throw Object.assign(new Error('安全策略已被其他管理员修改，请刷新后再保存'), { status: 409, code: 'CONFLICT' });
+      }
       const nextStrictness = String(strictness || '').trim();
       if (!POLICY_LEVELS.includes(nextStrictness)) {
         throw Object.assign(new Error('严格程度只能是 loose / standard / strict / custom'), { status: 400 });
@@ -1262,7 +1268,7 @@ export async function applyAction({ action = '', ip: rawIp = '', userId = '', us
           throw Object.assign(new Error('锁定阈值必须高于挑战阈值'), { status: 400 });
         }
       }
-      state.policy = { strictness: nextStrictness, overrides: nextStrictness === 'custom' ? cleaned : {} };
+      state.policy = { strictness: nextStrictness, overrides: nextStrictness === 'custom' ? cleaned : {}, updatedAt: now };
       const next = effectivePolicy(state);
       const desc = next.label + '（挑战 ' + next.challengeScore + ' / 锁定 ' + next.lockScore
         + ' / 权重 ×' + next.weightScale + ' / IP 失败 ' + next.ipFailThreshold

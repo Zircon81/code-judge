@@ -11,6 +11,9 @@ const AUDIT_LABELS = {
   'user.bulkRole': '批量改角色',
   'user.bulkDelete': '批量删用户',
   'user.kickSession': '下线设备',
+  'admin.forbidden': '越权访问被拦截',
+  'proctor.review': '复核异常线索',
+  'events.clear': '清空事件中心',
   'security.ip.ban': '封禁 IP',
   'security.ip.unban': '解封 IP',
   'security.ip.whitelist': 'IP 加入白名单',
@@ -44,6 +47,10 @@ const AUDIT_LABELS = {
   'exam.delete': '删考试',
   'exam.rejudge': '重判成绩',
   'exam.ai.anomaly': 'AI 考试异常分析',
+  'template.save': '保存考试模板',
+  'template.delete': '删除考试模板',
+  'task.create': '新建定时任务',
+  'task.cancel': '取消定时任务',
 
   /* 班级 */
   'class.create': '新建班级',
@@ -62,6 +69,7 @@ const AUDIT_LABELS = {
 
   /* 系统 */
   'data.backup': '备份数据',
+  'data.backup.auto': '自动备份',
   'data.restore.verify': '校验备份',
   'data.restore.apply': '在线恢复',
   'watermark.resolve': '水印反查',

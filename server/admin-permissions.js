@@ -77,6 +77,8 @@ const ACTION_SCOPES = Object.freeze({
   quality: 'questions',
 
   exams: 'exams',
+  templates: 'exams',
+  tasks: 'exams',
   'judge-jobs': 'exams',
   'proctor-review': 'exams',
 
@@ -122,6 +124,7 @@ export const VIEW_SCOPES = Object.freeze({
   publish: 'exams',
   exams: 'exams',
   proctor: 'exams',
+  scheduler: 'exams',
   assignments: 'classes',
   classes: 'classes',
   users: 'users',

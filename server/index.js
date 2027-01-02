@@ -19,6 +19,8 @@ import { sourceMatches } from './source-match.js';
 import { auditLabel } from '../public/js/audit-labels.js';
 import { roleLabelOf } from './admin-permissions.js';
 import { startAutoBackup } from './auto-backup.js';
+import { startScheduler } from './exam-scheduler.js';
+import { recordAdminEvent } from './admin-events.js';
 import { internalId, questionCode } from '../public/js/question-codes.js';
 import { registerInstance } from './windows-instance.js';
 import { ensureCertificate, PFX_PASSPHRASE } from './cert.js';
@@ -109,7 +111,7 @@ async function readJudgeStatus() {
   };
 }
 import {
-  loadQuestions, findQuestion, addSubmission, listSubmissions, exportSubmissions, initializeSubmissionStorage,
+  loadQuestions, findQuestion, addSubmission, listSubmissions, countSubmissions, exportSubmissions, initializeSubmissionStorage,
   getSubmission, deleteSubmission, packCode, stats, exportSubmissionsSealed, readSubmissions,
   getSolution, buildQuestionEdit, saveQuestion, saveSolution, publishValidatedQuestions, listMistakes, heatmapForUser,
   importQuestions,  recordPerf, percentileOf,  questionStats,
@@ -674,6 +676,7 @@ async function handleApi(req, res, url) {
       listReviews,
       listSessions,
       listSubmissions,
+      countSubmissions,
       listUsers,
       loadDrafts,
       loadQuestions,
@@ -1025,7 +1028,7 @@ async function onRequest(req, res) {
     if (!res.headersSent) {
       sendJson(res, status, {
         error: status === 500 ? '服务器内部错误' : err.message,
-        ...(['PASSWORD_RESET_REQUIRED', 'JUDGE_QUEUE_TIMEOUT', 'ADMIN_CONFIRM_REQUIRED', 'ADMIN_CONFIRM_INVALID', 'ADMIN_FORBIDDEN'].includes(err.code)
+        ...(['PASSWORD_RESET_REQUIRED', 'JUDGE_QUEUE_TIMEOUT', 'ADMIN_CONFIRM_REQUIRED', 'ADMIN_CONFIRM_INVALID', 'ADMIN_FORBIDDEN', 'CONFLICT'].includes(err.code)
           ? { code: err.code } : {}),
         ...(err.danger ? { danger: err.danger } : {}),
       });
@@ -1271,6 +1274,9 @@ server.listen(PORT, HOST, async () => {
    */
   /* 自动备份：启动 1 分钟后首次检查（已有新备份则跳过），之后按配置间隔轮询 */
   startAutoBackup();
+
+  /* 考试定时任务：到点自动发布 / 收卷，并把结果写入任务历史与事件中心 */
+  startScheduler({ startExam, endExam, expandExamAudience, recordEvent: recordAdminEvent });
 
   startReminderLoop({
     /*

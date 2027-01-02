@@ -2,6 +2,8 @@
  * 由 server/index.js 的 handleApi 按领域拆分而来。
  * 路由匹配顺序、错误文案、状态码与响应封装保持与拆分前一致；共享依赖经 $ctx 注入。
  */
+import { questionRevision } from '../question-version.js';
+
 export function createQuestionRoutes($ctx) {
   const { internalId, listReviews, reviewReasons, saveReviewReason, listFavorites, toggleFavorite, loadQuestions, findQuestion, stats, getSolution, listMistakes, heatmapForUser, questionStats, fingerprint, embedWatermark, traceView, getMode, isExamActiveFor, questionsForExam, sendJson, readBody } = $ctx;
   return async function questionRoutes(req, res, url, parts, route, method, action) {
@@ -37,7 +39,7 @@ export function createQuestionRoutes($ctx) {
 
     const screenCode = fingerprint('screen:'+req.user.id);
     const scrub = q => {
-      if (isAdmin) return {...q,screenCode};
+      if (isAdmin) return {...q,screenCode,revision:questionRevision(q)};
 
       const { tests, hint, hints, ...question } = q;
       const sample = typeof q.sampleInput === 'string' && typeof q.sampleOutput === 'string'

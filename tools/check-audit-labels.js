@@ -25,13 +25,22 @@ const out = {};
 try {
   const server = serverSources().join('\n');
 
-  /* 静态 action */
+  /* 静态 action（含安全模块里 auditOnce('...') 的封装写法） */
   const actions = new Set();
   for (const m of server.matchAll(/audit\(req,\s*'([^']+)'/g)) actions.add(m[1]);
+  for (const m of server.matchAll(/auditOnce\(\s*'([^']+)'/g)) actions.add(m[1]);
 
-  /* 动态拼接的（三元表达式选出来的），手工点名 */
-  const dynamic = ['class.addMembers', 'class.removeMembers', 'ai.quota.configure', 'ai.quota.reset'];
+  /* 动态拼接的（三元表达式 / 前缀拼接选出来的），手工点名 */
+  const dynamic = [
+    'class.addMembers', 'class.removeMembers', 'ai.quota.configure', 'ai.quota.reset',
+    'security.policy.set', 'security.ip.ban', 'security.ip.unban',
+    'security.ip.whitelist', 'security.ip.unwhitelist',
+    'security.user.lock', 'security.user.unlock', 'security.events.clear',
+    'security.automationDetected', 'security.environmentBlocked',
+  ];
   for (const a of dynamic) actions.add(a);
+  /* security.js 里 `'security.' + result.action` 的前缀表达式会扫出 `security.`，不是真实动作 */
+  for (const a of [...actions]) if (a.endsWith('.')) actions.delete(a);
 
   const admin = fs.readFileSync('public/js/audit-labels.js', 'utf8');
   const table = admin.match(/const AUDIT_LABELS = \{([\s\S]*?)\};/)[1];

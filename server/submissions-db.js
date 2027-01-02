@@ -105,6 +105,22 @@ export function openSubmissionsDb(DatabaseSync, dataDir, legacyPath) {
         return withCode ? rows.map(decode)
           : rows.map(row => ({ ...JSON.parse(row.details), hasCode: Boolean(row.has_code) }));
       },
+      /** 统计符合条件的提交数（与 read 同一组筛选条件）。 */
+      count({ userId, userIds, questionId, scope, result, since, until } = {}) {
+        const where = [];
+        const values = [];
+        const filter = (clause, value) => { where.push(clause); values.push(value); };
+        if (userId) filter('user_id = ?', userId);
+        if (userIds?.length === 0) return 0;
+        if (userIds) filter('user_id IN (SELECT value FROM json_each(?))', JSON.stringify(userIds));
+        if (questionId) filter('question_id = ?', questionId);
+        if (scope) filter('scope = ?', scope);
+        if (result === 'all' || result === 'fail') filter('passed_all = ?', result === 'all' ? 1 : 0);
+        if (since !== undefined) filter('ts >= ?', since);
+        if (until !== undefined) filter('ts < ?', until);
+        const row = db.prepare(`SELECT COUNT(*) AS n FROM submissions ${where.length ? 'WHERE ' + where.join(' AND ') : ''}`).get(...values);
+        return Number(row?.n) || 0;
+      },
       /**
        * 原样导出全部记录（code 保持落盘时的形态，不解密）。
        *

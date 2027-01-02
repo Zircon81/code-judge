@@ -166,9 +166,11 @@ try {
   assert.ok(html.includes('data-view="proctor"') && html.includes('id="proctorList"')
     && html.includes('id="proctorStatus"'));
   const adminJs = read('public/js/admin.js');
-  assert.ok(adminJs.includes('loadProctorReview') && adminJs.includes('renderProctorReview') && adminJs.includes('submitProctorReview'));
+  const proctorView = read('public/js/admin/proctor-review.js');
+  assert.ok(proctorView.includes('loadProctorReview') && proctorView.includes('renderProctorReview') && proctorView.includes('submitProctorReview'));
+  assert.ok(proctorView.includes('VIOLATION_LABEL'), '线索类型应使用监考事件中文标签');
   assert.ok(adminJs.includes("proctor: ['教学', '异常复核'"), '页面头元信息应包含异常复核');
-  assert.ok(adminJs.includes('VIOLATION_LABEL'), '线索类型应使用监考事件中文标签');
+  assert.ok(adminJs.includes('createProctorReview') && adminJs.includes('proctorView'), 'admin.js 应接入拆分后的复核视图模块');
   const apiJs = read('public/js/api.js');
   assert.ok(apiJs.includes('adminProctorReview') && apiJs.includes('adminProctorDecision'));
   assert.ok(read('public/css/admin.css').includes('.rv-item') && read('public/css/admin.css').includes('.rv-confirm'));

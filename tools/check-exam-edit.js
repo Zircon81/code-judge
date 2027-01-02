@@ -22,22 +22,19 @@ const PASS = 'test-admin-pass';
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 function client() {
-  let cookie = '';
+  /* 会话已改为 Bearer 令牌（Cookie 仅兼容旧客户端），从登录/注册响应里记下 token */
+  let token = '';
   return async (pathname, { method = 'GET', body } = {}) => {
     const headers = {};
-    if (cookie) headers.Cookie = cookie;
+    if (token) headers.Authorization = 'Bearer ' + token;
     if (body !== undefined) headers['Content-Type'] = 'application/json';
     const res = await fetch(BASE + pathname, {
       method, headers,
       body: body === undefined ? undefined : JSON.stringify(body),
     });
-    const sc = res.headers.getSetCookie ? res.headers.getSetCookie() : [];
-    for (const c of sc) {
-      const kv = c.split(';')[0];
-      if (kv.startsWith('pyexam_session=')) cookie = kv;
-    }
     let data = null;
     try { data = await res.json(); } catch { data = null; }
+    if (data?.token) token = data.token;
     return { status: res.status, data };
   };
 }

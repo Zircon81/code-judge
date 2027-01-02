@@ -272,6 +272,26 @@ export function adminProctorDecision(body) {
   return request('/admin/proctor-review', { method: 'POST', body, timeoutMs: 10000 });
 }
 
+/** 考试模板与定时任务 */
+export function adminTemplates() {
+  return request('/admin/templates', { timeoutMs: 8000 });
+}
+export function adminSaveTemplate(body) {
+  return request('/admin/templates', { method: 'POST', body, timeoutMs: 8000 });
+}
+export function adminDeleteTemplate(id) {
+  return request('/admin/templates/' + encodeURIComponent(id), { method: 'DELETE', timeoutMs: 6000 });
+}
+export function adminTasks(limit = 100) {
+  return request('/admin/tasks?limit=' + encodeURIComponent(String(limit)), { timeoutMs: 8000 });
+}
+export function adminCreateTask(body) {
+  return request('/admin/tasks', { method: 'POST', body, timeoutMs: 8000 });
+}
+export function adminCancelTask(id) {
+  return request('/admin/tasks/' + encodeURIComponent(id), { method: 'DELETE', timeoutMs: 6000 });
+}
+
 /** 题库质量分析、数据驾驶舱与自动备份 */
 export function adminQuality() {
   return request('/admin/quality', { timeoutMs: 30000 });
@@ -866,9 +886,37 @@ export function adminSubmissions(limit = 50) {
   */
 export function adminSubmissionsFiltered({
   limit = 50, offset = 0, scope = '', userId = '', user = '', questionId = '', result = '', since = '', until = '',
+  paged = false, page = 1,
 } = {}) {
   const query = new URLSearchParams({ limit, offset, scope, userId, user, questionId, result, since, until });
+  if (paged) { query.set('paged', '1'); query.set('page', page); }
   return request('/admin/submissions?' + query, { timeoutMs: 8000 });
+}
+
+/** 题库分页检索（服务端筛选 / 排序 / 分页）。 */
+export function adminQuestionsPaged({
+  page = 1, pageSize = 20, q = '', topic = '', level = '', status = '', sort = 'code',
+} = {}) {
+  const query = new URLSearchParams({ paged: '1', page, pageSize });
+  if (q) query.set('q', q);
+  if (topic) query.set('topic', topic);
+  if (level) query.set('level', level);
+  if (status) query.set('status', status);
+  if (sort) query.set('sort', sort);
+  return request('/admin/questions?' + query, { timeoutMs: 10000 });
+}
+
+/** 用户分页检索（服务端筛选 / 排序 / 分页）。 */
+export function adminUsersPaged({
+  page = 1, pageSize = 20, q = '', role = '', classId = '', active = '', sort = 'createdAtDesc',
+} = {}) {
+  const query = new URLSearchParams({ paged: '1', page, pageSize });
+  if (q) query.set('q', q);
+  if (role) query.set('role', role);
+  if (classId) query.set('classId', classId);
+  if (active) query.set('active', active);
+  if (sort) query.set('sort', sort);
+  return request('/admin/users?' + query, { timeoutMs: 10000 });
 }
 
 /**

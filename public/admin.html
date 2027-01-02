@@ -90,6 +90,7 @@
     <button type="button" class="nav-item" data-view="publish">发布考试</button>
     <button type="button" class="nav-item" data-view="exams">考试记录</button>
     <button type="button" class="nav-item" data-view="proctor">异常复核</button>
+    <button type="button" class="nav-item" data-view="scheduler">定时任务</button>
     <button type="button" class="nav-item" data-view="assignments">作业</button>
     <button type="button" class="nav-item" data-view="classes">班级</button>
 
@@ -184,6 +185,41 @@
     </div>
     <p class="note" id="proctorNote">复核结论只记录判定与依据，不会自动修改成绩或撤销处罚；需要处置请到「考试记录」打开对应场次的监考面板。</p>
     <div id="proctorList" class="rv-list" aria-live="polite"></div>
+  </section>
+
+  <section class="card records" data-view="scheduler" hidden>
+    <div class="card-head">
+      <div><strong>定时任务</strong><p class="note">到点自动发布考试或自动收卷；执行结果与失败原因保留在历史里。</p></div>
+      <button id="taskRefresh" class="btn small" type="button">刷新</button>
+    </div>
+    <div class="rec-metrics" id="taskMetrics"></div>
+    <div class="task-create">
+      <h3 class="author-label">新建定时收卷</h3>
+      <div class="filter-bar">
+        <select id="taskExam" class="filter-input filter-select" aria-label="选择考试"><option value="">选择要收卷的考试…</option></select>
+        <input id="taskAt" class="filter-input" type="datetime-local" aria-label="收卷时间">
+        <button id="taskCreateEnd" class="btn small" type="button">定时收卷</button>
+        <span id="taskCreateStatus" class="note" role="status"></span>
+      </div>
+      <p class="note">定时发布请在「发布考试」页填写考试安排后点击「定时发布」。</p>
+    </div>
+    <div class="filter-bar">
+      <select id="taskStatus" class="filter-input filter-select" aria-label="按状态筛选">
+        <option value="">全部状态</option>
+        <option value="pending">待执行</option>
+        <option value="done">已完成</option>
+        <option value="failed">已失败</option>
+        <option value="cancelled">已取消</option>
+      </select>
+      <select id="taskKind" class="filter-input filter-select" aria-label="按类型筛选">
+        <option value="">全部类型</option>
+        <option value="publish">定时发布</option>
+        <option value="end">定时收卷</option>
+      </select>
+      <button id="taskReset" class="btn small" type="button">重置</button>
+      <span class="filter-count" id="taskCount" aria-live="polite"></span>
+    </div>
+    <div id="taskTable" class="table-wrap"></div>
   </section>
 
   <section class="card records" data-view="quality" hidden>
@@ -1022,6 +1058,14 @@
     </div>
 
     <div class="author-stats" id="publishMetrics"></div>
+    <div class="tpl-bar" role="group" aria-label="考试模板">
+      <label for="tplSelect">考试模板</label>
+      <select id="tplSelect" class="filter-input filter-select" aria-label="选择考试模板"><option value="">不使用模板</option></select>
+      <button id="tplApply" class="btn small" type="button">套用</button>
+      <button id="tplSave" class="btn small" type="button">保存为模板</button>
+      <button id="tplDelete" class="btn small btn-danger" type="button">删除模板</button>
+      <span id="tplStatus" class="note" role="status"></span>
+    </div>
     <h3 class="author-label">考试安排</h3>
     <div class="exam-form">
       <div class="field">
@@ -1102,6 +1146,12 @@
       <button id="scopeAllBtn" class="btn" type="button">全选</button>
       <button id="scopeNoneBtn" class="btn" type="button">清空</button>
       <span id="publishStatus" class="status" role="status" hidden></span>
+    </div>
+    <div class="exam-schedule-row">
+      <label class="note" for="newExamScheduleAt">定时发布（到点由服务端自动创建并开考；留空则立即发布）</label>
+      <input id="newExamScheduleAt" type="datetime-local" class="filter-input" aria-label="定时发布时间">
+      <button id="scheduleExamBtn" class="btn small" type="button">定时发布</button>
+      <span id="scheduleStatus" class="status" role="status" hidden></span>
     </div>
   </section>
 
