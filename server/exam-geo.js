@@ -1,26 +1,34 @@
 /**
- * 考试地理位置监控与反作弊（基于腾讯位置服务）。
+ * 考试地理位置监控与反作弊（腾讯位置服务 + 考生设备精确定位）。
  *
  * 能力：
  *   - IP 定位缓存：学生心跳携带的来源 IP 经腾讯位置服务解析为省市区/坐标；
  *     相同 IP 在缓存期内只请求一次，失败结果短缓存；本机/内网地址不请求外网。
- *   - 风险与处置判定（支持多校区，按最近的启用校区计算）：
- *       · outside-campus：距最近校区超过该校区允许范围（米）；
- *       · geo-jump：同一考生在考试期间 IP 位置跨城突变且距离超过阈值；
+ *   - 设备精确定位：考生端在考试期间经浏览器 Geolocation 上报高精度坐标与误差半径
+ *     （仅在考试心跳中携带），服务端优先采用并按误差范围做保守判定：
+ *       · 仅当「超出边界的距离 - 定位误差」仍超过阈值时才警告 / 自动交卷；
+ *       · 定位误差过大时不做超距处置，避免在房间内被误判；
+ *       · 未获得设备定位时回退到 IP 定位（原有行为）。
+ *   - 边界形状：圆形（半径）、矩形（宽 × 深 + 旋转）、多边形（顶点）、
+ *     建筑物（建筑轮廓，支持名称）；非圆形边界的警告 / 交卷距离按「超出边界」计算。
+ *   - 风险与处置判定（支持多校区，按最近 / 所在的启用校区计算）：
+ *       · outside-campus：超出最近校区允许范围 / 边界；
+ *       · geo-jump：同一考生在考试期间位置跨区突变且距离超过阈值；
  *       · multi-location：同一账号多个在线设备来自相距较远的城市；
- *       · enforcement：超过警告距离 → warn（提醒考生并记录）；超过直接交卷距离 → submit（立即强制交卷）。
+ *       · enforcement：超过警告距离 → warn；超过直接交卷距离 → submit。
  *   - 监考汇总地图：把全部启用校区与考生位置合并为一张腾讯静态图（2 倍高清、markers 多标记），
  *     仅管理员接口返回，不下发到学生端。
  *
- * 隐私边界：只使用服务端看到的请求来源 IP 与管理员主动配置的校区地址；
- * 不调用浏览器定位、不采集设备 GPS、不落盘精确坐标历史（仅内存缓存）。
+ * 隐私边界：服务端只使用管理员配置的校区边界、来源 IP 与考生在考试期间主动上报的
+ * 设备定位（不读取输入内容、不保存精确坐标历史，仅内存中保留最近状态）；定位数据不写入日志与导出。
  */
 import net from 'node:net';
 import { createGate } from './gate.js';
 import { EXAM_GEO } from './config.js';
 import { ipLocation, mapStatus, staticMapDataUrl } from './tencent-map.js';
 import {
-  readCampus, readActiveCampuses, effectiveRadiusM, effectiveWarnM, effectiveSubmitM,
+  readCampus, readActiveCampuses, effectiveRadiusM, effectiveWarnM, effectiveSubmitM, boundaryLabelOf,
+  isPolygonBoundary,
 } from './campus-location.js';
 
 const ipCache = new Map();
@@ -29,6 +37,7 @@ const watchers = new Map();
 const geoGate = createGate(EXAM_GEO.warmConcurrency);
 
 const EARTH_RADIUS_KM = 6371;
+const METERS_PER_DEG = 111320;
 
 function normalizeIp(value) {
   let ip = String(value ?? '').trim();
@@ -163,36 +172,202 @@ function watcherKey(examId, uid) {
   return `${String(examId || '')}:${String(uid || '')}`;
 }
 
-/** 距最近启用校区的判定：距离、允许范围、警告距离、直接交卷距离与处置级别。 */
+/* ---------------- 几何判定（圆形 / 矩形 / 多边形 / 建筑物） ---------------- */
+
+/** 把经纬度转换为以 (refLat, refLng) 为原点的局部米制坐标（x 东、y 北）。 */
+function localXY(refLat, refLng, lat, lng) {
+  const cos = Math.max(0.05, Math.cos(refLat * Math.PI / 180));
+  return {
+    x: (lng - refLng) * METERS_PER_DEG * cos,
+    y: (lat - refLat) * METERS_PER_DEG,
+  };
+}
+
+/** 射线法判断点是否在多边形内（顶点按顺序首尾相连）。 */
+export function pointInPolygon(x, y, ring) {
+  let inside = false;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i, i += 1) {
+    const xi = ring[i][0];
+    const yi = ring[i][1];
+    const xj = ring[j][0];
+    const yj = ring[j][1];
+    const intersect = ((yi > y) !== (yj > y))
+      && (x < (xj - xi) * (y - yi) / ((yj - yi) || 1e-12) + xi);
+    if (intersect) inside = !inside;
+  }
+  return inside;
+}
+
+function distancePointSegment(x, y, ax, ay, bx, by) {
+  const dx = bx - ax;
+  const dy = by - ay;
+  const len2 = dx * dx + dy * dy;
+  if (len2 <= 0) return Math.hypot(x - ax, y - ay);
+  let t = ((x - ax) * dx + (y - ay) * dy) / len2;
+  t = Math.max(0, Math.min(1, t));
+  return Math.hypot(x - (ax + t * dx), y - (ay + t * dy));
+}
+
+/**
+ * 点与多边形边界的关系：inside 是否在内部；distanceM 在外部时为到最近边的距离，
+ * 在内部时为 0（另给出到最近边的余量 clearanceM）。
+ */
+export function pointToPolygon(vertices, point) {
+  if (!Array.isArray(vertices) || vertices.length < 3) return null;
+  const lat = Number(point?.lat);
+  const lng = Number(point?.lng);
+  if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
+  const refLat = Number(vertices[0].lat);
+  const refLng = Number(vertices[0].lng);
+  if (!Number.isFinite(refLat) || !Number.isFinite(refLng)) return null;
+  const ring = vertices.map(v => {
+    const p = localXY(refLat, refLng, Number(v.lat), Number(v.lng));
+    return [p.x, p.y];
+  });
+  const p = localXY(refLat, refLng, lat, lng);
+  const inside = pointInPolygon(p.x, p.y, ring);
+  let nearest = Infinity;
+  for (let i = 0; i < ring.length; i += 1) {
+    const a = ring[i];
+    const b = ring[(i + 1) % ring.length];
+    nearest = Math.min(nearest, distancePointSegment(p.x, p.y, a[0], a[1], b[0], b[1]));
+  }
+  if (!Number.isFinite(nearest)) nearest = 0;
+  return { inside, distanceM: inside ? 0 : nearest, clearanceM: inside ? nearest : 0 };
+}
+
+/** 单个校区对某点的判定（不含定位误差修正）。 */
+export function evaluateCampus(campus, geo) {
+  if (!campus || campus.enabled === false) return null;
+  const lat = Number(geo?.lat);
+  const lng = Number(geo?.lng);
+  if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
+  if (!Number.isFinite(Number(campus.lat)) || !Number.isFinite(Number(campus.lng))) return null;
+  const boundaryType = campus.boundaryType || 'circle';
+  const radiusM = effectiveRadiusM(campus);
+  const warnM = effectiveWarnM(campus);
+  const submitM = effectiveSubmitM(campus);
+  const submitEnabled = submitM > 0;
+
+  if (boundaryType === 'circle' || !isPolygonBoundary(campus)) {
+    const km = distanceKm(geo, campus);
+    if (km === null) return null;
+    const centerDistanceM = km * 1000;
+    const outsideDistanceM = Math.max(0, centerDistanceM - radiusM);
+    const inside = centerDistanceM <= radiusM;
+    const warnBufferM = Math.max(0, warnM - radiusM);
+    const submitBufferM = submitEnabled ? Math.max(0, submitM - radiusM) : 0;
+    let action = 'none';
+    if (!inside) {
+      if (submitEnabled && outsideDistanceM > submitBufferM) action = 'submit';
+      else if (outsideDistanceM > warnBufferM) action = 'warn';
+    }
+    return {
+      campus,
+      boundaryType: 'circle',
+      boundaryLabel: boundaryLabelOf('circle'),
+      lat: Number(campus.lat),
+      lng: Number(campus.lng),
+      distanceM: centerDistanceM,
+      centerDistanceM,
+      outsideDistanceM,
+      clearanceM: Math.max(0, radiusM - centerDistanceM),
+      inside,
+      within: inside,
+      outside: !inside,
+      radiusM,
+      warnM,
+      submitM,
+      warnBufferM,
+      submitBufferM,
+      submitEnabled,
+      action,
+    };
+  }
+
+  const poly = pointToPolygon(campus.vertices, geo);
+  if (!poly) return null;
+  const centerKm = distanceKm(geo, campus);
+  const centerDistanceM = centerKm === null ? 0 : centerKm * 1000;
+  const outsideDistanceM = poly.distanceM;
+  const inside = poly.inside;
+  const warnBufferM = Math.max(0, warnM);
+  const submitBufferM = submitEnabled ? submitM : 0;
+  let action = 'none';
+  if (!inside) {
+    if (submitEnabled && outsideDistanceM > submitBufferM) action = 'submit';
+    else if (outsideDistanceM > warnBufferM) action = 'warn';
+  }
+  return {
+    campus,
+    boundaryType,
+    boundaryLabel: boundaryLabelOf(boundaryType),
+    lat: Number(campus.lat),
+    lng: Number(campus.lng),
+    distanceM: outsideDistanceM,
+    centerDistanceM,
+    outsideDistanceM,
+    clearanceM: poly.clearanceM,
+    inside,
+    within: inside,
+    outside: !inside,
+    radiusM,
+    warnM,
+    submitM,
+    warnBufferM,
+    submitBufferM,
+    submitEnabled,
+    action,
+  };
+}
+
+/**
+ * 定位误差修正：只有「超出距离 - 定位误差」仍超过阈值时才警告 / 交卷。
+ * 未提供误差（IP 定位）时保持原有判定不变。
+ */
+export function applyPositionAccuracy(metrics, accuracyM) {
+  if (!metrics) return metrics;
+  if (!Number.isFinite(accuracyM) || accuracyM < 0) return metrics;
+  const effectiveOutsideM = metrics.outsideDistanceM - accuracyM;
+  let action = 'none';
+  if (effectiveOutsideM > 0) {
+    if (metrics.submitEnabled && effectiveOutsideM > metrics.submitBufferM) action = 'submit';
+    else if (effectiveOutsideM > metrics.warnBufferM) action = 'warn';
+  }
+  return {
+    ...metrics,
+    accuracyM,
+    effectiveOutsideM,
+    confidentOutside: effectiveOutsideM > 0,
+    uncertain: !metrics.inside && effectiveOutsideM <= 0,
+    action,
+  };
+}
+
+/** 距最近 / 所在的启用校区判定：距离、允许范围、警告距离、直接交卷距离与处置级别。 */
 export function nearestCampus(geo, campuses = readActiveCampuses()) {
-  if (!geo || geo.status !== 'ok'
+  if (!geo || geo.status !== 'ok' || geo.lat === null || geo.lng === null
     || !Number.isFinite(Number(geo.lat)) || !Number.isFinite(Number(geo.lng))) return null;
   let best = null;
   for (const campus of campuses || []) {
     if (!campus || campus.enabled === false) continue;
-    if (!Number.isFinite(Number(campus.lat)) || !Number.isFinite(Number(campus.lng))) continue;
-    const km = distanceKm(geo, campus);
-    if (km === null) continue;
-    const distanceM = km * 1000;
-    if (!best || distanceM < best.distanceM) best = { campus, km, distanceM };
+    const metrics = evaluateCampus(campus, geo);
+    if (!metrics) continue;
+    const score = metrics.inside ? 0 : metrics.outsideDistanceM;
+    if (!best || score < best.score || (score === best.score && metrics.centerDistanceM < best.metrics.centerDistanceM)) {
+      best = { metrics, score };
+    }
   }
   if (!best) return null;
-  const radiusM = effectiveRadiusM(best.campus);
-  const warnM = effectiveWarnM(best.campus);
-  const submitM = effectiveSubmitM(best.campus);
-  let action = 'none';
-  if (submitM > 0 && best.distanceM > submitM) action = 'submit';
-  else if (best.distanceM > warnM) action = 'warn';
+  const accuracyM = Number(geo.accuracyM);
+  const metrics = Number.isFinite(accuracyM) && accuracyM >= 0
+    ? applyPositionAccuracy(best.metrics, accuracyM)
+    : best.metrics;
   return {
-    campus: best.campus,
-    distanceKm: best.km,
-    distanceM: best.distanceM,
-    radiusM,
-    warnM,
-    submitM,
-    within: best.distanceM <= radiusM,
-    outside: best.distanceM > radiusM,
-    action,
+    ...metrics,
+    km: metrics.centerDistanceM / 1000,
+    distanceKm: metrics.centerDistanceM / 1000,
+    accuracyM: Number.isFinite(accuracyM) && accuracyM >= 0 ? accuracyM : null,
   };
 }
 
@@ -206,20 +381,37 @@ function campusLabel(campus) {
   return campus?.name || campus?.address || '校区';
 }
 
+function accuracySuffix(metrics) {
+  return Number.isFinite(Number(metrics.accuracyM)) && Number(metrics.accuracyM) > 0
+    ? `，定位精度 ±${Math.round(Number(metrics.accuracyM))} 米`
+    : '';
+}
+
 function outsideDetail(metrics) {
   const distM = Math.round(metrics.distanceM);
-  return `距“${campusLabel(metrics.campus)}”约 ${formatKm(metrics.distanceKm)} 公里（约 ${distM} 米，允许 ${metrics.radiusM} 米）`;
+  if (metrics.boundaryType && metrics.boundaryType !== 'circle') {
+    return `位于“${campusLabel(metrics.campus)}”${metrics.boundaryLabel}边界外约 ${distM} 米（警告 ${metrics.warnM > 0 ? metrics.warnM + ' 米' : '超出即提醒'} · 交卷 ${metrics.submitM > 0 ? metrics.submitM + ' 米' : '不自动交卷'}${accuracySuffix(metrics)}）`;
+  }
+  return `距“${campusLabel(metrics.campus)}”约 ${formatKm(metrics.distanceKm)} 公里（约 ${distM} 米，允许 ${metrics.radiusM} 米${accuracySuffix(metrics)}）`;
 }
 
 /** 生成发给考生的提醒 / 自动交卷说明。 */
 export function geoNotice(metrics) {
   if (!metrics || metrics.action === 'none') return '';
   const name = campusLabel(metrics.campus);
-  const distM = Math.round(metrics.distanceM);
+  const polygon = metrics.boundaryType && metrics.boundaryType !== 'circle';
+  const distM = Math.round(polygon
+    ? (Number.isFinite(metrics.effectiveOutsideM) && metrics.effectiveOutsideM > 0 ? metrics.effectiveOutsideM : metrics.outsideDistanceM)
+    : metrics.distanceM);
+  const acc = Number.isFinite(Number(metrics.accuracyM)) && Number(metrics.accuracyM) > 0
+    ? `（定位精度 ±${Math.round(Number(metrics.accuracyM))} 米）` : '';
+  const where = polygon
+    ? `当前位置超出“${name}”${metrics.boundaryLabel}边界约 ${distM} 米${acc}`
+    : `当前位置距“${name}”约 ${distM} 米${acc}`;
   if (metrics.action === 'submit') {
-    return `当前位置距“${name}”约 ${distM} 米，已超过直接交卷距离（${metrics.submitM} 米），本场考试已自动交卷。如有异议请联系监考老师。`;
+    return `${where}，已超过直接交卷距离（${metrics.submitM} 米），本场考试已自动交卷。如有异议请联系监考老师。`;
   }
-  return `当前位置距“${name}”约 ${distM} 米，已超过校区警告距离（${metrics.warnM} 米），请尽快返回校区，否则超出 ${metrics.submitM > 0 ? metrics.submitM + ' 米将自动交卷' : '规定范围将按考试规则处理'}。`;
+  return `${where}，已超过校区警告距离（${metrics.warnM} 米），请尽快返回校区，否则超出 ${metrics.submitM > 0 ? metrics.submitM + ' 米将自动交卷' : '规定范围将按考试规则处理'}。`;
 }
 
 function flagsOf(geo, metrics, watcher) {
@@ -242,15 +434,28 @@ function flagsOf(geo, metrics, watcher) {
 function assessGeo(geo, { metrics = null, watcher = null } = {}) {
   const m = metrics || nearestCampus(geo);
   const flags = flagsOf(geo, m, watcher);
-  const distanceKm = m ? Math.round(m.distanceKm * 10) / 10 : null;
+  const distanceKm = m ? Math.round(m.centerDistanceM / 10) / 100 : null;
+  const accuracyM = Number.isFinite(Number(m?.accuracyM))
+    ? Number(m.accuracyM)
+    : (Number.isFinite(Number(geo.accuracyM)) ? Number(geo.accuracyM) : null);
   return {
     ...geo,
+    source: geo.source || 'tencent',
+    accuracyM,
     distanceKm,
     distanceM: m ? Math.round(m.distanceM) : null,
+    centerDistanceM: m ? Math.round(m.centerDistanceM) : null,
+    outsideDistanceM: m ? Math.round(m.outsideDistanceM) : null,
+    effectiveOutsideM: m && Number.isFinite(Number(m.effectiveOutsideM)) ? Math.round(m.effectiveOutsideM) : null,
     allowedM: m ? m.radiusM : null,
     warnM: m ? m.warnM : null,
     submitM: m ? m.submitM : null,
-    withinCampus: m ? m.within : null,
+    withinCampus: m ? m.inside : null,
+    confidentOutside: m && typeof m.confidentOutside === 'boolean' ? m.confidentOutside : (m ? m.outside : null),
+    uncertain: !!(m && m.uncertain),
+    boundaryType: m?.boundaryType || null,
+    boundaryLabel: m?.boundaryLabel || '',
+    buildingName: m?.campus?.buildingName || '',
     campusId: m?.campus?.id || '',
     campusName: m?.campus?.name || '',
     flags,
@@ -267,14 +472,48 @@ function pruneWatchers() {
   }
 }
 
+/** 校验并规整考生设备上报的定位；误差过大或非法时返回 null。 */
+export function normalizePosition(position) {
+  if (!position || typeof position !== 'object') return null;
+  const lat = Number(position.lat);
+  const lng = Number(position.lng);
+  const accuracy = Number(position.accuracy);
+  if (!Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) return null;
+  if (!Number.isFinite(accuracy) || accuracy < 0 || accuracy > 100000) return null;
+  if (accuracy > EXAM_GEO.positionMaxAccuracyM) return null;
+  return { lat, lng, accuracyM: Math.round(accuracy * 10) / 10 };
+}
+
 /**
- * 观察一次考生心跳来源 IP：更新每场考试的最近位置、地理风险标记与超距处置。
+ * 观察一次考生心跳（来源 IP + 可选的设备精确定位）：更新每场考试的最近位置、
+ * 地理风险标记与超距处置。
  * 返回 { geo, flags, newFlags, enforcement }；newFlags 只包含首次出现的风险，
  * enforcement.action 为 none / warn / submit，供调用方执行提醒或强制交卷。
  */
-export async function observePresenceGeo({ examId, uid, ip, now = Date.now() } = {}) {
+export async function observePresenceGeo({ examId, uid, ip, now = Date.now(), position = null } = {}) {
   if (!examId || !uid) return null;
-  const geo = await ipGeo(ip);
+  const ipNorm = normalizeIp(ip);
+  const pos = normalizePosition(position);
+  let geo;
+  let positionRejected = '';
+  if (pos) {
+    geo = {
+      ip: ipNorm, status: 'ok', source: 'device', label: '设备定位',
+      province: '', city: '', district: '', adcode: '',
+      lat: pos.lat, lng: pos.lng, accuracyM: pos.accuracyM,
+    };
+  } else if (position !== null && position !== undefined) {
+    const rawAcc = Number(position?.accuracy);
+    positionRejected = Number.isFinite(rawAcc) && rawAcc > EXAM_GEO.positionMaxAccuracyM ? 'low-accuracy' : 'invalid';
+    /* 有设备定位但精度不足：不用 IP 结果代替做超距处置，避免室内被误判 */
+    geo = {
+      ip: ipNorm, status: 'ok', source: 'device', label: '设备定位精度不足',
+      province: '', city: '', district: '', adcode: '',
+      lat: null, lng: null, accuracyM: Number.isFinite(rawAcc) ? rawAcc : null, lowAccuracy: true,
+    };
+  } else {
+    geo = await ipGeo(ip);
+  }
   const campuses = readActiveCampuses();
   const key = watcherKey(examId, uid);
   const prev = watchers.get(key) || null;
@@ -283,6 +522,16 @@ export async function observePresenceGeo({ examId, uid, ip, now = Date.now() } =
     const assessment = assessGeo(geo, { metrics: null, watcher: null });
     if (!prev) watchers.set(key, { ip: geo.ip, geo, at: now, flags: [], notified: new Set() });
     return { geo: assessment, flags: [], newFlags: [], enforcement: { action: 'none' } };
+  }
+  if (geo.lowAccuracy) {
+    const assessment = assessGeo(geo, { metrics: null, watcher: null });
+    if (!prev) watchers.set(key, { ip: geo.ip, geo, at: now, flags: [], notified: new Set() });
+    return {
+      geo: { ...assessment, positionRejected },
+      flags: [],
+      newFlags: [],
+      enforcement: { action: 'none' },
+    };
   }
 
   const metrics = nearestCampus(geo, campuses);
@@ -325,6 +574,11 @@ export async function observePresenceGeo({ examId, uid, ip, now = Date.now() } =
   const enforcement = {
     action,
     distanceM: metrics ? Math.round(metrics.distanceM) : null,
+    outsideDistanceM: metrics ? Math.round(metrics.outsideDistanceM) : null,
+    effectiveOutsideM: metrics && Number.isFinite(Number(metrics.effectiveOutsideM)) ? Math.round(metrics.effectiveOutsideM) : null,
+    accuracyM: metrics && Number.isFinite(Number(metrics.accuracyM)) ? metrics.accuracyM : null,
+    source: geo.source,
+    boundaryType: metrics?.boundaryType || 'circle',
     radiusM: metrics ? metrics.radiusM : null,
     warnM: metrics ? metrics.warnM : null,
     submitM: metrics ? metrics.submitM : null,
@@ -354,9 +608,12 @@ export async function enrichMonitoringGeo(rows, examId = '') {
   for (const row of rows) {
     const p = row?.presence;
     if (!p?.ip) { row.geo = null; continue; }
-    const geo = await ipGeo(p.ip);
     const key = watcherKey(examId, row.uid);
     const watcher = watchers.get(key);
+    const watcherGeo = watcher && watcher.ip === normalizeIp(p.ip) && watcher.geo?.source === 'device'
+      ? watcher.geo : null;
+    /* 考生设备上报的高精度定位优先于 IP 定位；watcher 中保留最近一次设备定位结果 */
+    const geo = watcherGeo || await ipGeo(p.ip);
     const metrics = nearestCampus(geo, campuses);
     const assessment = assessGeo(geo, {
       metrics,
@@ -465,6 +722,9 @@ export async function buildExamGeoMap(monitoring = [], { refresh = false } = {})
     district: c.district || '',
     lat: c.lat,
     lng: c.lng,
+    boundaryType: c.boundaryType || 'circle',
+    boundaryLabel: boundaryLabelOf(c.boundaryType || 'circle'),
+    buildingName: c.buildingName || '',
     radiusM: effectiveRadiusM(c),
     warnM: effectiveWarnM(c),
     submitM: effectiveSubmitM(c),

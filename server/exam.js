@@ -1334,6 +1334,11 @@ async function applyGeoEnforcementUnlocked({ examId = '', uid = '', enforcement 
     submitM: Number.isFinite(Number(enforcement.submitM)) ? Number(enforcement.submitM) : null,
     campusId: String(enforcement.campusId || ''),
     campusName: String(enforcement.campusName || ''),
+    source: enforcement.source === 'device' ? 'device' : 'ip',
+    accuracyM: Number.isFinite(Number(enforcement.accuracyM)) ? Number(enforcement.accuracyM) : null,
+    outsideDistanceM: Number.isFinite(Number(enforcement.outsideDistanceM)) ? Number(enforcement.outsideDistanceM) : null,
+    effectiveOutsideM: Number.isFinite(Number(enforcement.effectiveOutsideM)) ? Number(enforcement.effectiveOutsideM) : null,
+    boundaryType: String(enforcement.boundaryType || 'circle'),
   };
   if (enforcement.action === 'warn') {
     if (now - (Number(record.geoWarnAt) || 0) < EXAM_GEO.warnCooldownMs) {

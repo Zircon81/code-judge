@@ -1203,7 +1203,7 @@
       <div class="campus-head">
         <div class="campus-head-copy">
           <h3 class="ov-title">校区位置、天气与考勤范围</h3>
-          <p class="note">支持多校区：按最近的启用校区判定距离。超出警告距离会提醒考生，超出直接交卷距离会自动交卷。交互地图支持拖拽、缩放与大图查看，并标出允许范围、警告距离与直接交卷范围圈；地图与天气来自腾讯位置服务，Key 仅保存在服务端。</p>
+          <p class="note">支持多校区与多种边界（圆形、矩形、多边形、建筑物轮廓）：按最近的启用校区判定位置。考生在考试期间上报设备高精度定位时按误差范围保守判定，未获得时回退 IP 定位；超出警告距离会提醒考生，超出直接交卷距离会自动交卷。交互地图支持地图选点、绘制/拖动边界顶点、拖拽缩放与大图查看；地图与天气来自腾讯位置服务，Key 仅保存在服务端。</p>
         </div>
         <div class="campus-head-actions">
           <button id="campusNew" class="btn small" type="button">新增校区</button>
@@ -1219,7 +1219,7 @@
           <div class="campus-form">
             <div class="campus-form-head">
               <strong id="campusFormTitle">新增校区</strong>
-              <span class="note" id="campusFormHint">地址将自动解析为坐标与行政区划</span>
+              <span class="note" id="campusFormHint">地址将自动解析为坐标与行政区划，也可直接在地图上选点</span>
             </div>
             <div class="campus-fields">
               <label class="sec-field">
@@ -1231,21 +1231,65 @@
                 <span class="sec-field-ctl"><input id="campusRegion" type="text" maxlength="20" placeholder="如 深圳" autocomplete="off" aria-label="城市或区域"></span>
               </label>
               <label class="sec-field campus-address">
-                <span class="sec-field-name">地址</span>
+                <span class="sec-field-name">地址（地图选点时可留空）</span>
                 <span class="sec-field-ctl"><input id="campusAddress" type="text" maxlength="120" placeholder="如 广东省深圳市南山区南海大道3688号" autocomplete="off" aria-label="校区地址"></span>
               </label>
             </div>
-            <div class="campus-thresholds">
+            <div class="campus-boundary-row">
               <label class="sec-field">
-                <span class="sec-field-name">允许范围（米）</span>
+                <span class="sec-field-name">边界类型</span>
+                <span class="sec-field-ctl">
+                  <select id="campusBoundaryType" aria-label="边界类型">
+                    <option value="circle">圆形（按半径）</option>
+                    <option value="rectangle">矩形（按宽深与旋转）</option>
+                    <option value="polygon">多边形（地图绘制顶点）</option>
+                    <option value="building">建筑物（建筑轮廓）</option>
+                  </select>
+                </span>
+              </label>
+              <div class="sec-field campus-point-field">
+                <span class="sec-field-name">起始点 / 中心</span>
+                <span class="campus-point-ctl">
+                  <span id="campusCoords" class="campus-coords">按地址解析</span>
+                  <button id="campusPickPoint" class="btn small" type="button" aria-pressed="false">地图选点</button>
+                </span>
+              </div>
+            </div>
+            <div id="campusShapeFields" class="campus-thresholds campus-shape-fields" hidden>
+              <label class="sec-field" data-shape="size">
+                <span class="sec-field-name">宽度（米）</span>
+                <span class="sec-field-ctl"><input id="campusShapeWidthM" type="number" min="1" max="50000" step="1" placeholder="如 80" inputmode="numeric" aria-label="矩形宽度（米）"></span>
+              </label>
+              <label class="sec-field" data-shape="size">
+                <span class="sec-field-name">深度（米）</span>
+                <span class="sec-field-ctl"><input id="campusShapeDepthM" type="number" min="1" max="50000" step="1" placeholder="如 30" inputmode="numeric" aria-label="矩形深度（米）"></span>
+              </label>
+              <label class="sec-field" data-shape="size">
+                <span class="sec-field-name">旋转角度（度）</span>
+                <span class="sec-field-ctl"><input id="campusShapeRotation" type="number" min="-360" max="360" step="1" placeholder="0" inputmode="numeric" aria-label="矩形旋转角度（度）"></span>
+              </label>
+              <label class="sec-field" data-shape="building" hidden>
+                <span class="sec-field-name">建筑物名称（可选）</span>
+                <span class="sec-field-ctl"><input id="campusBuildingName" type="text" maxlength="60" placeholder="如 科技楼" autocomplete="off" aria-label="建筑物名称"></span>
+              </label>
+            </div>
+            <div id="campusVertexTools" class="campus-vertex-tools" hidden>
+              <button id="campusDrawToggle" class="btn small" type="button" aria-pressed="false">在地图上绘制边界</button>
+              <button id="campusUndoVertex" class="btn small btn-quiet" type="button">撤销顶点</button>
+              <button id="campusClearVertices" class="btn small btn-quiet" type="button">清空顶点</button>
+              <span id="campusVertexInfo" class="note">尚未绘制边界顶点</span>
+            </div>
+            <div class="campus-thresholds">
+              <label class="sec-field" id="campusRadiusField">
+                <span class="sec-field-name" id="campusRadiusLabel">允许范围（米）</span>
                 <span class="sec-field-ctl"><input id="campusRadiusM" type="number" min="10" max="500000" step="10" placeholder="1000" inputmode="numeric" aria-label="允许范围（米）"></span>
               </label>
               <label class="sec-field">
-                <span class="sec-field-name">警告距离（米）</span>
+                <span class="sec-field-name" id="campusWarnLabel">警告距离（米）</span>
                 <span class="sec-field-ctl"><input id="campusWarnM" type="number" min="0" max="1000000" step="10" placeholder="默认同允许范围" inputmode="numeric" aria-label="警告距离（米）"></span>
               </label>
               <label class="sec-field">
-                <span class="sec-field-name">直接交卷距离（米）</span>
+                <span class="sec-field-name" id="campusSubmitLabel">直接交卷距离（米）</span>
                 <span class="sec-field-ctl"><input id="campusSubmitM" type="number" min="0" max="2000000" step="10" placeholder="0 表示不自动交卷" inputmode="numeric" aria-label="直接交卷距离（米）"></span>
               </label>
             </div>

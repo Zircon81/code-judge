@@ -68,6 +68,24 @@ const mock = http.createServer((req, res) => {
   if (url.pathname === '/ws/geocoder/v1/') {
     if (url.searchParams.get('key') !== 'campus-test-key') return sendJson(res, { status: 311, message: 'key 参数错误' });
     state.geocodeHits += 1;
+    const locParam = url.searchParams.get('location');
+    if (locParam) {
+      const [rLat, rLng] = String(locParam).split(',').map(Number);
+      const nearYuehai = Math.abs(rLat - CAMPUS_YUEHAI.lat) < 0.02 && Math.abs(rLng - CAMPUS_YUEHAI.lng) < 0.02;
+      const info = nearYuehai ? CAMPUS_YUEHAI : CAMPUS_LIHU;
+      const revAddress = nearYuehai ? '广东省深圳市南山区南海大道3688号（地图选点）' : '广东省深圳市南山区深圳大学丽湖校区（地图选点）';
+      return sendJson(res, {
+        status: 0, message: 'Success',
+        result: {
+          title: '地图选点位置',
+          address: revAddress,
+          formatted_addresses: { recommend: revAddress },
+          location: { lat: rLat, lng: rLng },
+          address_components: { province: info.province, city: info.city, district: info.district },
+          ad_info: { adcode: info.adcode },
+        },
+      });
+    }
     const address = url.searchParams.get('address') || '';
     if (address.includes('不存在')) return sendJson(res, { status: 347, message: '查询无结果' });
     const info = address.includes('丽湖') ? CAMPUS_LIHU : CAMPUS_YUEHAI;
@@ -131,7 +149,7 @@ process.env.PYEXAM_GEO_CAMPUS_RADIUS_KM = '2';
 process.env.PYEXAM_CAMPUS_MAP_SIZE = '900*506';
 process.env.PYEXAM_CAMPUS_MAP_ZOOM = '16';
 process.env.PYEXAM_CAMPUS_MAP_SCALE = '2';
-process.env.PYEXAM_CAMPUS_MAX = '5';
+process.env.PYEXAM_CAMPUS_MAX = '8';
 
 const campus = await import('../server/campus-location.js');
 const geo = await import('../server/exam-geo.js');
@@ -272,6 +290,141 @@ try {
   assert.equal(mapCall.scale, '2', '监考地图同样使用 2 倍清晰度');
   assert.equal(mapCall.markers.filter(m => m.includes('color:green')).length, 2);
 
+  /* ③b 边界形状（多边形 / 矩形 / 建筑物）、地图选点与定位精度保守判定 */
+  const P = { lat: CAMPUS_YUEHAI.lat, lng: CAMPUS_YUEHAI.lng };
+  const dLat = 20 / 111320;
+  const dLng = 20 / (111320 * Math.cos(P.lat * Math.PI / 180));
+  const polyVertices = [
+    { lat: P.lat - dLat, lng: P.lng - dLng },
+    { lat: P.lat - dLat, lng: P.lng + dLng },
+    { lat: P.lat + dLat, lng: P.lng + dLng },
+    { lat: P.lat + dLat, lng: P.lng - dLng },
+  ];
+  const at = (northM, eastM = 0) => ({
+    lat: P.lat + northM / 111320,
+    lng: P.lng + eastM / (111320 * Math.cos(P.lat * Math.PI / 180)),
+  });
+  const polySaved = await campus.saveCampus({
+    name: '多边形范围', region: '深圳', boundaryType: 'polygon', vertices: polyVertices,
+    warnM: 20, submitM: 50, lat: P.lat, lng: P.lng,
+  });
+  assert.equal(polySaved.location.boundaryType, 'polygon');
+  assert.equal(polySaved.location.coordSource, 'map', '地图选点应标记坐标来源');
+  assert.equal(polySaved.location.vertices.length, 4);
+  assert.ok(/南山区/.test(polySaved.location.address), '地图选点应逆地理编码补全地址：' + polySaved.location.address);
+  const polyLoc = polySaved.location;
+  const pInside = geo.evaluateCampus(polyLoc, at(0, 0));
+  assert.equal(pInside.inside, true);
+  assert.equal(pInside.action, 'none');
+  const pNear = geo.evaluateCampus(polyLoc, at(30, 0));
+  assert.equal(pNear.inside, false);
+  assert.ok(pNear.outsideDistanceM > 8 && pNear.outsideDistanceM < 12, '边界外 10 米：' + pNear.outsideDistanceM);
+  assert.equal(pNear.action, 'none', '未超过警告缓冲距离不应告警');
+  const pWarn = geo.evaluateCampus(polyLoc, at(50, 0));
+  assert.ok(pWarn.outsideDistanceM > 28 && pWarn.outsideDistanceM < 32);
+  assert.equal(pWarn.action, 'warn');
+  const pSubmit = geo.evaluateCampus(polyLoc, at(90, 0));
+  assert.equal(pSubmit.action, 'submit');
+
+  /* 定位误差修正：仅当超出距离扣除误差后仍超过阈值才处置 */
+  const noisyWarn = geo.applyPositionAccuracy(pWarn, 25);
+  assert.equal(noisyWarn.action, 'none', '定位误差 25 米时不应因边界外 30 米而告警');
+  assert.equal(noisyWarn.confidentOutside, true);
+  assert.ok(noisyWarn.effectiveOutsideM < 10);
+  const uncertainWarn = geo.applyPositionAccuracy(pWarn, 35);
+  assert.equal(uncertainWarn.uncertain, true, '误差大于超出距离时应标记为不确定');
+  assert.equal(uncertainWarn.action, 'none');
+  assert.equal(geo.applyPositionAccuracy(pWarn, 5).action, 'warn');
+  assert.equal(geo.applyPositionAccuracy(pSubmit, 30).action, 'warn', '误差 30 米时 70 米外不自动交卷，仅警告');
+  assert.equal(geo.applyPositionAccuracy(pSubmit, 10).action, 'submit');
+  const nearestNoisy = geo.nearestCampus({ status: 'ok', ...at(50, 0), accuracyM: 25 }, [polyLoc]);
+  assert.equal(nearestNoisy.action, 'none');
+  assert.equal(nearestNoisy.accuracyM, 25);
+  assert.equal(geo.nearestCampus({ status: 'ok', ...at(50, 0), accuracyM: 5 }, [polyLoc]).action, 'warn');
+
+  /* 矩形：宽 60 深 40，旋转 0 */
+  const rectSaved = await campus.saveCampus({
+    name: '矩形范围', region: '深圳', address: CAMPUS_YUEHAI.address,
+    boundaryType: 'rectangle', widthM: 60, depthM: 40, rotation: 0, warnM: 10, submitM: 30,
+  });
+  const rectLoc = rectSaved.location;
+  assert.equal(rectLoc.boundaryType, 'rectangle');
+  assert.equal(rectLoc.vertices.length, 4, '矩形应生成 4 个角点');
+  assert.equal(geo.evaluateCampus(rectLoc, at(19, 29)).inside, true, '矩形内靠近角点应判定在内');
+  const rectEdge = geo.evaluateCampus(rectLoc, at(25, 0));
+  assert.equal(rectEdge.inside, false);
+  assert.ok(Math.abs(rectEdge.outsideDistanceM - 5) < 1.5, '矩形边界外 5 米：' + rectEdge.outsideDistanceM);
+  assert.equal(geo.evaluateCampus(rectLoc, at(32, 0)).action, 'warn');
+  assert.equal(geo.evaluateCampus(rectLoc, at(55, 0)).action, 'submit');
+
+  /* 建筑物：宽 30 深 20，旋转 90 度（宽沿南北、深沿东西），带名称 */
+  const bSaved = await campus.saveCampus({
+    name: '科技楼范围', region: '深圳', address: CAMPUS_YUEHAI.address,
+    boundaryType: 'building', buildingName: '科技楼', widthM: 30, depthM: 20, rotation: 90, warnM: 5, submitM: 0,
+  });
+  const bLoc = bSaved.location;
+  assert.equal(bLoc.boundaryType, 'building');
+  assert.equal(bLoc.buildingName, '科技楼');
+  assert.equal(bLoc.vertices.length, 4, '建筑物按宽深生成轮廓');
+  assert.equal(geo.evaluateCampus(bLoc, at(14, 0)).inside, true);
+  assert.equal(geo.evaluateCampus(bLoc, at(18, 0)).action, 'none', '超出建筑物边界 3 米未到 5 米警告线');
+  const bWarn = geo.evaluateCampus(bLoc, at(22, 0));
+  assert.equal(bWarn.action, 'warn', '超出建筑物边界 7 米应警告');
+  assert.equal(bWarn.boundaryType, 'building');
+  assert.equal(bWarn.campus.buildingName, '科技楼');
+  assert.equal(geo.evaluateCampus(bLoc, at(0, 9)).inside, true);
+
+  /* 非圆形边界自定义顶点（手绘建筑物轮廓） */
+  const customSaved = await campus.saveCampus({
+    name: '手绘建筑', region: '深圳', address: CAMPUS_YUEHAI.address,
+    boundaryType: 'building', buildingName: '手绘楼', vertices: polyVertices, warnM: 0, submitM: 40,
+  });
+  assert.equal(customSaved.location.vertices.length, 4);
+  assert.equal(customSaved.location.buildingName, '手绘楼');
+  assert.equal(geo.evaluateCampus(customSaved.location, at(0, 0)).inside, true);
+
+  // 非圆形边界参数校验
+  await rejects({ name: '坏多边形', region: '深圳', address: CAMPUS_YUEHAI.address, boundaryType: 'polygon', vertices: polyVertices.slice(0, 2) }, /至少需要 3 个顶点/);
+  await rejects({ name: '坏矩形', region: '深圳', address: CAMPUS_YUEHAI.address, boundaryType: 'rectangle', widthM: 10 }, /宽度与深度/);
+  await rejects({ name: '坏类型', region: '深圳', address: CAMPUS_YUEHAI.address, boundaryType: 'star', radiusM: 500 }, /边界类型无效/);
+  await rejects({ name: '坏缓冲', region: '深圳', address: CAMPUS_YUEHAI.address, boundaryType: 'polygon', vertices: polyVertices, warnM: 50, submitM: 20 }, /直接交卷距离不能小于警告距离/);
+  await rejects({ name: '坏顶点超限', region: '深圳', address: CAMPUS_YUEHAI.address, boundaryType: 'polygon', vertices: Array.from({ length: 300 }, (_, i) => at(i, i)) }, /顶点|至少/);
+
+  /* 清理临时校区，保留原两校区供后续集成测试使用 */
+  for (const id of [polyLoc.id, rectLoc.id, bLoc.id, customSaved.location.id]) await campus.removeCampus(id);
+  assert.equal(campus.readActiveCampuses().length, 2);
+
+  /* 设备定位优先于 IP 定位，并按误差判定 */
+  geo.resetExamGeoCache();
+  const posInside = await geo.observePresenceGeo({
+    examId: 'pos', uid: 'u-inside', ip: '5.6.7.8',
+    position: { lat: P.lat, lng: P.lng, accuracy: 12 },
+  });
+  assert.equal(posInside.geo.source, 'device', '有设备定位时应使用设备定位而非异地 IP');
+  assert.equal(posInside.geo.withinCampus, true);
+  assert.equal(posInside.enforcement.action, 'none', '设备定位在允许范围内不应因异地 IP 触发交卷');
+  assert.equal(posInside.geo.accuracyM, 12);
+
+  const posNoisy = await geo.observePresenceGeo({
+    examId: 'pos', uid: 'u-noisy', ip: '4.4.4.4',
+    position: { ...at(650, 0), accuracy: 100 },
+  });
+  assert.equal(posNoisy.geo.action, 'none', '边界外 350 米但定位误差 100 米，扣除后未过 300 米警告线');
+  assert.equal(posNoisy.enforcement.action, 'none');
+  assert.ok(posNoisy.geo.effectiveOutsideM < 300);
+  const posPreciseWarn = await geo.observePresenceGeo({
+    examId: 'pos', uid: 'u-pw', ip: '4.4.4.4',
+    position: { ...at(650, 0), accuracy: 20 },
+  });
+  assert.equal(posPreciseWarn.enforcement.action, 'warn', '高精度定位超出警告线应警告');
+  assert.equal(posPreciseWarn.enforcement.source, 'device');
+  const posLowAccuracy = await geo.observePresenceGeo({
+    examId: 'pos', uid: 'u-low', ip: '7.7.7.7',
+    position: { ...at(650, 0), accuracy: 5000 },
+  });
+  assert.equal(posLowAccuracy.enforcement.action, 'none', '定位精度过差时不应自动处置');
+  assert.equal(posLowAccuracy.geo.positionRejected, 'low-accuracy');
+
   /* ④ 服务端集成：警告与自动交卷 */
   const srvDir = mkdtempSync(path.join(tmpdir(), 'judge-campus-security-srv-'));
   for (const f of ['questions.json']) copyFileSync(path.join(ROOT, 'data', f), path.join(srvDir, f));
@@ -408,8 +561,8 @@ try {
 
   const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36';
   const registered = {};
-  const registerIp = { warn: '4.4.4.4', submit: '7.7.7.7', lihu: '2.2.2.2' };
-  for (const name of ['warn', 'submit', 'lihu']) {
+  const registerIp = { warn: '4.4.4.4', submit: '7.7.7.7', lihu: '2.2.2.2', device: '5.6.7.8' };
+  for (const name of ['warn', 'submit', 'lihu', 'device']) {
     const reg = await call(null, '/api/auth/register', { username: 'campus_' + name, password: 'geoPass8657' }, { 'X-Forwarded-For': registerIp[name], 'User-Agent': UA });
     assert.equal(reg.status, 200, '注册应成功：' + JSON.stringify(reg.data));
     registered[name] = { token: reg.data.token, id: reg.data.user.id };
@@ -425,8 +578,9 @@ try {
   assert.equal(started.status, 200, '发布考试应成功：' + JSON.stringify(started.data));
   const examId = started.data.exam.id;
 
-  const beat = (who, ip, questionId = q0.id) => call(registered[who].token, '/api/exam/presence', {
+  const beat = (who, ip, questionId = q0.id, extra = {}) => call(registered[who].token, '/api/exam/presence', {
     examId, sessionId: 'sess-campus-' + who, questionId, entered: true, fullscreen: true, hidden: false, idleSec: 0,
+    ...extra,
   }, { 'X-Forwarded-For': ip, 'User-Agent': UA });
 
   const resultsOf = async () => {
@@ -455,6 +609,21 @@ try {
   assert.equal(lihuPoll.row.geo.withinCampus, true);
   assert.equal(lihuPoll.row.geo.risk, false);
   assert.ok(!(lihuPoll.row.events || []).some(e => e.kind === 'geo-anomaly'));
+
+  /* ④a2 设备精确定位优先：IP 在异地但设备定位在校区内，不告警也不交卷 */
+  const deviceBeat = await beat('device', '5.6.7.8', q0.id, {
+    position: { lat: CAMPUS_YUEHAI.lat, lng: CAMPUS_YUEHAI.lng, accuracy: 12 },
+  });
+  assert.equal(deviceBeat.status, 200);
+  const devicePoll = await waitRow(registered.device.id, row => row.geo?.source === 'device');
+  assert.equal(devicePoll.row.geo.campusName, '粤海校区');
+  assert.equal(devicePoll.row.geo.source, 'device', '监考面板应显示设备定位结果');
+  assert.equal(devicePoll.row.geo.accuracyM, 12);
+  assert.equal(devicePoll.row.geo.withinCampus, true);
+  assert.equal(devicePoll.row.geo.risk, false, '设备定位在校区内不应判为位置异常');
+  assert.equal(devicePoll.row.forced, false);
+  assert.equal(devicePoll.row.submitted, 0);
+  assert.ok(!(devicePoll.row.events || []).some(e => e.kind === 'geo-anomaly'));
 
   /* ④b 超出警告距离：记录 geoAlert，下一次心跳返回给学生 */
   const warnBeat = await beat('warn', '4.4.4.4');
@@ -531,12 +700,19 @@ try {
   assert.ok(adminHtml.includes('id="campusList"') && adminHtml.includes('id="campusRadiusM"')
     && adminHtml.includes('id="campusWarnM"') && adminHtml.includes('id="campusSubmitM"')
     && adminHtml.includes('id="campusNew"'), '后台校区面板应包含多校区列表与范围/警告/交卷字段');
+  assert.ok(adminHtml.includes('id="campusBoundaryType"') && adminHtml.includes('id="campusPickPoint"')
+    && adminHtml.includes('id="campusDrawToggle"') && adminHtml.includes('id="campusShapeWidthM"')
+    && adminHtml.includes('id="campusBuildingName"') && adminHtml.includes('id="campusVertexInfo"')
+    && adminHtml.includes('value="building"'), '后台校区面板应支持边界类型、地图选点与建筑物轮廓');
   const adminJs = read('public/js/admin.js');
   assert.ok(adminJs.includes('renderCampusList') && adminJs.includes('campusRuleText')
     && adminJs.includes('openCampusMapDialog') && adminJs.includes('查看大图'), '后台应支持校区列表、规则预览与高清大图查看');
   assert.ok(adminJs.includes('createCampusMap') && adminJs.includes('showCampusStatus')
     && adminJs.includes('resetCampusStatus') && adminJs.includes('campusStatusTimer')
     && adminJs.includes('syncCampusMapPreview'), '后台应接入交互地图与自动消失的校区状态提示');
+  assert.ok(adminJs.includes('handleCampusPickPoint') && adminJs.includes('handleCampusAddVertex')
+    && adminJs.includes('handleCampusVerticesChange') && adminJs.includes('rectangleVertices')
+    && adminJs.includes('campusBoundaryType'), '后台应支持地图选点、顶点绘制拖动与多形状边界');
   const mapJs = read('public/js/campus-map.js');
   assert.ok(mapJs.includes('export function createCampusMap')
     && mapJs.includes("addEventListener('wheel'") && mapJs.includes("addEventListener('pointerdown'")
@@ -544,21 +720,33 @@ try {
     && mapJs.includes('adminLocationSnapshot') && mapJs.includes('cm-snapshot')
     && mapJs.includes('scheduleSnapshot') && mapJs.includes('has-snapshot')
     && mapJs.includes('cm-circle-allow') && mapJs.includes('cm-circle-warn') && mapJs.includes('cm-circle-submit')
-    && mapJs.includes('cm-toolbar') && mapJs.includes('cm-legend') && mapJs.includes('cm-scale'),
-  '交互地图应支持拖拽/滚轮/双击/缩放按钮，绘制范围圈，并在静止后切换高清快照');
+    && mapJs.includes('cm-toolbar') && mapJs.includes('cm-legend') && mapJs.includes('cm-scale')
+    && mapJs.includes('cm-shape-allow') && mapJs.includes('cm-shape-warn') && mapJs.includes('cm-shape-submit')
+    && mapJs.includes('offsetPolygon') && mapJs.includes('cm-vertex') && mapJs.includes('onPickPoint')
+    && mapJs.includes('onAddVertex') && mapJs.includes('rectangleVertices') && mapJs.includes('building'),
+  '交互地图应支持拖拽/滚轮/双击/缩放按钮，绘制圆形/多边形/建筑物边界、顶点编辑与高清快照');
   const recordsCss = read('public/css/records.css');
   assert.ok(recordsCss.includes('.campus-layout') && recordsCss.includes('.campus-map-dialog')
     && recordsCss.includes('.campus-card.is-active'), '校区面板应有新版布局与高清地图样式');
   assert.ok(recordsCss.includes('.cm-stage') && recordsCss.includes('.cm-toolbar')
     && recordsCss.includes('.cm-circle-allow') && recordsCss.includes('.cm-circle-warn')
     && recordsCss.includes('.cm-circle-submit') && recordsCss.includes('.campus-status.is-flash')
-    && recordsCss.includes('.cm-snapshot') && recordsCss.includes('has-snapshot'),
-  '样式应覆盖交互地图控件、范围圈、高清快照与状态提示条');
+    && recordsCss.includes('.cm-snapshot') && recordsCss.includes('has-snapshot')
+    && recordsCss.includes('.cm-shape-allow') && recordsCss.includes('.cm-vertex')
+    && recordsCss.includes('.campus-boundary-row') && recordsCss.includes('.campus-vertex-tools')
+    && recordsCss.includes('height: clamp(430px, 48vw, 640px)'),
+  '样式应覆盖交互地图控件、范围形状、顶点编辑、放大的地图界面与状态提示条');
   assert.ok(read('public/js/api.js').includes('export async function adminLocationTile')
     && read('public/js/api.js').includes('export async function adminLocationSnapshot'));
   const examRoute = read('server/routes/exam.js');
   assert.ok(examRoute.includes('applyGeoEnforcement') && examRoute.includes("audit(req, 'exam.geoWarn'")
-    && examRoute.includes("audit(req, 'exam.geoSubmit'"), '心跳应执行超距处置并记录审计');
+    && examRoute.includes("audit(req, 'exam.geoSubmit'") && examRoute.includes('body?.position')
+    && examRoute.includes('observePresenceGeo({ examId: exam.id, uid: req.user.id, ip, now, position })'),
+  '心跳应接收设备定位并执行超距处置与审计');
+  const presenceJs = read('public/js/exam-presence.js');
+  assert.ok(presenceJs.includes('watchPosition') && presenceJs.includes('enableHighAccuracy')
+    && presenceJs.includes('clearWatch') && presenceJs.includes('smoothPosition')
+    && presenceJs.includes('position'), '学生端考试心跳应采集并平滑高精度设备定位');
   const examSrc = read('server/exam.js');
   assert.ok(examSrc.includes('applyGeoEnforcement') && examSrc.includes('geoSubmitAt') && examSrc.includes('geoAlert'));
   assert.ok(examSrc.includes('exam.submitted?.[userId]'), '已交卷考生不应再写入作答');
@@ -566,7 +754,16 @@ try {
   assert.ok(campusSrc.includes('readActiveCampuses') && campusSrc.includes('effectiveRadiusM')
     && campusSrc.includes('setPrimaryCampus') && campusSrc.includes('removeCampus'));
   const mapSrc = read('server/tencent-map.js');
-  assert.ok(mapSrc.includes("url.searchParams.set('scale'") && mapSrc.includes('scaleNum'));
+  assert.ok(mapSrc.includes("url.searchParams.set('scale'") && mapSrc.includes('scaleNum')
+    && mapSrc.includes('export async function reverseGeocode'));
+  const geoJs = read('server/exam-geo.js');
+  assert.ok(geoJs.includes('pointToPolygon') && geoJs.includes('applyPositionAccuracy')
+    && geoJs.includes('normalizePosition') && geoJs.includes('positionMaxAccuracyM')
+    && geoJs.includes('source: \'device\''), '地理位置模块应支持任意边界与设备定位误差判定');
+  const campusJs = read('server/campus-location.js');
+  assert.ok(campusJs.includes('rectangleVertices') && campusJs.includes('polygonAreaM2')
+    && campusJs.includes('boundaryType') && campusJs.includes('buildingName')
+    && campusJs.includes('reverseGeocode'), '校区模块应支持多边界形状与地图选点');
   const labels = read('public/js/audit-labels.js');
   assert.ok(labels.includes("'exam.geoWarn'") && labels.includes("'exam.geoSubmit'")
     && labels.includes("'location.campus.delete'") && labels.includes("'location.campus.primary'"));
@@ -574,13 +771,16 @@ try {
   assert.ok(mainJs.includes('geoAlert') && mainJs.includes('校区范围提醒') && mainJs.includes('超出校区范围，已自动交卷'));
   const configSrc = read('server/config.js');
   assert.ok(configSrc.includes('PYEXAM_CAMPUS_RADIUS_M') && configSrc.includes('PYEXAM_GEO_WARN_COOLDOWN_MS')
-    && configSrc.includes('PYEXAM_CAMPUS_MAP_SIZE') && configSrc.includes('TENCENT_MAP_STATIC_SCALE'));
+    && configSrc.includes('PYEXAM_CAMPUS_MAP_SIZE') && configSrc.includes('TENCENT_MAP_STATIC_SCALE')
+    && configSrc.includes('PYEXAM_GEO_MAX_ACCURACY_M') && configSrc.includes('PYEXAM_CAMPUS_MAX_VERTICES')
+    && configSrc.includes('PYEXAM_CAMPUS_MAX_SHAPE_M'));
   console.log(JSON.stringify({
     ok: true,
     checks: [
       'legacy-campus', 'multi-campus-crud', 'campus-validation', 'map-hd',
       'tile-proxy', 'tile-cache', 'snapshot-hd', 'nearest-campus', 'warn-distance', 'submit-distance', 'monitor-map',
-      'server-warn', 'server-submit', 'events', 'wiring',
+      'shapes-polygon-rect-building', 'map-pick-reverse-geocode', 'position-accuracy', 'device-overrides-ip',
+      'server-warn', 'server-submit', 'server-device-position', 'events', 'wiring',
     ],
   }));
 } finally {

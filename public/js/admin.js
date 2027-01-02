@@ -8,7 +8,7 @@ import { catalog, metrics, badge, pager, dateRange, subRow, auditRow, draw, bind
 import { questionCode, internalId } from './question-codes.js';
 import { VIOLATION_LABEL } from './conduct-labels.js';
 import { groupOfTopic, groupTopics } from './topic-groups.js';
-import { createCampusMap } from './campus-map.js';
+import { createCampusMap, rectangleVertices } from './campus-map.js';
 /**
  * 管理后台：概览、用户、提交、题库四块。
  *
@@ -2004,6 +2004,8 @@ async function loadSystem() {
 
 /* ---------------- 校区位置、天气与考勤范围（腾讯位置服务） ---------------- */
 
+const CAMPUS_BOUNDARY_LABELS = { circle: '圆形', rectangle: '矩形', polygon: '多边形', building: '建筑物' };
+
 let campusBound = false;
 let campusLoaded = false;
 let campusDirty = false;
@@ -2016,6 +2018,11 @@ let campusMapCtl = null;
 let campusDialogMapCtl = null;
 let campusStatusTimer = 0;
 let campusStatusRestoreTimer = 0;
+/* 当前表单的边界草稿：起始点（地图选点结果，null 表示按地址解析）与多边形 / 建筑物顶点 */
+let campusPoint = null;
+let campusVertices = [];
+let campusVerticesFromRect = false;
+let campusCurrentLoc = null;
 
 function cNode(tag, className = '', text = '') {
   const el = document.createElement(tag);
@@ -2029,6 +2036,14 @@ function fmtMeters(value) {
   return Number.isFinite(n) ? Math.round(n).toLocaleString('zh-CN') + ' 米' : '—';
 }
 
+function campusBoundaryType(value) {
+  return CAMPUS_BOUNDARY_LABELS[value] ? value : 'circle';
+}
+
+function campusBoundaryLabel(loc) {
+  return CAMPUS_BOUNDARY_LABELS[campusBoundaryType(loc?.boundaryType)] || '圆形';
+}
+
 function campusList() {
   return Array.isArray(campusLast?.campuses) ? campusLast.campuses : [];
 }
@@ -2037,12 +2052,30 @@ function campusById(id) {
   return campusList().find(c => c.id === id) || null;
 }
 
-/** 一句话描述校区的范围与处置规则（列表卡片与预览共用）。 */
+/** 表单当前可用的起始点：地图选点优先，其次为已保存 / 正在编辑校区的坐标。 */
+function campusDraftAnchor() {
+  if (campusPoint) return { lat: campusPoint.lat, lng: campusPoint.lng };
+  if (campusCurrentLoc && Number.isFinite(Number(campusCurrentLoc.lat)) && Number.isFinite(Number(campusCurrentLoc.lng))) {
+    return { lat: Number(campusCurrentLoc.lat), lng: Number(campusCurrentLoc.lng) };
+  }
+  return null;
+}
+
+/** 一句话描述校区的边界形状与处置规则（列表卡片与预览共用）。 */
 function campusRuleText(loc) {
   if (!loc) return '';
-  const radiusM = Number(loc.radiusM) || 0;
-  const warnM = Number(loc.warnM) || radiusM;
+  const type = campusBoundaryType(loc.boundaryType);
+  const warnRaw = Number(loc.warnM) || 0;
   const submitM = Number(loc.submitM) || 0;
+  if (type !== 'circle') {
+    const shape = campusBoundaryLabel(loc) + (loc.buildingName ? `（${loc.buildingName}）` : '');
+    const parts = [`${shape}边界内允许`];
+    parts.push(warnRaw > 0 ? `超边界 ${fmtMeters(warnRaw)} 警告` : '超出即警告');
+    parts.push(submitM > 0 ? `超边界 ${fmtMeters(submitM)} 直接交卷` : '不自动交卷');
+    return parts.join(' · ');
+  }
+  const radiusM = Number(loc.radiusM) || 0;
+  const warnM = warnRaw || radiusM;
   const parts = [`允许 ${fmtMeters(radiusM)}`];
   parts.push(warnM > radiusM ? `超 ${fmtMeters(warnM)} 警告` : '超出即警告');
   parts.push(submitM > 0 ? `超 ${fmtMeters(submitM)} 直接交卷` : '不自动交卷');
@@ -2102,59 +2135,238 @@ function showCampusStatus(message, { tone = 'ok', lead = '', chips = [], timeout
   }, Math.max(1500, timeout));
 }
 
-/** 表单范围调整时同步地图上的范围圈（仅编辑当前查看的校区）。 */
-function syncCampusMapPreview(values) {
-  if (!campusMapCtl || !campusEditingId || campusEditingId !== campusSelectedId) return;
-  const warn = values.warnM > 0 ? values.warnM : values.radiusM;
-  if (!Number.isFinite(values.radiusM) || values.radiusM < 10) return;
-  if (!Number.isFinite(warn) || warn < values.radiusM) return;
-  if (!Number.isFinite(values.submitM) || values.submitM < 0) return;
-  if (values.submitM > 0 && values.submitM < warn) return;
-  campusMapCtl.update({ radiusM: values.radiusM, warnM: warn, submitM: values.submitM });
+function campusStatusChips(loc) {
+  if (!loc) return [];
+  const type = campusBoundaryType(loc.boundaryType);
+  const warnRaw = Number(loc.warnM) || 0;
+  const submitM = Number(loc.submitM) || 0;
+  if (type !== 'circle') {
+    const shape = campusBoundaryLabel(loc) + (loc.buildingName ? ` · ${loc.buildingName}` : '');
+    return [
+      `${shape} 边界内`,
+      warnRaw > 0 ? `超边界 ${fmtMeters(warnRaw)} 警告` : '超出即警告',
+      submitM > 0 ? `超边界 ${fmtMeters(submitM)} 直接交卷` : '不自动交卷',
+    ];
+  }
+  const radiusM = Number(loc.radiusM) || 0;
+  const warnM = warnRaw || radiusM;
+  return [
+    `允许 ${fmtMeters(radiusM)}`,
+    warnM > radiusM ? `超 ${fmtMeters(warnM)} 警告` : '超出即警告',
+    submitM > 0 ? `超 ${fmtMeters(submitM)} 直接交卷` : '不自动交卷',
+  ];
 }
 
+function updateCampusCoordsDisplay() {
+  const el = $('campusCoords');
+  if (!el) return;
+  const anchor = campusDraftAnchor();
+  if (campusPoint) {
+    el.textContent = `${Number(campusPoint.lat).toFixed(5)}, ${Number(campusPoint.lng).toFixed(5)}（地图选点）`;
+    el.classList.add('is-picked');
+  } else if (anchor) {
+    el.textContent = `${anchor.lat.toFixed(5)}, ${anchor.lng.toFixed(5)}（地址解析）`;
+    el.classList.remove('is-picked');
+  } else {
+    el.textContent = '按地址解析，或点击「地图选点」';
+    el.classList.remove('is-picked');
+  }
+}
+
+function updateCampusVertexInfo() {
+  const info = $('campusVertexInfo');
+  if (!info) return;
+  const type = campusBoundaryType($('campusBoundaryType')?.value);
+  if (type === 'rectangle') {
+    info.textContent = '矩形边界由起始点、宽度、深度与旋转角度生成 4 个角点';
+    return;
+  }
+  if (!campusVertices.length) {
+    info.textContent = type === 'building'
+      ? '尚未绘制建筑轮廓：可在地图上逐点绘制，或填写宽度/深度生成矩形轮廓'
+      : '尚未绘制边界顶点：点击「在地图上绘制边界」后在地图上依次点击';
+    return;
+  }
+  info.textContent = `已绘制 ${campusVertices.length} 个顶点（可拖动顶点微调）`;
+}
+
+function syncCampusModeButtons() {
+  const mode = campusMapCtl?.mode?.() || '';
+  const pick = $('campusPickPoint');
+  if (pick) {
+    const on = mode === 'point';
+    pick.classList.toggle('is-active', on);
+    pick.setAttribute('aria-pressed', String(on));
+    pick.textContent = on ? '选点中…点击地图' : '地图选点';
+  }
+  const draw = $('campusDrawToggle');
+  if (draw) {
+    const on = mode === 'draw';
+    draw.classList.toggle('is-active', on);
+    draw.setAttribute('aria-pressed', String(on));
+    draw.textContent = on ? '绘制中…继续点击加点' : '在地图上绘制边界';
+  }
+}
+
+function syncCampusFields(values) {
+  const type = campusBoundaryType(values?.boundaryType);
+  const radiusField = $('campusRadiusField');
+  if (radiusField) radiusField.hidden = type !== 'circle';
+  const shapeFields = $('campusShapeFields');
+  if (shapeFields) {
+    const showShape = type === 'rectangle' || type === 'building';
+    shapeFields.hidden = !showShape;
+    for (const field of shapeFields.querySelectorAll('[data-shape]')) {
+      const kind = field.dataset.shape;
+      field.hidden = kind === 'building' ? type !== 'building' : !showShape;
+    }
+  }
+  const vertexTools = $('campusVertexTools');
+  if (vertexTools) vertexTools.hidden = !(type === 'polygon' || type === 'building');
+  const warnLabel = $('campusWarnLabel');
+  if (warnLabel) warnLabel.textContent = type === 'circle' ? '警告距离（米）' : '超出边界多少米警告';
+  const submitLabel = $('campusSubmitLabel');
+  if (submitLabel) submitLabel.textContent = type === 'circle' ? '直接交卷距离（米）' : '超出边界多少米直接交卷';
+  const warnInput = $('campusWarnM');
+  if (warnInput) warnInput.placeholder = type === 'circle' ? '默认同允许范围' : '0 表示超出即警告';
+  const submitInput = $('campusSubmitM');
+  if (submitInput) submitInput.placeholder = '0 表示不自动交卷';
+}
+
+/** 读取表单对象（含边界草稿）。 */
 function readCampusForm() {
+  const type = campusBoundaryType($('campusBoundaryType')?.value);
   const rawWarn = ($('campusWarnM')?.value || '').trim();
   const rawSubmit = ($('campusSubmitM')?.value || '').trim();
   const radius = Number(($('campusRadiusM')?.value || '').trim());
-  return {
+  const widthM = Number(($('campusShapeWidthM')?.value || '').trim());
+  const depthM = Number(($('campusShapeDepthM')?.value || '').trim());
+  const rotationRaw = ($('campusShapeRotation')?.value || '').trim();
+  const rotation = rotationRaw === '' ? 0 : Number(rotationRaw);
+  const anchor = campusDraftAnchor();
+  let vertices = campusVertices.map(v => ({ lat: Number(v.lat), lng: Number(v.lng) }));
+  if (type === 'rectangle' && anchor && Number.isFinite(widthM) && Number.isFinite(depthM) && widthM > 0 && depthM > 0) {
+    vertices = rectangleVertices(anchor.lat, anchor.lng, widthM, depthM, Number.isFinite(rotation) ? rotation : 0);
+  } else if (type === 'building' && campusVerticesFromRect && anchor && widthM > 0 && depthM > 0) {
+    vertices = rectangleVertices(anchor.lat, anchor.lng, widthM, depthM, Number.isFinite(rotation) ? rotation : 0);
+  }
+  const values = {
     id: campusEditingId || undefined,
     name: ($('campusName')?.value || '').trim(),
     region: ($('campusRegion')?.value || '').trim(),
     address: ($('campusAddress')?.value || '').trim(),
+    boundaryType: type,
     radiusM: Number.isFinite(radius) ? radius : 0,
     warnM: rawWarn === '' ? 0 : Number(rawWarn),
     submitM: rawSubmit === '' ? 0 : Number(rawSubmit),
+    widthM: Number.isFinite(widthM) ? widthM : 0,
+    depthM: Number.isFinite(depthM) ? depthM : 0,
+    rotation: Number.isFinite(rotation) ? rotation : 0,
+    buildingName: type === 'building' ? ($('campusBuildingName')?.value || '').trim() : '',
+    vertices: type === 'circle' ? [] : vertices,
     enabled: !!$('campusEnabled')?.checked,
   };
+  if (campusPoint) {
+    values.lat = campusPoint.lat;
+    values.lng = campusPoint.lng;
+  }
+  return values;
+}
+
+/** 校验表单草稿：返回错误文案，通过时返回空字符串。 */
+function validateCampusDraft(values) {
+  if (!values.address || values.address.length < 2) {
+    if (!campusPoint) return '请填写校区地址（至少 2 个字符）或在地图上选点';
+  }
+  const type = values.boundaryType;
+  if (type === 'circle') {
+    if (!Number.isFinite(values.radiusM) || values.radiusM < 10) return '允许范围应为不少于 10 米的整数';
+    const warn = values.warnM > 0 ? values.warnM : values.radiusM;
+    if (!Number.isFinite(warn) || warn < values.radiusM) return '警告距离不能小于允许范围';
+    if (!Number.isFinite(values.submitM) || values.submitM < 0) return '直接交卷距离应为 0 或正数（米）';
+    if (values.submitM > 0 && values.submitM < warn) return '直接交卷距离不能小于警告距离';
+    return '';
+  }
+  if (!Number.isFinite(values.warnM) || values.warnM < 0) return '警告距离应为 0 或正数（米，0 表示超出即警告）';
+  if (!Number.isFinite(values.submitM) || values.submitM < 0) return '直接交卷距离应为 0 或正数（米）';
+  if (values.submitM > 0 && values.warnM > 0 && values.submitM < values.warnM) return '直接交卷距离不能小于警告距离';
+  if (type === 'rectangle') {
+    if (!(values.widthM > 0) || !(values.depthM > 0)) return '矩形边界需要填写宽度与深度（米）';
+    if (!Number.isFinite(values.rotation)) return '旋转角度应为数字（度）';
+    return '';
+  }
+  if (type === 'building') {
+    if (values.vertices.length < 3 && !(values.widthM > 0 && values.depthM > 0)) {
+      return '建筑物边界至少需要 3 个顶点，或填写宽度与深度生成矩形轮廓';
+    }
+    return '';
+  }
+  if (values.vertices.length < 3) return '多边形边界至少需要 3 个顶点，请在地图上绘制';
+  return '';
+}
+
+/** 表单范围 / 边界调整时同步交互地图（仅编辑当前查看的校区）。 */
+function syncCampusMapPreview(values) {
+  if (!campusMapCtl || !campusEditingId || campusEditingId !== campusSelectedId) return;
+  const anchor = campusDraftAnchor();
+  if (!anchor) return;
+  const type = values.boundaryType;
+  if (type === 'circle') {
+    const warn = values.warnM > 0 ? values.warnM : values.radiusM;
+    if (!Number.isFinite(values.radiusM) || values.radiusM < 10) return;
+    if (!Number.isFinite(warn) || warn < values.radiusM) return;
+    if (!Number.isFinite(values.submitM) || values.submitM < 0) return;
+    if (values.submitM > 0 && values.submitM < warn) return;
+    campusMapCtl.update({
+      lat: anchor.lat, lng: anchor.lng, boundaryType: 'circle',
+      radiusM: values.radiusM, warnM: warn, submitM: values.submitM,
+    });
+    return;
+  }
+  const warnOk = Number.isFinite(values.warnM) && values.warnM >= 0;
+  const submitOk = Number.isFinite(values.submitM) && values.submitM >= 0;
+  if (!warnOk || !submitOk) return;
+  campusMapCtl.update({
+    lat: anchor.lat, lng: anchor.lng,
+    boundaryType: type,
+    vertices: values.vertices,
+    warnM: values.warnM,
+    submitM: values.submitM,
+    widthM: values.widthM,
+    depthM: values.depthM,
+    rotation: values.rotation,
+    buildingName: values.buildingName,
+  });
 }
 
 function updateCampusPreview() {
   const el = $('campusRulePreview');
-  if (!el) return;
   const values = readCampusForm();
-  if (!Number.isFinite(values.radiusM) || values.radiusM < 10) {
-    el.textContent = '当前规则：请填写允许范围（至少 10 米）。';
-    return;
+  syncCampusFields(values);
+  updateCampusCoordsDisplay();
+  updateCampusVertexInfo();
+  syncCampusModeButtons();
+  if (el) {
+    const error = validateCampusDraft(values);
+    if (error) {
+      el.textContent = '当前规则：' + error + '。';
+    } else if (values.boundaryType === 'circle') {
+      const warn = values.warnM > 0 ? values.warnM : values.radiusM;
+      const parts = [`允许 ${fmtMeters(values.radiusM)}`];
+      parts.push(warn === values.radiusM ? '超出允许范围即警告' : `超出 ${fmtMeters(warn)} 警告`);
+      parts.push(values.submitM > 0 ? `超出 ${fmtMeters(values.submitM)} 自动交卷` : '不自动交卷');
+      el.textContent = '当前规则：' + parts.join(' → ') + '。';
+    } else {
+      const shape = campusBoundaryLabel(values) + (values.buildingName ? `「${values.buildingName}」` : '');
+      const parts = [`${shape}边界内允许`];
+      parts.push(values.warnM > 0 ? `超出边界 ${fmtMeters(values.warnM)} 警告` : '超出边界即警告');
+      parts.push(values.submitM > 0 ? `超出边界 ${fmtMeters(values.submitM)} 自动交卷` : '不自动交卷');
+      const verts = values.vertices.length >= 3 ? `（${values.vertices.length} 个顶点）` : '';
+      el.textContent = '当前规则：' + parts.join(' → ') + verts + '。';
+    }
   }
-  const warn = values.warnM > 0 ? values.warnM : values.radiusM;
-  if (!Number.isFinite(warn) || warn < values.radiusM) {
-    el.textContent = '当前规则：警告距离不能小于允许范围。';
-    return;
-  }
-  if (!Number.isFinite(values.submitM) || values.submitM < 0) {
-    el.textContent = '当前规则：直接交卷距离应为 0 或正数（米）。';
-    return;
-  }
-  if (values.submitM > 0 && values.submitM < warn) {
-    el.textContent = '当前规则：直接交卷距离不能小于警告距离。';
-    return;
-  }
-  const parts = [`允许 ${fmtMeters(values.radiusM)}`];
-  parts.push(warn === values.radiusM ? '超出允许范围即警告' : `超出 ${fmtMeters(warn)} 警告`);
-  parts.push(values.submitM > 0 ? `超出 ${fmtMeters(values.submitM)} 自动交卷` : '不自动交卷');
-  el.textContent = '当前规则：' + parts.join(' → ') + '。';
   syncCampusMapPreview(values);
+  syncCampusButtons();
 }
 
 function syncCampusButtons() {
@@ -2172,6 +2384,18 @@ function syncCampusButtons() {
   if (neu) neu.disabled = busy || (Number(data.maxCampuses) > 0 && list.length >= Number(data.maxCampuses));
   const cancel = $('campusCancel');
   if (cancel) cancel.hidden = !campusEditingId;
+  const pick = $('campusPickPoint');
+  if (pick) {
+    pick.disabled = busy || !campusMapCtl;
+    pick.title = campusMapCtl ? '在右侧地图上点击区域作为起始点 / 圆心' : '保存校区地址后可在地图上选点';
+  }
+  const type = campusBoundaryType($('campusBoundaryType')?.value);
+  const draw = $('campusDrawToggle');
+  if (draw) draw.disabled = busy || !campusMapCtl || !(type === 'polygon' || type === 'building');
+  const undo = $('campusUndoVertex');
+  if (undo) undo.disabled = busy || !campusVertices.length || !(type === 'polygon' || type === 'building');
+  const clearV = $('campusClearVertices');
+  if (clearV) clearV.disabled = busy || !campusVertices.length || !(type === 'polygon' || type === 'building');
 }
 
 /** 把校区数据填入表单；campus 为空表示新增。 */
@@ -2179,38 +2403,171 @@ function fillCampusForm(campus) {
   campusFilling = true;
   const defaults = campusLast?.defaults || { radiusM: 1000, warnM: 1000, submitM: 0 };
   const loc = campus || null;
+  campusCurrentLoc = loc;
   campusEditingId = loc?.id || null;
+  campusPoint = loc && loc.coordSource === 'map' && Number.isFinite(Number(loc.lat)) && Number.isFinite(Number(loc.lng))
+    ? { lat: Number(loc.lat), lng: Number(loc.lng) } : null;
+  const type = campusBoundaryType(loc?.boundaryType);
   if ($('campusName')) $('campusName').value = loc?.name || '';
   if ($('campusRegion')) $('campusRegion').value = loc?.region || '';
   if ($('campusAddress')) $('campusAddress').value = loc?.address || '';
+  if ($('campusBoundaryType')) $('campusBoundaryType').value = type;
   if ($('campusRadiusM')) $('campusRadiusM').value = loc ? (loc.radiusM || defaults.radiusM) : (defaults.radiusM || 1000);
-  if ($('campusWarnM')) $('campusWarnM').value = loc ? (loc.warnM || loc.radiusM || '') : '';
+  if ($('campusWarnM')) {
+    if (!loc) $('campusWarnM').value = '';
+    else if (type === 'circle') $('campusWarnM').value = loc.warnM || loc.radiusM || '';
+    else $('campusWarnM').value = Number(loc.warnM) || 0;
+  }
   if ($('campusSubmitM')) $('campusSubmitM').value = loc ? (loc.submitM || 0) : '';
   if ($('campusEnabled')) $('campusEnabled').checked = loc ? loc.enabled !== false : true;
+  if ($('campusShapeWidthM')) $('campusShapeWidthM').value = loc?.widthM || '';
+  if ($('campusShapeDepthM')) $('campusShapeDepthM').value = loc?.depthM || '';
+  if ($('campusShapeRotation')) $('campusShapeRotation').value = loc && loc.boundaryType && loc.boundaryType !== 'circle' ? (Number(loc.rotation) || 0) : '';
+  if ($('campusBuildingName')) $('campusBuildingName').value = loc?.buildingName || '';
+  campusVertices = type === 'circle' ? [] : (Array.isArray(loc?.vertices) ? loc.vertices.map(v => ({ lat: Number(v.lat), lng: Number(v.lng) })) : []);
+  campusVerticesFromRect = false;
+  if (type === 'building' && campusVertices.length < 3 && Number(loc?.widthM) > 0 && Number(loc?.depthM) > 0 && loc) {
+    campusVertices = rectangleVertices(Number(loc.lat), Number(loc.lng), Number(loc.widthM), Number(loc.depthM), Number(loc.rotation) || 0);
+    campusVerticesFromRect = true;
+  }
   if ($('campusFormTitle')) $('campusFormTitle').textContent = loc ? `编辑校区：${loc.name || loc.address}` : '新增校区';
-  if ($('campusFormHint')) $('campusFormHint').textContent = loc
-    ? '修改地址会重新解析坐标；仅调整范围不会重复请求定位'
-    : '地址将自动解析为坐标与行政区划';
+  if ($('campusFormHint')) $('campusFormHint').textContent = type === 'circle'
+    ? '地址解析坐标，或点击「地图选点」直接在地图上指定圆心'
+    : `支持${campusBoundaryLabel(loc)}边界：可在地图上选点作为起始点，并绘制 / 拖动边界顶点`;
   if ($('campusSave')) $('campusSave').textContent = loc ? '保存修改并定位' : '保存并定位';
   campusDirty = false;
   campusFilling = false;
+  if (campusMapCtl) campusMapCtl.setEditMode('');
   updateCampusPreview();
+}
+
+/* -------- 地图编辑回调（选点 / 绘制顶点 / 拖动顶点） -------- */
+
+function handleCampusPickPoint(point) {
+  if (!point || !Number.isFinite(Number(point.lat)) || !Number.isFinite(Number(point.lng))) return;
+  campusPoint = { lat: Number(point.lat), lng: Number(point.lng) };
+  campusDirty = true;
+  const type = campusBoundaryType($('campusBoundaryType')?.value);
+  const widthM = Number(($('campusShapeWidthM')?.value || '').trim());
+  const depthM = Number(($('campusShapeDepthM')?.value || '').trim());
+  const rotation = Number(($('campusShapeRotation')?.value || '').trim()) || 0;
+  if ((type === 'rectangle' || type === 'building') && widthM > 0 && depthM > 0) {
+    campusVertices = rectangleVertices(campusPoint.lat, campusPoint.lng, widthM, depthM, rotation);
+    campusVerticesFromRect = type === 'building';
+  }
+  updateCampusPreview();
+  syncCampusModeButtons();
+}
+
+function handleCampusAddVertex(point) {
+  const type = campusBoundaryType($('campusBoundaryType')?.value);
+  if (type === 'circle' || type === 'rectangle') return;
+  if (!point || !Number.isFinite(Number(point.lat)) || !Number.isFinite(Number(point.lng))) return;
+  const last = campusVertices[campusVertices.length - 1];
+  if (last && Math.abs(last.lat - point.lat) < 1e-7 && Math.abs(last.lng - point.lng) < 1e-7) return;
+  if (campusVertices.length >= 64) {
+    showCampusStatus('顶点数量已达上限（64 个），可拖动已有顶点或清空后重绘', { tone: 'bad', timeout: 4000 });
+    return;
+  }
+  campusVertices = [...campusVertices, { lat: Number(point.lat), lng: Number(point.lng) }];
+  campusVerticesFromRect = false;
+  campusDirty = true;
+  updateCampusPreview();
+}
+
+function handleCampusVerticesChange(vertices) {
+  if (!Array.isArray(vertices)) return;
+  campusVertices = vertices.map(v => ({ lat: Number(v.lat), lng: Number(v.lng) }));
+  campusVerticesFromRect = false;
+  campusDirty = true;
+  updateCampusCoordsDisplay();
+  updateCampusVertexInfo();
   syncCampusButtons();
+  syncCampusModeButtons();
+}
+
+function handleCampusShapeInput() {
+  if (campusFilling) return;
+  const type = campusBoundaryType($('campusBoundaryType')?.value);
+  if (type === 'rectangle' || type === 'building') {
+    const anchor = campusDraftAnchor();
+    const widthM = Number(($('campusShapeWidthM')?.value || '').trim());
+    const depthM = Number(($('campusShapeDepthM')?.value || '').trim());
+    const rotation = Number(($('campusShapeRotation')?.value || '').trim()) || 0;
+    if (anchor && widthM > 0 && depthM > 0) {
+      campusVertices = rectangleVertices(anchor.lat, anchor.lng, widthM, depthM, rotation);
+      campusVerticesFromRect = true;
+    }
+  }
+  campusDirty = true;
+  updateCampusPreview();
+}
+
+function handleCampusBoundaryTypeChange() {
+  if (campusFilling) return;
+  const type = campusBoundaryType($('campusBoundaryType')?.value);
+  if (type === 'polygon' || type === 'building') {
+    if (!campusVertices.length) {
+      const anchor = campusDraftAnchor();
+      const widthM = Number(($('campusShapeWidthM')?.value || '').trim());
+      const depthM = Number(($('campusShapeDepthM')?.value || '').trim());
+      if (type === 'building' && anchor && widthM > 0 && depthM > 0) {
+        const rotation = Number(($('campusShapeRotation')?.value || '').trim()) || 0;
+        campusVertices = rectangleVertices(anchor.lat, anchor.lng, widthM, depthM, rotation);
+        campusVerticesFromRect = true;
+      }
+    }
+  }
+  if (type === 'circle' && campusMapCtl) campusMapCtl.setEditMode('');
+  campusDirty = true;
+  updateCampusPreview();
 }
 
 function bindCampus() {
   if (campusBound) return;
   campusBound = true;
-  for (const id of ['campusName', 'campusRegion', 'campusAddress', 'campusRadiusM', 'campusWarnM', 'campusSubmitM']) {
+  for (const id of ['campusName', 'campusRegion', 'campusAddress', 'campusRadiusM', 'campusWarnM', 'campusSubmitM', 'campusBuildingName']) {
     $(id)?.addEventListener('input', () => {
       if (campusFilling) return;
       campusDirty = true;
       updateCampusPreview();
     });
   }
+  for (const id of ['campusShapeWidthM', 'campusShapeDepthM', 'campusShapeRotation']) {
+    $(id)?.addEventListener('input', handleCampusShapeInput);
+  }
+  $('campusBoundaryType')?.addEventListener('change', handleCampusBoundaryTypeChange);
   $('campusEnabled')?.addEventListener('change', () => {
     if (campusFilling) return;
     campusDirty = true;
+  });
+  $('campusPickPoint')?.addEventListener('click', () => {
+    if (campusBusy || !campusMapCtl) return;
+    if (campusMapCtl.mode() === 'point') campusMapCtl.setEditMode('');
+    else campusMapCtl.setEditMode('point');
+    syncCampusModeButtons();
+  });
+  $('campusDrawToggle')?.addEventListener('click', () => {
+    if (campusBusy || !campusMapCtl) return;
+    const type = campusBoundaryType($('campusBoundaryType')?.value);
+    if (!(type === 'polygon' || type === 'building')) return;
+    if (campusMapCtl.mode() === 'draw') campusMapCtl.setEditMode('');
+    else campusMapCtl.setEditMode('draw');
+    syncCampusModeButtons();
+  });
+  $('campusUndoVertex')?.addEventListener('click', () => {
+    if (!campusVertices.length) return;
+    campusVertices = campusVertices.slice(0, -1);
+    campusVerticesFromRect = false;
+    campusDirty = true;
+    updateCampusPreview();
+  });
+  $('campusClearVertices')?.addEventListener('click', () => {
+    if (!campusVertices.length) return;
+    campusVertices = [];
+    campusVerticesFromRect = false;
+    campusDirty = true;
+    updateCampusPreview();
   });
   $('campusSave')?.addEventListener('click', saveCampusForm);
   $('campusNew')?.addEventListener('click', () => {
@@ -2245,12 +2602,8 @@ async function saveCampusForm() {
     say(message, 'bad');
   };
   const values = readCampusForm();
-  if (!values.address || values.address.length < 2) return fail('请填写校区地址（至少 2 个字符）');
-  if (!Number.isFinite(values.radiusM) || values.radiusM < 10) return fail('允许范围应为不少于 10 米的整数');
-  const warn = values.warnM > 0 ? values.warnM : values.radiusM;
-  if (!Number.isFinite(warn) || warn < values.radiusM) return fail('警告距离不能小于允许范围');
-  if (!Number.isFinite(values.submitM) || values.submitM < 0) return fail('直接交卷距离应为 0 或正数（米）');
-  if (values.submitM > 0 && values.submitM < warn) return fail('直接交卷距离不能小于警告距离');
+  const invalid = validateCampusDraft(values);
+  if (invalid) return fail(invalid);
   const body = { action: 'save', ...values };
   if (!body.id) delete body.id;
   const wasEdit = !!values.id;
@@ -2264,22 +2617,14 @@ async function saveCampusForm() {
     if (data.location?.id) campusSelectedId = data.location.id;
     renderCampus(data);
     fillCampusForm(data.location || null);
-    {
-      const saved = data.location;
-      if (saved) {
-        const radiusM = Number(saved.radiusM) || 0;
-        const warnM = Number(saved.warnM) || radiusM;
-        const submitM = Number(saved.submitM) || 0;
-        const chips = [`允许 ${fmtMeters(radiusM)}`];
-        chips.push(warnM > radiusM ? `超 ${fmtMeters(warnM)} 警告` : '超出即警告');
-        chips.push(submitM > 0 ? `超 ${fmtMeters(submitM)} 直接交卷` : '不自动交卷');
-        showCampusStatus('', {
-          tone: 'ok',
-          lead: `已保存「${saved.name || saved.address}」`,
-          chips,
-          timeout: 5000,
-        });
-      }
+    const saved = data.location;
+    if (saved) {
+      showCampusStatus('', {
+        tone: 'ok',
+        lead: `已保存「${saved.name || saved.address}」`,
+        chips: campusStatusChips(saved),
+        timeout: 5000,
+      });
     }
     say(wasEdit ? '校区修改已保存' : '校区已添加', 'ok');
   } catch (err) {
@@ -2366,7 +2711,7 @@ function renderCampusList(data) {
     const empty = cNode('div', 'campus-empty');
     empty.append(
       cNode('strong', '', '还没有校区'),
-      cNode('span', '', '在右侧填写校区地址与范围，保存后即可用于位置判定与监考地图。'),
+      cNode('span', '', '在右侧填写校区地址或地图选点，设置边界类型与范围，保存后即可用于位置判定与监考地图。'),
     );
     box.replaceChildren(empty);
     return;
@@ -2384,6 +2729,9 @@ function renderCampusList(data) {
     top.append(cNode('strong', 'cc-name', campus.name || campus.address || '未命名校区'));
     if (campus.isPrimary) top.append(cNode('span', 'cc-badge is-primary', '主校区'));
     if (campus.enabled === false) top.append(cNode('span', 'cc-badge is-off', '已停用'));
+    if (campusBoundaryType(campus.boundaryType) !== 'circle') {
+      top.append(cNode('span', 'cc-badge is-shape', campusBoundaryLabel(campus)));
+    }
     const addr = cNode('span', 'cc-address', campus.address || '');
     const meta = cNode('span', 'cc-meta', campusRuleText(campus));
     main.append(top, addr, meta);
@@ -2406,7 +2754,7 @@ function renderCampusList(data) {
     }
     const delBtn = cNode('button', 'tiny cc-del', '删除');
     delBtn.type = 'button';
-    delBtn.addEventListener('click', event => {
+    delBtn.addEventListener('click', (event) => {
       event.stopPropagation();
       deleteCampus(campus);
     });
@@ -2416,7 +2764,34 @@ function renderCampusList(data) {
   }));
 }
 
-/** 打开校区交互地图大图弹层（与详情页同一套拖拽 / 缩放 / 范围圈）。 */
+function campusMapOptions(loc, data, editable) {
+  const type = campusBoundaryType(loc.boundaryType);
+  return {
+    lat: Number(loc.lat),
+    lng: Number(loc.lng),
+    boundaryType: type,
+    vertices: Array.isArray(loc.vertices) ? loc.vertices : [],
+    radiusM: Number(loc.radiusM) || 0,
+    warnM: type === 'circle'
+      ? (Number(loc.warnM) || Number(loc.radiusM) || 0)
+      : (Number(loc.warnM) || 0),
+    submitM: Number(loc.submitM) || 0,
+    widthM: Number(loc.widthM) || 0,
+    depthM: Number(loc.depthM) || 0,
+    rotation: Number(loc.rotation) || 0,
+    buildingName: loc.buildingName || '',
+    name: loc.name || loc.address || '校区',
+    fallbackImage: data?.mapImage,
+    editable,
+    onPickPoint: editable ? handleCampusPickPoint : undefined,
+    onAddVertex: editable ? handleCampusAddVertex : undefined,
+    onVerticesChange: editable ? handleCampusVerticesChange : undefined,
+    onModeChange: editable ? () => syncCampusModeButtons() : undefined,
+    onCancelMode: editable ? () => syncCampusModeButtons() : undefined,
+  };
+}
+
+/** 打开校区交互地图大图弹层（与详情页同一套拖拽 / 缩放 / 边界绘制）。 */
 function openCampusMapDialog(loc) {
   const target = loc || campusLast?.location;
   if (!target) return;
@@ -2428,7 +2803,7 @@ function openCampusMapDialog(loc) {
     dialog.innerHTML = ''
       + '<div class="campus-map-dialog-head">'
       + '<div class="cmd-title"><strong id="campusMapDialogTitle">校区地图</strong>'
-      + '<span class="cmd-hint">滚轮缩放 · 拖拽移动 · 双击放大 · 键盘 +/- 与方向键</span></div>'
+      + '<span class="cmd-hint">滚轮缩放 · 拖拽移动 · 双击放大 · 键盘 +/- 与方向键 · 大图模式展示完整边界与范围</span></div>'
       + '<button type="button" class="campus-map-close" aria-label="关闭地图大图">关闭</button>'
       + '</div>'
       + '<div id="campusMapDialogHost" class="campus-map-dialog-host"></div>';
@@ -2441,22 +2816,14 @@ function openCampusMapDialog(loc) {
     document.body.append(dialog);
   }
   const title = document.getElementById('campusMapDialogTitle');
-  if (title) title.textContent = `${target.name || target.address || '校区'} · 校区范围地图`;
+  if (title) title.textContent = `${target.name || target.address || '校区'} · 校区边界与范围地图`;
   if (!dialog.open) {
     if (typeof dialog.showModal === 'function') dialog.showModal();
     else dialog.setAttribute('open', '');
   }
   const host = document.getElementById('campusMapDialogHost');
   campusDialogMapCtl?.destroy();
-  campusDialogMapCtl = createCampusMap(host, {
-    lat: target.lat,
-    lng: target.lng,
-    radiusM: Number(target.radiusM) || 0,
-    warnM: Number(target.warnM) || Number(target.radiusM) || 0,
-    submitM: Number(target.submitM) || 0,
-    name: target.name || target.address || '校区',
-    fallbackImage: campusLast?.mapImage,
-  });
+  campusDialogMapCtl = createCampusMap(host, { ...campusMapOptions(target, campusLast, false), editable: false });
 }
 
 function renderCampusDetail(data) {
@@ -2470,11 +2837,12 @@ function renderCampusDetail(data) {
     const empty = cNode('div', 'campus-empty-detail');
     empty.append(
       cNode('strong', '', '尚未添加校区'),
-      cNode('p', 'note', '添加校区后，这里会显示行政区、坐标、实时天气与高清位置地图；考试期间可按校区范围触发警告或自动交卷。'),
+      cNode('p', 'note', '添加校区后，这里会显示行政区、坐标、实时天气与可交互的位置地图；考试期间按校区边界与范围触发警告或自动交卷。'),
     );
     box.append(empty);
     return;
   }
+  const type = campusBoundaryType(loc.boundaryType);
 
   /* 1) 校区概况 */
   const summary = cNode('section', 'campus-summary');
@@ -2488,6 +2856,7 @@ function renderCampusDetail(data) {
   const badges = cNode('div', 'cs-badges');
   if (loc.isPrimary) badges.append(cNode('span', 'cc-badge is-primary', '主校区'));
   badges.append(cNode('span', 'cc-badge ' + (loc.enabled === false ? 'is-off' : 'is-on'), loc.enabled === false ? '已停用' : '启用中'));
+  badges.append(cNode('span', 'cc-badge is-shape', campusBoundaryLabel(loc)));
   head.append(title, badges);
   summary.append(head);
   const region = [loc.province, loc.city, loc.district].filter(Boolean).join(' ');
@@ -2497,13 +2866,26 @@ function renderCampusDetail(data) {
     cell.append(cNode('dt', '', label), cNode('dd', cls, value));
     return cell;
   };
-  facts.append(
-    fact('行政区', region || '—', region ? '' : 'is-dim'),
-    fact('坐标', `${Number(loc.lat).toFixed(5)}, ${Number(loc.lng).toFixed(5)}`),
-    fact('允许范围', fmtMeters(loc.radiusM)),
-    fact('警告距离', fmtMeters(loc.warnM || loc.radiusM)),
-    fact('直接交卷', Number(loc.submitM) > 0 ? fmtMeters(loc.submitM) : '不自动交卷', Number(loc.submitM) > 0 ? 'is-bad' : 'is-dim'),
-  );
+  if (type === 'circle') {
+    facts.append(
+      fact('行政区', region || '—', region ? '' : 'is-dim'),
+      fact('起始点坐标', `${Number(loc.lat).toFixed(5)}, ${Number(loc.lng).toFixed(5)}`),
+      fact('允许范围', fmtMeters(loc.radiusM)),
+      fact('警告距离', fmtMeters(loc.warnM || loc.radiusM)),
+      fact('直接交卷', Number(loc.submitM) > 0 ? fmtMeters(loc.submitM) : '不自动交卷', Number(loc.submitM) > 0 ? 'is-bad' : 'is-dim'),
+    );
+  } else {
+    const warnM = Number(loc.warnM) || 0;
+    const submitM = Number(loc.submitM) || 0;
+    const shapeName = campusBoundaryLabel(loc) + (loc.buildingName ? ' · ' + loc.buildingName : '');
+    facts.append(
+      fact('边界类型', shapeName),
+      fact('起始点坐标', `${Number(loc.lat).toFixed(5)}, ${Number(loc.lng).toFixed(5)}`),
+      fact('边界顶点', `${(loc.vertices || []).length} 个 · ${Number(loc.areaM2) > 0 ? Math.round(Number(loc.areaM2)) + ' ㎡' : '—'}`),
+      fact('警告距离', warnM > 0 ? `超出边界 ${fmtMeters(warnM)}` : '超出边界即警告'),
+      fact('直接交卷', submitM > 0 ? `超出边界 ${fmtMeters(submitM)}` : '不自动交卷', submitM > 0 ? 'is-bad' : 'is-dim'),
+    );
+  }
   summary.append(facts);
   box.append(summary);
 
@@ -2538,24 +2920,35 @@ function renderCampusDetail(data) {
   policy.append(pHead);
   const chain = cNode('div', 'cp-chain');
   const radiusM = Number(loc.radiusM) || 0;
-  const warnM = Number(loc.warnM) || radiusM;
+  const warnM = Number(loc.warnM) || 0;
   const submitM = Number(loc.submitM) || 0;
-  chain.append(cNode('span', 'cp-step is-ok', `校区内 ≤ ${fmtMeters(radiusM)}`));
-  if (warnM > radiusM) {
-    chain.append(cNode('span', 'cp-arrow', '→'), cNode('span', 'cp-step is-dim', `${fmtMeters(radiusM)}–${fmtMeters(warnM)} 仅复核`));
-  }
-  chain.append(cNode('span', 'cp-arrow', '→'), cNode('span', 'cp-step is-warn', `超 ${fmtMeters(warnM)} 警告`));
-  if (submitM > 0) {
-    chain.append(cNode('span', 'cp-arrow', '→'), cNode('span', 'cp-step is-bad', `超 ${fmtMeters(submitM)} 直接交卷`));
+  if (type === 'circle') {
+    const warn = warnM || radiusM;
+    chain.append(cNode('span', 'cp-step is-ok', `校区内 ≤ ${fmtMeters(radiusM)}`));
+    if (warn > radiusM) {
+      chain.append(cNode('span', 'cp-arrow', '→'), cNode('span', 'cp-step is-dim', `${fmtMeters(radiusM)}–${fmtMeters(warn)} 仅复核`));
+    }
+    chain.append(cNode('span', 'cp-arrow', '→'), cNode('span', 'cp-step is-warn', `超 ${fmtMeters(warn)} 警告`));
+    if (submitM > 0) {
+      chain.append(cNode('span', 'cp-arrow', '→'), cNode('span', 'cp-step is-bad', `超 ${fmtMeters(submitM)} 直接交卷`));
+    } else {
+      chain.append(cNode('span', 'cp-arrow', '→'), cNode('span', 'cp-step is-dim', '不自动交卷'));
+    }
   } else {
-    chain.append(cNode('span', 'cp-arrow', '→'), cNode('span', 'cp-step is-dim', '不自动交卷'));
+    chain.append(cNode('span', 'cp-step is-ok', `${campusBoundaryLabel(loc)}边界内允许`));
+    chain.append(cNode('span', 'cp-arrow', '→'), cNode('span', 'cp-step is-warn', warnM > 0 ? `超出边界 ${fmtMeters(warnM)} 警告` : '超出边界即警告'));
+    if (submitM > 0) {
+      chain.append(cNode('span', 'cp-arrow', '→'), cNode('span', 'cp-step is-bad', `超出边界 ${fmtMeters(submitM)} 直接交卷`));
+    } else {
+      chain.append(cNode('span', 'cp-arrow', '→'), cNode('span', 'cp-step is-dim', '不自动交卷'));
+    }
   }
   policy.append(chain);
-  policy.append(cNode('p', 'note', '位置来自来源 IP 的近似定位；警告会推送给考生并记入事件中心，自动交卷可在监考面板撤销或恢复作答。'));
+  policy.append(cNode('p', 'note', '位置优先采用考生设备在考试期间上报的高精度定位，并按定位误差半径保守判定（扣除误差后仍超出阈值才处置）；定位不可用时回退来源 IP。警告会推送给考生并记入事件中心，自动交卷可在监考面板撤销或恢复作答。'));
   insights.append(weather, policy);
   box.append(insights);
 
-  /* 3) 交互式位置地图（缩放 / 拖拽 / 范围圈） */
+  /* 3) 交互式位置地图（缩放 / 拖拽 / 边界绘制 / 范围） */
   const figure = cNode('figure', 'sec-map campus-map');
   const hasCoords = Number.isFinite(Number(loc.lat)) && Number.isFinite(Number(loc.lng));
   if (hasCoords) {
@@ -2564,7 +2957,7 @@ function renderCampusDetail(data) {
     frame.append(host);
     const zoom = cNode('button', 'btn small campus-map-zoom', '查看大图');
     zoom.type = 'button';
-    zoom.title = '在放大的交互地图中查看校区范围';
+    zoom.title = '在放大的交互地图中查看校区边界与范围';
     zoom.setAttribute('aria-label', '查看大图：放大的交互式校区地图');
     zoom.addEventListener('click', () => openCampusMapDialog(loc));
     frame.append(zoom);
@@ -2572,18 +2965,10 @@ function renderCampusDetail(data) {
     const caption = cNode('figcaption');
     caption.append(
       cNode('span', '', `${loc.name || loc.address} · 交互地图 · 腾讯地图`),
-      cNode('span', 'campus-map-tips', '滚轮缩放 · 拖拽移动 · 双击放大 · 键盘 +/- 与方向键'),
+      cNode('span', 'campus-map-tips', '拖拽移动 · 滚轮缩放 · 表单上方可「地图选点」与绘制边界'),
     );
     figure.append(caption);
-    campusMapCtl = createCampusMap(host, {
-      lat: Number(loc.lat),
-      lng: Number(loc.lng),
-      radiusM: Number(loc.radiusM) || 0,
-      warnM: Number(loc.warnM) || Number(loc.radiusM) || 0,
-      submitM: Number(loc.submitM) || 0,
-      name: loc.name || loc.address || '校区',
-      fallbackImage: data.mapImage,
-    });
+    campusMapCtl = createCampusMap(host, campusMapOptions(loc, data, true));
   } else {
     const emptyMap = cNode('div', 'campus-map-empty');
     emptyMap.append(
@@ -2593,6 +2978,7 @@ function renderCampusDetail(data) {
     figure.append(emptyMap);
   }
   box.append(figure);
+  syncCampusModeButtons();
 }
 
 function renderCampus(data) {

@@ -441,7 +441,13 @@ export function monitorPanel(initialData, options = {}) {
         geoMapPlaceholder.hidden = true;
       }
       const bits = [];
-      if (info.campus) bits.push('校区：' + info.campus.name + (info.campus.radiusM ? '（允许 ' + info.campus.radiusM + ' 米）' : (info.radiusKm != null ? '（判定半径 ' + info.radiusKm + ' 公里）' : '')));
+      if (info.campus) {
+        const c = info.campus;
+        const shape = c.boundaryType && c.boundaryType !== 'circle'
+          ? '（' + (c.boundaryLabel || '边界') + (c.buildingName ? '·' + c.buildingName : '') + '边界内允许）'
+          : (c.radiusM ? '（允许 ' + c.radiusM + ' 米）' : (info.radiusKm != null ? '（判定半径 ' + info.radiusKm + ' 公里）' : ''));
+        bits.push('校区：' + c.name + shape);
+      }
       if ((info.campuses?.length || 0) > 1) bits.push('共 ' + info.campuses.length + ' 个校区');
       bits.push('已定位 ' + (info.mapped || 0) + ' 人');
       if (info.riskCount) bits.push('位置异常 ' + info.riskCount + ' 人');
@@ -555,7 +561,9 @@ export function monitorPanel(initialData, options = {}) {
         p.device || '',
         p.ip ? 'IP ' + p.ip : '',
         geoOf(m)?.status === 'ok'
-          ? geoOf(m).label + (geoOf(m).distanceKm != null ? '（距校区 ' + geoOf(m).distanceKm + ' 公里）' : '')
+          ? (geoOf(m).source === 'device' ? '设备定位' : geoOf(m).label)
+            + (geoOf(m).accuracyM != null ? '（±' + Math.round(geoOf(m).accuracyM) + ' 米）' : '')
+            + (geoOf(m).distanceKm != null ? '（距校区 ' + geoOf(m).distanceKm + ' 公里）' : '')
           : (geoOf(m)?.label || ''),
         p.sessions > 1 ? '同时 ' + p.sessions + ' 个会话进入' : '',
       ].filter(Boolean);
@@ -610,12 +618,17 @@ export function monitorPanel(initialData, options = {}) {
       const geoHead = el('div', '', 'monitor-timeline-head');
       geoHead.append(el('strong', '地理位置'));
       if (geo.status === 'ok') {
+        const polygon = geo.boundaryType && geo.boundaryType !== 'circle';
         const dist = geo.distanceM != null
-          ? ' · 距“' + (geo.campusName || '校区') + '” ' + Math.round(geo.distanceM) + ' 米'
-            + (geo.allowedM != null ? '（允许 ' + geo.allowedM + ' 米）' : '')
+          ? (polygon
+            ? ' · 距“' + (geo.campusName || '校区') + '”' + (geo.boundaryLabel || '边界') + '边界 ' + Math.round(geo.distanceM) + ' 米'
+            : ' · 距“' + (geo.campusName || '校区') + '” ' + Math.round(geo.distanceM) + ' 米'
+              + (geo.allowedM != null ? '（允许 ' + geo.allowedM + ' 米）' : ''))
           : (geo.distanceKm != null ? ' · 距校区 ' + geo.distanceKm + ' 公里' : '');
+        const accuracy = geo.accuracyM != null ? ' · 精度 ±' + Math.round(geo.accuracyM) + ' 米' : '';
+        const sourceLabel = geo.source === 'device' ? '设备定位' : geo.label;
         const within = geo.withinCampus === false ? ' · 偏离校区' : (geo.withinCampus === true ? ' · 校区范围内' : '');
-        geoHead.append(el('span', geo.label + dist + within, 'note'));
+        geoHead.append(el('span', sourceLabel + accuracy + dist + within, 'note'));
       } else {
         geoHead.append(el('span', geo.label || '暂无位置信息', 'note'));
       }
@@ -630,7 +643,9 @@ export function monitorPanel(initialData, options = {}) {
         }
         geoBox.append(flagRow);
       } else if (geo.status === 'ok') {
-        geoBox.append(el('p', '来源 IP 位置未见异常；地理位置仅作监考复核线索，可能受代理或运营商定位误差影响。', 'note'));
+        geoBox.append(el('p', geo.source === 'device'
+          ? '来源考生设备的高精度定位，服务端已按定位误差半径保守判定；位置信息仅用于监考复核。'
+          : '来源 IP 位置未见异常；地理位置仅作监考复核线索，可能受代理或运营商定位误差影响。', 'note'));
       }
       detail.append(geoBox);
     }

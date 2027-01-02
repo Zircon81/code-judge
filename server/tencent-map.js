@@ -138,6 +138,33 @@ export async function geocode(address, { region = '' } = {}) {
   };
 }
 
+/** 逆地理编码：把坐标解析为地址与行政区划（地图选点时补全地址）。 */
+export async function reverseGeocode(lat, lng) {
+  const latitude = finiteNumber(lat);
+  const longitude = finiteNumber(lng);
+  if (latitude === null || longitude === null || Math.abs(latitude) > 90 || Math.abs(longitude) > 180) {
+    throw fail('坐标无效', 400, 'TENCENT_MAP_LOCATION');
+  }
+  const result = await requestJson('/ws/geocoder/v1/', {
+    location: `${latitude},${longitude}`,
+    get_poi: 0,
+  });
+  const comp = result.address_components || {};
+  const ad = result.ad_info || {};
+  const recommend = cleanText(result.formatted_addresses?.recommend, 120);
+  const address = cleanText(result.address, 120) || recommend;
+  return {
+    title: cleanText(result.title, 120) || recommend || '',
+    address,
+    lat: latitude,
+    lng: longitude,
+    province: cleanText(comp.province, 60),
+    city: cleanText(comp.city, 60),
+    district: cleanText(comp.district, 60),
+    adcode: cleanText(ad.adcode, 12),
+  };
+}
+
 /** 实时天气：按行政区划代码查询。 */
 export async function weather(adcode) {
   const code = cleanText(adcode, 12);
@@ -329,14 +356,21 @@ function cleanSnapshotView({ lat, lng, zoom, width, height }) {
     throw fail('地图尺寸无效（宽 200–1600，高 120–1200）', 400, 'TENCENT_MAP_SIZE');
   }
   /*
-   * 静态地图 scale=2 时单边上限 900：超过时按宽高比等比缩小请求尺寸，
-   * 输出仍是 2 倍图，前端铺满容器时由浏览器高质量缩放，仍明显清晰于 256 瓦片。
+   * 静态地图 scale=2 时腾讯接口对宽高有更严格限制（约 900×600）：
+   * 超过时按宽高比等比缩小请求尺寸，输出仍是 2 倍图，
+   * 前端铺满容器时由浏览器高质量缩放，仍明显清晰于 256 瓦片。
    */
+  const scale = z <= 17 ? 2 : 1;
+  const maxW = scale === 2 ? 900 : 1600;
+  const maxH = scale === 2 ? 600 : 1200;
   let cssW = Math.round(wNum);
   let cssH = Math.round(hNum);
-  if (cssW > 900) { cssH = Math.max(120, Math.round(cssH * 900 / cssW)); cssW = 900; }
-  if (cssH > 900) { cssW = Math.max(200, Math.round(cssW * 900 / cssH)); cssH = 900; }
-  return { lat: latNum, lng: lngNum, zoom: z, width: cssW, height: cssH, scale: z <= 17 ? 2 : 1 };
+  if (cssW > maxW || cssH > maxH) {
+    const factor = Math.min(maxW / cssW, maxH / cssH);
+    cssW = Math.max(200, Math.round(cssW * factor));
+    cssH = Math.max(120, Math.round(cssH * factor));
+  }
+  return { lat: latNum, lng: lngNum, zoom: z, width: cssW, height: cssH, scale };
 }
 
 /**

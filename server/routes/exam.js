@@ -306,14 +306,18 @@ export function createExamRoutes($ctx) {
        * 偏离校区 / 位置跨城变化时记录一条「地理位置异常」仅供监考复核；
        * 默认规则不含该类型，教师可在本场监考规则里勾选后才计入处罚。
        */
-      void observePresenceGeo({ examId: exam.id, uid: req.user.id, ip, now })
+      const position = body?.position && typeof body.position === 'object'
+        ? { lat: body.position.lat, lng: body.position.lng, accuracy: body.position.accuracy }
+        : null;
+      const sourceLabel = (enforcement) => (enforcement?.source === 'device' ? '设备定位' : 'IP 定位');
+      void observePresenceGeo({ examId: exam.id, uid: req.user.id, ip, now, position })
         .then(async (result) => {
           if (!result) return null;
           if (result.newFlags?.length) {
             recordAdminEvent({
               type: 'exam.geo', level: 'warn',
               title: `地理位置异常：${req.user.nickname || req.user.username}`,
-              detail: `考试 ${exam.title || exam.id} · ${result.newFlags.map(f => f.label || f.code).join(' / ')}`,
+              detail: `考试 ${exam.title || exam.id} · ${result.newFlags.map(f => f.label || f.code).join(' / ')} · ${result.geo?.source === 'device' ? '设备定位' : 'IP 定位'}`,
               scope: 'exams', view: 'exams',
             }).catch(() => null);
             await addViolation(questionId, 'geo-anomaly', req.user.id, exam.id);
@@ -327,18 +331,18 @@ export function createExamRoutes($ctx) {
             recordAdminEvent({
               type: 'exam.geo-submit', level: 'critical',
               title: `超出校区范围自动交卷：${req.user.nickname || req.user.username}`,
-              detail: `考试 ${exam.title || exam.id} · ${enforcement.message}`,
+              detail: `考试 ${exam.title || exam.id} · ${enforcement.message}（${sourceLabel(enforcement)}）`,
               scope: 'exams', view: 'exams',
             }).catch(() => null);
-            audit(req, 'exam.geoSubmit', exam.title || exam.id, enforcement.message);
+            audit(req, 'exam.geoSubmit', exam.title || exam.id, `${enforcement.message}（${sourceLabel(enforcement)}）`);
           } else {
             recordAdminEvent({
               type: 'exam.geo-warn', level: 'warn',
               title: `超出校区范围警告：${req.user.nickname || req.user.username}`,
-              detail: `考试 ${exam.title || exam.id} · ${enforcement.message}`,
+              detail: `考试 ${exam.title || exam.id} · ${enforcement.message}（${sourceLabel(enforcement)}）`,
               scope: 'exams', view: 'exams',
             }).catch(() => null);
-            audit(req, 'exam.geoWarn', exam.title || exam.id, enforcement.message);
+            audit(req, 'exam.geoWarn', exam.title || exam.id, `${enforcement.message}（${sourceLabel(enforcement)}）`);
           }
           return null;
         })

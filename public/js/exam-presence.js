@@ -93,6 +93,70 @@ export function startExamPresence({
   const timings = readTimings(timingKey);
   let currentQ = '';
 
+  /* ---- 考试期间设备精确定位（浏览器 Geolocation，高精度；失败则服务端回退 IP 定位） ----
+   * 对 15 秒内的有效样本按精度加权平滑，降低室内定位抖动；只随心跳上报，
+   * 不落盘、不记录历史轨迹。定位不可用或被拒绝授权时静默忽略。 */
+  let position = null;
+  const posSamples = [];
+  let geoWatchId = null;
+  const geoSupported = typeof navigator !== 'undefined' && !!navigator.geolocation
+    && typeof navigator.geolocation.watchPosition === 'function';
+
+  function smoothPosition(list) {
+    if (!list.length) return null;
+    let minAcc = Infinity;
+    for (const s of list) if (s.accuracy < minAcc) minAcc = s.accuracy;
+    const kept = list.filter(s => s.accuracy <= minAcc * 1.8 + 10);
+    let wsum = 0;
+    let wlat = 0;
+    let wlng = 0;
+    let accSq = 0;
+    for (const s of kept) {
+      const w = 1 / ((s.accuracy + 5) ** 2);
+      wsum += w;
+      wlat += s.lat * w;
+      wlng += s.lng * w;
+      accSq += w * s.accuracy * s.accuracy;
+    }
+    if (!wsum) return null;
+    const accuracy = Math.max(minAcc, Math.sqrt(accSq / wsum));
+    return { lat: wlat / wsum, lng: wlng / wsum, accuracy: Math.round(accuracy * 10) / 10 };
+  }
+
+  function onPosition(fix) {
+    const coords = fix?.coords;
+    const lat = Number(coords?.latitude);
+    const lng = Number(coords?.longitude);
+    const accuracy = Number(coords?.accuracy);
+    if (!Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) return;
+    if (!Number.isFinite(accuracy) || accuracy < 0 || accuracy > 300) return;
+    const at = Date.now();
+    posSamples.push({ lat, lng, accuracy, at });
+    while (posSamples.length > 12 || (posSamples.length && at - posSamples[0].at > 15000)) posSamples.shift();
+    position = smoothPosition(posSamples);
+  }
+
+  function startPositionTracking() {
+    if (geoWatchId !== null || !geoSupported) return;
+    try {
+      geoWatchId = navigator.geolocation.watchPosition(onPosition, () => { /* 拒绝授权或不可用：服务端回退 IP 定位 */ }, {
+        enableHighAccuracy: true,
+        maximumAge: 4000,
+        timeout: 15000,
+      });
+    } catch {
+      geoWatchId = null;
+    }
+  }
+
+  function stopPositionTracking() {
+    if (geoWatchId === null) return;
+    try { navigator.geolocation.clearWatch(geoWatchId); } catch { /* ignore */ }
+    geoWatchId = null;
+    posSamples.length = 0;
+    position = null;
+  }
+
   const value = (source, fallback) => {
     try { return typeof source === 'function' ? source() : source; } catch { return fallback; }
   };
@@ -152,6 +216,7 @@ export function startExamPresence({
         hidden: !!value(hidden, !!document.hidden),
         idleSec: Math.max(0, Math.min(86400, Math.round(Number(value(idleSeconds, 0)) || 0))),
         timings: serializeTimings(now),
+        ...(position ? { position } : {}),
       });
       last = Date.now();
       if (!stopped && result && typeof onUpdate === 'function') {
@@ -177,6 +242,7 @@ export function startExamPresence({
   const onVisibility = () => kick(350);
   const onFullscreen = () => kick(350);
 
+  startPositionTracking();
   beat();
   timer = setInterval(beat, intervalMs);
   try {
@@ -208,6 +274,7 @@ export function startExamPresence({
     push() { kick(0); },
     stop() {
       stopped = true;
+      stopPositionTracking();
       if (timer) clearInterval(timer);
       timer = null;
       if (delayed) clearTimeout(delayed);

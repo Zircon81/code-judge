@@ -128,6 +128,7 @@ assert.equal(defaults.examGeo.maxMarkers, 30);
 assert.equal(defaults.examGeo.mapSize, '640*360');
 assert.equal(defaults.examGeo.campusRadiusM, 1000);
 assert.equal(defaults.examGeo.warnCooldownMs, 180000);
+assert.equal(defaults.examGeo.positionMaxAccuracyM, 120);
 assert.equal(defaults.campus.maxCampuses, 20);
 assert.equal(defaults.campus.defaultRadiusM, 1000);
 assert.equal(defaults.campus.defaultWarnM, 0);
@@ -135,6 +136,8 @@ assert.equal(defaults.campus.defaultSubmitM, 0);
 assert.equal(defaults.campus.mapSize, '800*450');
 assert.equal(defaults.campus.mapZoom, 16);
 assert.equal(defaults.campus.mapScale, 2);
+assert.equal(defaults.campus.maxPolygonVertices, 64);
+assert.equal(defaults.campus.maxShapeSizeM, 50000);
 assert.equal(defaults.map.staticSize, '640*360');
 assert.equal(defaults.map.staticScale, 2);
 assert.equal(defaults.map.staticMaxBytes, 4 * 1024 * 1024);
@@ -187,6 +190,7 @@ const overridden = readConfig({
   PYEXAM_GEO_WARN_COOLDOWN_MS: '60000',
   PYEXAM_GEO_JUMP_KM: '500',
   PYEXAM_GEO_MAX_MARKERS: '12',
+  PYEXAM_GEO_MAX_ACCURACY_M: '80',
   PYEXAM_CAMPUS_MAX: '8',
   PYEXAM_CAMPUS_RADIUS_M: '1200',
   PYEXAM_CAMPUS_WARN_M: '1800',
@@ -194,6 +198,8 @@ const overridden = readConfig({
   PYEXAM_CAMPUS_MAP_SIZE: '800*450',
   PYEXAM_CAMPUS_MAP_ZOOM: '15',
   PYEXAM_CAMPUS_MAP_SCALE: '1',
+  PYEXAM_CAMPUS_MAX_VERTICES: '32',
+  PYEXAM_CAMPUS_MAX_SHAPE_M: '20000',
   TENCENT_MAP_STATIC_SIZE: '500*300',
   TENCENT_MAP_STATIC_SCALE: '1',
   TENCENT_MAP_TILE_HOST: 'http://127.0.0.1:9999',
@@ -262,6 +268,7 @@ assert.equal(overridden.examGeo.campusRadiusM, 1500);
 assert.equal(overridden.examGeo.warnCooldownMs, 60000);
 assert.equal(overridden.examGeo.jumpKm, 500);
 assert.equal(overridden.examGeo.maxMarkers, 12);
+assert.equal(overridden.examGeo.positionMaxAccuracyM, 80);
 assert.equal(overridden.campus.maxCampuses, 8);
 assert.equal(overridden.campus.defaultRadiusM, 1200);
 assert.equal(overridden.campus.defaultWarnM, 1800);
@@ -269,6 +276,8 @@ assert.equal(overridden.campus.defaultSubmitM, 5000);
 assert.equal(overridden.campus.mapSize, '800*450');
 assert.equal(overridden.campus.mapZoom, 15);
 assert.equal(overridden.campus.mapScale, 1);
+assert.equal(overridden.campus.maxPolygonVertices, 32);
+assert.equal(overridden.campus.maxShapeSizeM, 20000);
 assert.equal(overridden.map.staticSize, '500*300');
 assert.equal(overridden.map.staticScale, 1);
 assert.equal(overridden.client.monitorGeoMapMs, 15000);
@@ -297,6 +306,8 @@ const invalidCases = [
   ['TENCENT_MAP_TIMEOUT_MS', '10', '500–15000'],
   ['TENCENT_MAP_TILE_MAX_ZOOM', '99', '1–20'],
   ['TENCENT_MAP_SNAPSHOT_MAX_ENTRIES', '0', '1–1000'],
+  ['PYEXAM_GEO_MAX_ACCURACY_M', '0', '5–5000'],
+  ['PYEXAM_CAMPUS_MAX_VERTICES', '2', '3–256'],
   ['PYEXAM_SESSION_TTL_MS', '0', '不小于 60000'],
   ['PYEXAM_CLIENT_SCREEN_JPEG_QUALITY', '2', '0.1–1'],
   ['PYEXAM_JUDGE_QUEUE_MAX_PENDING', '1.5', '整数'],
@@ -349,6 +360,8 @@ for (const [rel, needle] of [
   ['server/campus-location.js', 'CAMPUS.weatherTtlMs'],
   ['server/campus-location.js', 'CAMPUS.mapSize'],
   ['server/campus-location.js', 'CAMPUS.mapScale'],
+  ['server/campus-location.js', 'CAMPUS.maxPolygonVertices'],
+  ['server/campus-location.js', 'CAMPUS.maxShapeSizeM'],
   ['server/tencent-map.js', 'MAP.staticScale'],
   ['server/map-tiles.js', 'MAP.tileHost'],
   ['server/map-tiles.js', 'MAP.tileMaxZoom'],
@@ -372,6 +385,7 @@ for (const [rel, needle] of [
   ['server/exam.js', 'EXAM_GEO.warnCooldownMs'],
   ['server/exam-geo.js', 'EXAM_GEO.jumpKm'],
   ['server/exam-geo.js', 'EXAM_GEO.maxMarkers'],
+  ['server/exam-geo.js', 'EXAM_GEO.positionMaxAccuracyM'],
   ['server/index.js', 'TRUST_PROXY'],
   ['server/routes/exam.js', 'SCREEN_BODY_LIMIT'],
   ['server/routes/judge.js', 'BODY_LIMITS.stdinBytes'],

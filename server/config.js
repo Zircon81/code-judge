@@ -287,6 +287,8 @@ export const EXAM_GEO = Object.freeze({
   mapSize: envString('PYEXAM_GEO_MAP_SIZE', '640*360'),
   mapZoomMin: envInt('PYEXAM_GEO_MAP_ZOOM_MIN', 4, { min: 1, max: 18 }),
   mapZoomMax: envInt('PYEXAM_GEO_MAP_ZOOM_MAX', 15, { min: 1, max: 18 }),
+  /** 设备精确定位可接受的最大误差（米）：误差更大的定位不参与判定，回退到 IP 定位。 */
+  positionMaxAccuracyM: envInt('PYEXAM_GEO_MAX_ACCURACY_M', 120, { min: 5, max: 5000 }),
 });
 
 /* ---------------- 腾讯位置服务与校区 ---------------- */
@@ -333,6 +335,9 @@ export const CAMPUS = Object.freeze({
   mapSize: envString('PYEXAM_CAMPUS_MAP_SIZE', '800*450'),
   mapZoom: envInt('PYEXAM_CAMPUS_MAP_ZOOM', 16, { min: 4, max: 17 }),
   mapScale: envInt('PYEXAM_CAMPUS_MAP_SCALE', 2, { min: 1, max: 2 }),
+  /** 多边形 / 建筑物边界的顶点数量上限与矩形 / 建筑物边长上限（米）。 */
+  maxPolygonVertices: envInt('PYEXAM_CAMPUS_MAX_VERTICES', 64, { min: 3, max: 256 }),
+  maxShapeSizeM: envInt('PYEXAM_CAMPUS_MAX_SHAPE_M', 50000, { min: 10, max: 500000 }),
 });
 
 /* ---------------- 文件输入与离线同步 ---------------- */
