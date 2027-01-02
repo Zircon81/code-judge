@@ -16,6 +16,7 @@ Code Judge 是面向程序设计课程与局域网考试场景的在线判题与
 - [8. 目录结构](#8-目录结构)
 - [9. 测试与质量](#9-测试与质量)
 - [10. 开发与贡献](#10-开发与贡献)
+- [11. 开源声明与许可](#11-开源声明与许可)
 
 ---
 
@@ -113,12 +114,16 @@ Code Judge 采用「浏览器前端 + Node.js 服务端 + 本地存储」的单�
 | `server/map-tiles.js` | 腾讯地图栅格瓦片服务端代理、坐标校验与内存 LRU 缓存 |
 | `server/offline-sync.js` | 离线学习数据云同步（按用户加密存储） |
 | `server/ws.js` | WebSocket 连接管理、在线推送与员工事件推送 |
+| `server/totp.js`、`server/key-rotation.js` | 超级管理员 TOTP 双因子；vault / pepper 密钥轮换与历史密文重加密 |
+| `server/privacy.js`、`plaintext-migration.js` | 按天留存清理、个人数据导出、账号注销（匿名化保留成绩）与历史明文自动迁移 |
+| `server/security-headers.js`、`rate-limit.js`、`redact.js` | 安全响应头与 CSP、全局请求限流、日志与审计敏感信息脱敏 |
 
 ### 2.4 前端与后台
 
 - 学生端：`public/index.html`、`public/js/main.js` 等，包含练习、组卷、考试、作业、班级、学习记录、AI 工作台与离线入口。
-- 管理后台：`public/admin.html`、`public/js/admin.js` 与 `public/js/admin/*.js`。其中 `admin/` 目录按视图拆分为 `events.js`、`dashboard.js`、`quality.js`、`backups.js`、`proctor-review.js`、`scheduler.js`，由 `admin.js` 注入公共能力后加载。
-- 离线工作台：`public/offline.html` 与配套 `offline-*.js`，支持五页签本地学习与云同步。
+- 管理后台：`public/admin.html`、`public/js/admin.js` 与 `public/js/admin/*.js`。其中 `admin/` 目录按视图拆分为 `events.js`、`dashboard.js`、`quality.js`、`backups.js`、`proctor-review.js`、`scheduler.js` 等模块，由 `admin.js` 注入公共能力后加载；`admin-totp.js` 提供超级管理员两步验证自助面板。
+- 离线工作台：`public/offline.html` 与配套 `offline-*.js`，支持五页签本地学习与云同步；`offline-boot.js` 负责离线口令门禁与模块延迟加载，`offline-vault.js` 负责本地数据加密，`a11y.js` / `a11y.css` 提供无障碍与弱网支持。
+- 桌面端安全桥接：`public/js/secure-store.js` 在 Windows 桌面端调用原生 DPAPI 安全存储，浏览器环境自动回退至标准存储策略。
 - 静态资源：`public/css/`、`public/data/`、`public/vendor/`、`public/icons/`。
 
 ### 2.5 数据存储
@@ -143,7 +148,7 @@ Code Judge 采用「浏览器前端 + Node.js 服务端 + 本地存储」的单�
 | Python | 3.13（版本以仓库根目录 `.python-version` 为准，可用 `PYEXAM_PYTHON_VERSION` 覆盖） |
 | C / C++ 工具链 | 推荐安装 Docker 并拉取判题镜像；或使用 `npm run compiler` 安装本机 UCRT64 编译器（Windows） |
 | 操作系统 | Windows 10/11、Linux 或 macOS |
-| 本地 AI（可选） | 需要额外磁盘空间与内存，模型文件位于 `tools/local-ai` |
+| 本地 AI（可选） | 需要额外磁盘空间与内存，模型文件位于 `tools/local-ai`；未安装时跳过自动预热，设置 `PYEXAM_AI_WARMUP=1` 可强制检查 |
 
 ### 3.2 安装与启动
 
@@ -312,7 +317,7 @@ stop.bat --all               停止所有匹配实例（需确认）
 ### 4.4 作业与班级
 
 - **作业**：按班级或指定学生布置，独立核算完成度、截止时间、迟交与未交名单；支持提醒推送、结算留档与按班级导出。
-- **班级**：支持创建班级、增删成员、CSV 名单导入（带 BOM 与公式注入防护）、班级学情分析、作业与考试按班级下发。
+- **班级**：支持创建班级、增删成员、CSV 名单导入（带 BOM 与公式注入防护）、班级学情分析、作业与考试按班级下发。CSV 名单每行须填写至少 8 位的独立初始密码；空密码或短密码将返回行号并跳过该行，不分配统一密码。
 - **管理员账号**：管理员不参加考试；教师、助教、监考员作为后台角色出现在用户管理中，不计入学生应考名单。
 
 ### 4.5 管理后台
@@ -374,13 +379,13 @@ stop.bat --all               停止所有匹配实例（需确认）
 | 记忆卡 | 知识卡片分组、间隔复习、三档评分与浏览搜索 |
 | 同步 | 本地数据统计、账号云同步、三方合并、冲突策略与备份导入导出 |
 
-离线数据使用「离线口令」加密：首次进入需设置至少 8 位口令（PBKDF2-SHA256，310000 次迭代 + AES-256-GCM），之后每次打开离线工作台都需输入口令解锁；草稿、自测成绩、记忆卡、同步基线与冲突记录在 localStorage 中只保存密文（`cjenc1:` 前缀），旧版明文数据在首次解锁时自动迁移加密。口令只保存在内存中、不上传服务器，忘记口令只能清空本机离线数据后重设。离线云同步通过 `GET / POST / api/offline-sync` 完成，服务端按用户加密保存快照并限制体积；离线页面缓存与版本由 Service Worker 管理。
+离线数据使用「离线口令」加密：首次进入需设置至少 8 位口令（PBKDF2-SHA256，310000 次迭代 + AES-256-GCM），之后每次打开离线工作台都需输入口令解锁；草稿、自测成绩、记忆卡、同步基线与冲突记录在 localStorage 中只保存密文（`cjenc1:` 前缀），旧版明文数据在首次解锁时自动迁移加密。口令只保存在内存中、不上传服务器，忘记口令只能清空本机离线数据后重设。离线云同步通过 `GET / POST /api/offline-sync` 完成，服务端按用户加密保存快照并限制体积；离线页面缓存与版本由 Service Worker 管理。
 
 ### 4.8 多端客户端
 
 | 客户端 | 说明 |
 |:--|:--|
-| Windows 桌面端 | Tauri 2 + Rust；连接器与平台双窗口、全屏切换、托盘、离线工作台、运行诊断、服务器地址与二维码、最近连接记录、安装向导与自动启动 |
+| Windows 桌面端 | Tauri 2 + Rust；连接器与平台双窗口、全屏切换、托盘、离线工作台、运行诊断、服务器地址与二维码、最近连接记录、安装向导与自动启动；「记住我」令牌由 Windows DPAPI 原生安全存储托管 |
 | Android | WebView 容器；连接配置、离线工作台、内置 CA 公钥、多语言资源 |
 | 鸿蒙 | ArkTS 容器；连接配置、离线工作台、多语言资源与返回键处理 |
 | 快捷方式 | `npm run clients` 下载并校验客户端产物后生成相对路径快捷方式 |
@@ -391,7 +396,7 @@ stop.bat --all               停止所有匹配实例（需确认）
 
 ### 5.1 配置机制
 
-- 全部服务端配置集中在 `server/config.js`，按功能分组为 `LIMITS`、`JUDGE`、`BODY_LIMITS`、`SEAL`、`RECOVERY`、`DOCKER`、`IP_INTEL`、`STORE`、`AUTH`、`SECURITY_LIMITS`、`PRESENCE`、`SCREEN`、`EXAM_GEO`、`MAP`、`CAMPUS`、`FILE_LIMITS`、`OFFLINE`、`RUNTIME`、`REMINDER`、`AI`、`CERT`、`ADMIN_ALERTS`、`SCHEDULER`、`CLIENT`。
+- 全部服务端配置集中在 `server/config.js`，按功能分组为 `LIMITS`、`JUDGE`、`BODY_LIMITS`、`SEAL`、`SECURITY_HEADERS`、`RATE_LIMIT`、`ADMIN_GUARD`、`TLS`、`VAULT`、`WS`、`BACKUP`、`PRIVACY`、`RECOVERY`、`DOCKER`、`IP_INTEL`、`STORE`、`AUTH`、`SECURITY_LIMITS`、`PRESENCE`、`SCREEN`、`EXAM_GEO`、`MAP`、`CAMPUS`、`OUTLINE`、`BUILDING_INDEX`、`FILE_LIMITS`、`OFFLINE`、`RUNTIME`、`REMINDER`、`AI`、`CERT`、`ADMIN_ALERTS`、`SCHEDULER`、`CLIENT`。
 - 所有可调参数支持环境变量覆盖；非法取值（越界、格式错误、枚举外）会在启动阶段报错并指出变量名与合法范围。
 - 服务端通过 `GET /api/config` 与页面注入 `globalThis.__CODEJUDGE_CONFIG__` 向前端提供非敏感运行时参数；前端在 `public/js/config.js` 中读取并校验。
 - 密钥类配置不进入版本库，也不下发到浏览器。完整参数清单、默认值与校验范围以 `server/config.js` 为准。
@@ -552,11 +557,12 @@ stop.bat --all               停止所有匹配实例（需确认）
 | 分组 | 对应内容 |
 |:--|:--|
 | `LIMITS` / `JUDGE` / `BODY_LIMITS` | 判题资源与请求体限制 |
-| `AUTH` / `SECURITY_LIMITS` / `SEAL` | 账号、风控与信封会话 |
+| `AUTH` / `SECURITY_LIMITS` / `SEAL` / `SECURITY_HEADERS` / `RATE_LIMIT` / `ADMIN_GUARD` / `TLS` | 账号、风控、信封会话、响应头、限流、危险操作与 TLS |
+| `VAULT` / `BACKUP` / `PRIVACY` | 根密钥严格模式、备份加密与留存策略 |
 | `PRESENCE` / `SCREEN` / `EXAM_GEO` / `MAP` / `CAMPUS` / `OUTLINE` / `BUILDING_INDEX` | 监考、投屏、地理、位置服务、建筑物轮廓与离线建筑库 |
 | `ADMIN_ALERTS` / `SCHEDULER` | 后台告警、自动备份、考试模板与定时任务 |
 | `AI` / `FILE_LIMITS` / `OFFLINE` / `REMINDER` | 本地 AI、附件、离线同步与提醒 |
-| `STORE` / `IP_INTEL` / `DOCKER` / `RUNTIME` / `CERT` / `CLIENT` | 存储、IP 情报、判题容器、运行时、证书与前端参数 |
+| `STORE` / `IP_INTEL` / `DOCKER` / `RUNTIME` / `RECOVERY` / `WS` / `CERT` / `CLIENT` | 存储、IP 情报、判题容器、运行时、恢复、WebSocket、证书与前端参数 |
 
 ---
 
@@ -568,7 +574,7 @@ stop.bat --all               停止所有匹配实例（需确认）
 
 - **基础路径**：`/api/*`，请求与响应均为 UTF-8 JSON（导出接口返回 CSV，投屏帧返回图片）。
 - **身份认证**：登录后返回令牌，后续请求通过 `Authorization: Bearer <token>` 传递。
-- **请求加密**：客户端与服务端协商信封会话后，请求体与响应体以 AES-256-GCM 加密并带防重放校验；会话不可用时回退明文。
+- **请求加密**：客户端与服务端协商信封会话后，请求体与响应体以 AES-256-GCM 加密，AAD 绑定方向、方法、原始 URL 与会话 id，并携带随机 nonce 与时间戳防重放；`PYEXAM_SEAL_STRICT=1` 时带请求体的写接口必须使用有效信封，禁止明文降级。
 - **错误格式**：`{ "error": "说明", "hint": "可选建议", "code": "可选错误码", "danger": "危险操作描述" }`；常用状态码为 400、401、403、404、409、429、500。
 - **分页约定**：列表接口支持 `paged=1`、`page`、`pageSize`（上限 100），返回 `{ items, total, page, pageSize, totalPages }`；部分资源沿用 `limit` / `offset`。
 - **并发控制**：题目、考试与安全策略写接口支持乐观锁字段 `expectedVersion` / `expectedUpdatedAt` / `expectedPolicyRevision`，版本不一致返回 `409` 与 `code: "CONFLICT"`。
@@ -578,13 +584,14 @@ stop.bat --all               停止所有匹配实例（需确认）
 
 | 方法 | 路径 | 说明 |
 |:--|:--|:--|
-| GET | `/api/health` | 健康检查：服务状态、资源限制、Python 版本等 |
+| GET | `/api/health` | 健康检查：公开返回可用性、限制与隔离标签；管理员登录后额外返回 Python 版本、题量与环境信息 |
 | GET | `/api/config` | 前端运行时非敏感配置 |
 | GET | `/api/languages`、`/api/mode` | 当前可用语言与运行时环境；当前用户模式（练习 / 考试） |
 | GET | `/api/location` | 校区位置与天气 |
 | POST | `/api/auth/register`、`/api/auth/login`、`/api/auth/logout` | 注册、登录（支持安全验证挑战与记住我）、退出 |
 | GET | `/api/auth/me`、`/api/auth/sessions` | 当前用户信息、在线设备列表 |
 | POST | `/api/auth/password`、`/api/auth/nickname`、`/api/auth/sessions/:id` | 修改口令、修改昵称、下线指定设备 |
+| GET / POST | `/api/auth/totp` | 超级管理员两步验证状态查询与绑定 / 启用 / 关闭 |
 | GET | `/api/privacy/export` | 导出本人个人数据（资料、提交、草稿、笔记、收藏、AI 对话与设置） |
 | POST | `/api/privacy/delete` | 注销本人账号（当前密码 + `DELETE` 确认词；匿名化保留成绩，清除个人内容） |
 | POST | `/api/security/telemetry` | 登录后环境遥测上报 |
@@ -675,7 +682,7 @@ stop.bat --all               停止所有匹配实例（需确认）
 | 删除用户、批量删除用户、删除考试、删除班级 | 确认词 + 原因 |
 | 修改角色、批量改角色 | 确认词 + 原因 + 管理员密码 |
 | 重置密码、清空事件中心 | 确认词 + 原因 + 管理员密码 |
-| 修改安全策略、恢复备份、重签完整性清单 | 确认词 + 原因 + 管理员密码 |
+| 修改安全策略、恢复备份、重签完整性清单、注销并匿名化用户 | 确认词 + 原因 + 管理员密码 |
 
 ### 7.3 账号与会话安全
 
@@ -727,7 +734,8 @@ stop.bat --all               停止所有匹配实例（需确认）
 │   ├── exam*.js            # 考试、心跳、投屏、地理、模板、调度
 │   ├── admin-*.js          # 权限、危险操作、事件、看板
 │   ├── ai-*.js / knowledge*.js / tutor*.js
-│   ├── backup*.js / audit.js / integrity.js / seal.js / vault.js / signing.js
+│   ├── backup*.js / audit.js / integrity.js / seal.js / vault.js / signing.js / privacy.js / totp.js / key-rotation.js / plaintext-migration.js
+│   ├── security-headers.js / rate-limit.js / redact.js / security.js / admin-guard.js / admin-events.js
 │   └── tencent-map.js / map-tiles.js / campus-location.js / building-outline.js / building-index.js / geo-coords.js / offline-sync.js / ws.js
 ├── public/                 # 静态前端
 │   ├── index.html          # 学生端
@@ -852,6 +860,8 @@ node tools/gen-hints.js
 - 保持 Python、C、C++ 三语言参考解与测试点同步。
 - 不提交 `data/tencent-map.key`、`data/cert*`、`*.key` 等敏感文件；不删除或覆盖 `.workbuddy/` 下的项目记录。
 - 安全相关改动遵循 `SECURITY.md`，日志与错误响应不得泄露密钥、令牌或用户隐私。
+- 文档中的量化数据须可由代码或文件系统验证，不使用估算值；修改文档后运行 `node tools/check-docs.js` 与 `node tools/check-harness.js`。
+- 第三方依赖、数据源或其许可证发生变化时，同步更新第 11 节「开源声明与许可」。
 
 ### 10.3 术语约定
 
@@ -878,4 +888,58 @@ node tools/gen-hints.js
 
 ---
 
-维护要求：文档中的量化数据须可由代码或文件系统验证，不使用估算值；更新前运行 `node tools/check-docs.js` 与 `node tools/check-harness.js`。
+## 11. 开源声明与许可
+
+### 11.1 项目版权与许可状态
+
+- 除非文件内另有说明，本仓库中由项目作者创作的源代码、文档、题库、测试点、界面与构建脚本的著作权归 **Zircon81** 所有（Copyright © 2027 Zircon81. All rights reserved.）。
+- 截至本版本，仓库根目录尚未附带统一的开源许可证文件（`LICENSE`）。在作者发布明确的 `LICENSE` 之前，本仓库不构成对原创内容的开源授权；未经著作权人书面许可，不得复制、修改、商用或二次分发原创内容。若后续添加 `LICENSE`，以该文件条款为准。
+- 仓库内置或引用的第三方开源组件、数据与服务仍分别遵循其原有许可证（见 11.2 与 11.3）。第三方许可证不因本项目的版权声明而改变。
+- 桌面安装包内附《Code Judge 桌面客户端软件许可与使用协议》（`desktop/nsis/LICENSE*.txt`），仅适用于该安装包及其内置桌面程序；该协议与仓库第三方组件的许可相互独立。
+
+### 11.2 第三方开源组件
+
+以下列表按主要用途归类，版本以 `package.json`、`desktop/Cargo.lock`、`public/vendor/` 及 `public/js/` 随附文件为准。若组件包含子依赖或随附字体、模型，其许可文本以组件自带的 `LICENSE` / `NOTICE` 文件为准。
+
+| 组件 | 版本 / 位置 | 许可证 | 用途 |
+|:--|:--|:--|:--|
+| Pyodide | 0.28.3 / `public/vendor/pyodide/` | MPL-2.0 | 浏览器内 Python 运行时；随附 CPython 遵循 PSF License |
+| YoWASP Clang / Runtime | 22.0.0-git20542-10 / 11.0.75 | ISC | 浏览器内 C/C++ 编译；所含 LLVM / Clang / LLD 遵循上游 Apache-2.0 WITH LLVM-exception 等许可 |
+| CodeMirror 6 与 Lezer | `@codemirror/*` / `@lezer/*` 6.x、1.x | MIT | 可选代码编辑器与语法解析 |
+| Monaco Editor | 0.58.0 | MIT | 可选代码编辑器与 Diff 视图 |
+| KaTeX | 0.19.8 / `public/vendor/katex/` | MIT | 题面与解析的 LaTeX 公式渲染；随附字体文件遵循其自带许可 |
+| markdown-it / markdown-it-texmath | 15.2.2 / 1.0.0 | MIT | Markdown 与公式解析 |
+| DOMPurify | 3.5.3 | MPL-2.0 OR Apache-2.0 | HTML 内容净化 |
+| htmlparser2 | 12.0.0 | MIT | HTML 解析 |
+| ipaddr.js | 2.5.0 | MIT | IP 地址解析 |
+| Tesseract.js 及 OCR 资源 | `public/js/ocr/` | Apache-2.0（含随附许可文本） | 浏览器本地 OCR 识别 |
+| jsQR | `public/js/qr/dist/jsQR.js` | Apache-2.0 | 二维码扫描 |
+| qrcode（Kazuhiko Arase） | `public/js/qr/qrcode.js` | MIT | 二维码生成 |
+| Tauri 2 及 Rust 依赖 | `desktop/Cargo.toml` / `Cargo.lock` | MIT / Apache-2.0 / BSD 等 | Windows 桌面端框架与系统集成；各 crate 许可见 `Cargo.lock` 与包元数据 |
+| AndroidX WebKit / Core | `mobile/android/app/libs/` | Apache-2.0 | Android 客户端 WebView 与基础组件 |
+| esbuild | 0.28.2 | MIT | 仅开发与构建阶段使用（打包前端 vendor 资源） |
+
+其他说明：
+
+- **WebView2 Runtime**：Windows 桌面安装包内置 Microsoft 官方 WebView2 离线安装器，受 Microsoft 软件许可条款约束，不属于开源组件。
+- **本地 AI 模型（可选）**：`tools/local-ai/` 下的模型与运行器不随仓库强制分发，各自遵循模型提供方许可证，详见 `tools/local-ai/MODELS.md` 及随附 `Apache-2.0.txt`、`DeepSeek-LICENSE.txt`、`Whisper-LICENSE.txt` 等许可文件；使用或再分发前须核对相应条款。
+- **运行时与工具链**：Node.js（MIT）、Python（PSF License）、GCC / MSVC 等由部署环境自行安装，遵循各自许可证。
+
+### 11.3 开源数据与第三方服务
+
+| 来源 | 许可 / 条款 | 使用方式 |
+|:--|:--|:--|
+| OpenStreetMap | ODbL 1.0（© OpenStreetMap contributors） | 全国离线建筑轮廓库由 OSM 数据构建（`tools/build-building-index.py`）；离线库不随仓库提交，构建与展示保留 OSM 署名，界面状态条标注 `© OpenStreetMap contributors（ODbL）` |
+| 高德行政区划 API | 高德开放平台服务条款 | 仅在构建离线区县表时下载省 / 市 / 区县数据（`tools/fetch-regions.mjs`），需使用自有 Key |
+| DataV GeoAtlas | 数据平台使用条款 | 仅在构建阶段下载区县边界并简化为离线边界文件，需遵守来源平台条款 |
+| 腾讯位置服务 | 腾讯位置服务开发者协议 | 逆地理编码、地点搜索、AOI、天气、静态图与地图瓦片按需调用，需配置自有 Key；离线建筑库未命中时才发起查询 |
+
+- 离线建筑库与区县边界数据属于构建产物，位于 `data/building-index/` 并在 `.gitignore` 中排除，不随源代码仓库分发；如对外再分发由 OSM 数据生成的离线库，须同时遵守 ODbL 1.0 的署名与相同方式共享要求。
+- 第三方地图、定位与行政区划数据仅用于本平台教学与校区管理场景；使用者应自行确认其账号权限、配额与数据使用范围符合各平台条款。
+- 仓库中如存在未列明来源的第三方素材，以对应文件内的版权声明或许可文本为准；如发现遗漏，请通过仓库 Issue 或 Security 渠道反馈。
+
+### 11.4 合规说明与致谢
+
+- 再分发本项目或其安装包时，请保留 `public/js/ocr/LICENSE`、`public/js/qr/LICENSE`、`public/js/ocr/worker.min.js.LICENSE.txt` 等随附许可文本，以及 OpenStreetMap 署名与第三方组件声明；不得移除、篡改程序中的版权与许可标识。
+- 感谢 Pyodide、CPython、LLVM / Clang、YoWASP、CodeMirror、Monaco Editor、KaTeX、markdown-it、Tesseract.js、jsQR、Tauri、Rust 社区、OpenStreetMap 贡献者及所有开源项目作者的工作，本平台的部分能力建立在这些开放成果之上。
+- 如需报告许可证或署名问题，请通过仓库 Issue 联系维护者；安全相关问题请遵循 [SECURITY.md](SECURITY.md) 的私密报告流程。
