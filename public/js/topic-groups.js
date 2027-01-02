@@ -1,5 +1,5 @@
 /**
- * 专题分层：把 35 个专题归入 5 个学习领域，供学生端专题导航、
+ * 专题分层：把 42 个专题归入 5 个学习领域，供学生端专题导航、
  * 后台题库目录分组与题库卡片分组共用（浏览器与 Node 均可导入）。
  *
  * 只定义展示层次，不改变专题的 key、顺序或统计数据；
@@ -13,23 +13,23 @@ export const TOPIC_GROUPS = [
   },
   {
     id: 'algorithms', name: '算法与实现', icon: '⚙️', level: '进阶',
-    desc: '枚举、模拟、贪心、搜索、位运算、前缀优化、分治归并与编码校验',
-    keys: ['algorithms', 'advanced', 'simulation', 'scenario', 'search', 'greedy', 'bitwise', 'prefix', 'divide-conquer', 'encoding'],
+    desc: '枚举、模拟、贪心、搜索、位运算、前缀优化、分治归并、编码校验、高精度与字符串匹配',
+    keys: ['algorithms', 'advanced', 'simulation', 'scenario', 'search', 'greedy', 'bitwise', 'prefix', 'divide-conquer', 'encoding', 'bigint', 'string-matching'],
   },
   {
     id: 'math', name: '数学与动态规划', icon: '📐', level: '进阶',
-    desc: '动态规划设计、数论、组合计数、计算几何与博弈',
-    keys: ['dp', 'math', 'geometry', 'combinatorics', 'games'],
+    desc: '动态规划设计、数论、组合计数、计算几何、博弈、矩阵代数与概率期望',
+    keys: ['dp', 'math', 'geometry', 'combinatorics', 'games', 'matrix', 'probability'],
   },
   {
     id: 'structures', name: '数据结构与图论', icon: '🌳', level: '进阶',
-    desc: '线性结构、链表、字典树、树、图论与并查集',
-    keys: ['datastruct', 'linked-list', 'trie', 'graph', 'dsu', 'trees'],
+    desc: '线性结构、链表、字典树、树、图论、并查集、树状数组线段树与网络流匹配',
+    keys: ['datastruct', 'linked-list', 'trie', 'graph', 'dsu', 'trees', 'segment-tree', 'flow-matching'],
   },
   {
     id: 'oop', name: '面向对象与工具', icon: '🧩', level: '进阶',
-    desc: '类与对象设计、文件读写、STL 常用库与正则文本处理',
-    keys: ['oop', 'classes', 'stl', 'fileio', 'regex'],
+    desc: '类与对象设计、文件读写、STL 常用库、正则文本处理与解析器解释器',
+    keys: ['oop', 'classes', 'stl', 'fileio', 'regex', 'parsers'],
   },
 ];
 

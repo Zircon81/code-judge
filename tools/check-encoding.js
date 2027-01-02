@@ -89,9 +89,9 @@ for (const [id, sample] of Object.entries(expectedSamples)) {
 }
 
 const totalTests = questions.reduce((n, q) => n + (q.tests || []).length, 0);
-assert.equal(questions.length, 1050, '题库总量应为 1050');
-assert.equal(topics.length, 35, '专题总数应为 35');
-assert.equal(totalTests, 8071, '测试点总数应为 8071');
+assert.equal(questions.length, 1260, '题库总量应为 1260');
+assert.equal(topics.length, 42, '专题总数应为 42');
+assert.equal(totalTests, 9331, '测试点总数应为 9331');
 assert.ok(manifest?.files?.['questions.json']?.sha256, '清单应记录题库哈希');
 assert.equal(manifest.files['questions.json'].sha256.length, 64, '清单哈希长度');
 

@@ -41,6 +41,7 @@ export const TIERS = {
     'check-file-topic.js',
     'check-bank-2027.js',
     'check-encoding.js',
+    'check-bank-2028.js',
     'check-existing-optimizations.js',
     'check-learning-workflows.js',
     'check-sandbox.js',

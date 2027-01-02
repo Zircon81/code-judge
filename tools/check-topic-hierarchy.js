@@ -2,12 +2,12 @@
  * 专题层次与题库分组回归。
  *
  * 覆盖：
- *   ① topic-groups.js：35 个专题不重不漏归入 5 个领域、未知专题落入「更多专题」、领域进度汇总
- *   ② 学生端专题导航：5 个领域标签 + 当前领域专题卡片、35 张专题卡始终在 DOM、切换领域与切题后高亮同步、
+ *   ① topic-groups.js：42 个专题不重不漏归入 5 个领域、未知专题落入「更多专题」、领域进度汇总
+ *   ② 学生端专题导航：5 个领域标签 + 当前领域专题卡片、42 张专题卡始终在 DOM、切换领域与切题后高亮同步、
  *      移动端无横向溢出
- *   ③ 后台题库：5 个领域筛选标签（题数合计 1050）、专题目录按领域分组可折叠（展开/收起/展开全部）、
- *      窄屏专题下拉用 optgroup 分组、选领域筛选题量（300/1050）、选专题自动归属领域（动态规划 30 题）、
- *      重置恢复全部 1050 题、移动端无横向溢出
+ *   ③ 后台题库：5 个领域筛选标签（题数合计 1260）、专题目录按领域分组可折叠（展开/收起/展开全部）、
+ *      窄屏专题下拉用 optgroup 分组、选领域筛选题量（360/1260）、选专题自动归属领域（动态规划 30 题）、
+ *      重置恢复全部 1260 题、移动端无横向溢出
  * 用法：node tools/check-topic-hierarchy.js
  */
 import assert from 'node:assert/strict';
@@ -34,7 +34,7 @@ assert.deepEqual(groups.map(g => g.id), ['fundamentals', 'algorithms', 'math', '
 assert.equal(groups.reduce((n, g) => n + g.topics.length, 0), topics.length, '所有专题都应归入某个领域');
 assert.equal(new Set(groups.flatMap(g => g.topics.map(t => t.key))).size, topics.length, '专题不得重复归组');
 assert.equal(groups[0].topics.length, 9, '语言基础应含 9 个专题');
-assert.equal(groups[1].topics.length, 10, '算法与实现应含 10 个专题');
+assert.equal(groups[1].topics.length, 12, '算法与实现应含 12 个专题');
 assert.equal(groupOfTopic('dp')?.id, 'math', '动态规划应归入数学与动态规划');
 assert.equal(groupOfTopic('classes')?.id, 'oop', '类应归入面向对象与工具');
 assert.equal(groupOfTopic('fileio')?.id, 'oop', '文件操作应归入面向对象与工具');
@@ -44,8 +44,9 @@ assert.equal(groupOfTopic('trie')?.id, 'structures', '字典树应归入数据�
 assert.equal(groupOfTopic('divide-conquer')?.id, 'algorithms', '分治应归入算法与实现');
 assert.equal(groupOfTopic('regex')?.id, 'oop', '正则文本应归入面向对象与工具');
 assert.equal(groupOfTopic('encoding')?.id, 'algorithms', '编码与校验应归入算法与实现');
-assert.equal(groups[3].topics.length, 6, '数据结构与图论应含 6 个专题');
-assert.equal(groups[4].topics.length, 5, '面向对象与工具应含 5 个专题');
+assert.equal(groups[2].topics.length, 7, '数学与动态规划应含 7 个专题');
+assert.equal(groups[3].topics.length, 8, '数据结构与图论应含 8 个专题');
+assert.equal(groups[4].topics.length, 6, '面向对象与工具应含 6 个专题');
 assert.equal(groupOfTopic('not-exist'), null, '未知专题不归属任何领域');
 const withUnknown = groupTopics([...topics, { key: 'extra', name: '新增专题' }]);
 assert.equal(withUnknown.at(-1).id, 'other', '未登记专题应落入更多专题');
@@ -122,7 +123,7 @@ try {
   assert.equal(nav.panels, 5, '应为每个领域渲染专题面板');
   assert.equal(nav.visiblePanel, 'fundamentals', '只显示当前领域的专题面板');
   assert.deepEqual(nav.visibleTabs, ['basics', 'strings', 'strplus', 'lists', 'dicts', 'functions', 'pointers', 'structs', 'exceptions-generators'], '语言基础应按学习顺序展示 9 个专题');
-  assert.equal(nav.allTabs, 35, '35 张专题卡应始终保留在 DOM 中');
+  assert.equal(nav.allTabs, 42, '42 张专题卡应始终保留在 DOM 中');
   assert.equal(nav.selected, 'basics', '第一个专题默认选中');
   assert.equal(nav.overflow, false, '桌面端不应横向溢出');
 
@@ -136,7 +137,7 @@ try {
   }));
   assert.equal(switched.pressed, 'algorithms', '点击领域标签应高亮该领域');
   assert.equal(switched.visiblePanel, 'algorithms');
-  assert.equal(switched.visibleTabs.length, 10, '算法与实现应展示 10 个专题');
+  assert.equal(switched.visibleTabs.length, 12, '算法与实现应展示 12 个专题');
   assert.ok(switched.visibleTabs.includes('algorithms') && switched.visibleTabs.includes('prefix'), '算法与实现应包含算法入门与前缀和');
 
   // 点击专题切题
@@ -199,26 +200,26 @@ try {
     rows: document.querySelectorAll('#qTable tbody tr').length,
   }));
   assert.deepEqual(bank.domains.map(d => d.id), ['', 'fundamentals', 'algorithms', 'math', 'structures', 'oop'], '题库应有 6 个领域筛选标签（含全部领域）');
-  assert.equal(bank.domains.reduce((n, d) => n + (d.id ? d.count : 0), 0), 1050, '5 个领域的题数之和应等于全库题数');
-  assert.deepEqual(bank.domains.filter(d => d.id).map(d => d.count), [270, 300, 150, 180, 150], '各领域题数应与题库分布一致');
+  assert.equal(bank.domains.reduce((n, d) => n + (d.id ? d.count : 0), 0), 1260, '5 个领域的题数之和应等于全库题数');
+  assert.deepEqual(bank.domains.filter(d => d.id).map(d => d.count), [270, 360, 210, 240, 180], '各领域题数应与题库分布一致');
   assert.equal(bank.domainPressed, '', '默认选中全部领域');
   assert.deepEqual(bank.groupHeads.map(g => g.id), ['fundamentals', 'algorithms', 'math', 'structures', 'oop'], '侧栏应按 5 个领域分组');
   assert.equal(bank.groupHeads[0].expanded, 'true', '默认展开第一个领域');
   assert.ok(bank.groupHeads.slice(1).every(g => g.expanded === 'false'), '其他领域默认折叠');
   assert.deepEqual(bank.openItems, ['basics', 'strings', 'strplus', 'lists', 'dicts', 'functions', 'pointers', 'structs', 'exceptions-generators'], '展开的语言基础应显示 9 个专题');
-  assert.equal(bank.allTopics, 36, '专题目录应保留全部专题按钮（含全部专题）');
+  assert.equal(bank.allTopics, 43, '专题目录应保留全部专题按钮（含全部专题）');
   assert.equal(bank.toggle, '展开全部');
-  assert.deepEqual(bank.optgroups.map(g => g.count), [9, 10, 5, 6, 5], '窄屏专题下拉应按领域 optgroup 分组');
-  assert.equal(bank.optionCount, 36, '专题下拉选项数应为 35 个专题 + 全部专题');
+  assert.deepEqual(bank.optgroups.map(g => g.count), [9, 12, 7, 8, 6], '窄屏专题下拉应按领域 optgroup 分组');
+  assert.equal(bank.optionCount, 43, '专题下拉选项数应为 42 个专题 + 全部专题');
   assert.equal(bank.rows, 12, '默认每页 12 题不受分组影响');
   assert.equal(bank.title, '全部专题');
-  assert.ok(bank.count.startsWith('1050 / 1050'), '全部领域应显示全库题数');
+  assert.ok(bank.count.startsWith('1260 / 1260'), '全部领域应显示全库题数');
 
   // 折叠/展开单个领域
   await page.evaluate(() => document.querySelector('#bankTopics .bank-group-head[data-group="math"]').click());
   await sleep(150);
   assert.equal(await page.evaluate(() => document.querySelector('#bankTopics .bank-group-head[data-group="math"]').getAttribute('aria-expanded')), 'true', '点击领域标题应展开分组');
-  assert.equal(await page.evaluate(() => document.querySelectorAll('#bankTopics .bank-group-items:not([hidden]) .bank-topic').length), 14, '展开数学与动态规划后应显示 14 个专题');
+  assert.equal(await page.evaluate(() => document.querySelectorAll('#bankTopics .bank-group-items:not([hidden]) .bank-topic').length), 16, '展开数学与动态规划后应显示 16 个专题');
   // 展开全部 / 收起全部
   await page.click('#bankTopicsToggle');
   await sleep(150);
@@ -238,7 +239,7 @@ try {
   }));
   assert.equal(byDomain.pressed, 'algorithms', '点击领域后该标签应高亮');
   assert.equal(byDomain.title, '算法与实现 · 全部专题', '标题应体现当前领域');
-  assert.ok(byDomain.count.startsWith('300 / 1050'), '算法与实现应筛选出 300 题');
+  assert.ok(byDomain.count.startsWith('360 / 1260'), '算法与实现应筛选出 360 题');
   assert.deepEqual(byDomain.visibleGroups, ['algorithms'], '侧栏应只显示当前领域的专题');
   assert.equal(byDomain.qTopic, '', '切换领域应清空具体专题筛选');
   assert.equal(byDomain.rows, 12);
@@ -255,7 +256,7 @@ try {
     activeTopic: document.querySelector('#bankTopics .bank-topic[aria-pressed="true"]')?.dataset.topic,
   }));
   assert.equal(byTopic.title, '贪心');
-  assert.ok(byTopic.count.startsWith('30 / 1050'));
+  assert.ok(byTopic.count.startsWith('30 / 1260'));
   assert.equal(byTopic.pressedDomain, 'algorithms');
   assert.deepEqual(byTopic.visibleGroups, ['algorithms']);
   assert.equal(byTopic.activeTopic, 'greedy', '选中的专题应高亮');
@@ -279,7 +280,7 @@ try {
 
   // 重置恢复全部
   await page.click('#qReset');
-  await page.waitForFunction(() => document.getElementById('qCount')?.textContent.startsWith('1050 /'), { timeout: 10000 });
+  await page.waitForFunction(() => document.getElementById('qCount')?.textContent.startsWith('1260 /'), { timeout: 10000 });
   await sleep(400);
   const reset = await page.evaluate(() => ({
     title: document.getElementById('bankTitle').textContent,
@@ -311,7 +312,7 @@ try {
   assert.equal(bankMobile.navHidden, true, '窄屏隐藏桌面端专题目录');
 
   assert.deepEqual(errors, [], '页面不应有脚本错误');
-  console.log(`专题层次与题库分组回归通过：35 专题 → 5 领域分组、学生端两层专题导航（含跨领域跟随与移动端）、后台领域筛选/可折叠目录/分组下拉（300 与 30 题筛选、重置恢复）全部通过`);
+  console.log(`专题层次与题库分组回归通过：42 专题 → 5 领域分组、学生端两层专题导航（含跨领域跟随与移动端）、后台领域筛选/可折叠目录/分组下拉（360 与 30 题筛选、重置恢复）全部通过`);
 } catch (error) {
   console.error(error);
   process.exitCode = 1;
