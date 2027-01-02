@@ -33,6 +33,10 @@ export default class EntryAbility extends UIAbility {
     } catch {
       /* 窗口能力不可用时保持默认布局。 */
     }
-    stage.loadContent('pages/Index');
+    try {
+      stage.loadContent('pages/Index');
+    } catch {
+      /* 页面加载异常时由系统保持启动页。 */
+    }
   }
 }

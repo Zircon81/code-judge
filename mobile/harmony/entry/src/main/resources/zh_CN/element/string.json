@@ -1,10 +1,6 @@
 {
   "string": [
     {
-      "name": "app_name",
-      "value": "Code Judge"
-    },
-    {
       "name": "permission_camera_reason",
       "value": "用于扫描桌面端配对二维码、拍摄识别题目"
     },
@@ -122,11 +118,11 @@
     },
     {
       "name": "status_clipboard_pasted",
-      "value": "已从剪贴板粘贴配对码。"
+      "value": "已从系统菜单粘贴配对码。"
     },
     {
-      "name": "err_clipboard_empty",
-      "value": "剪贴板为空或不可读取。"
+      "name": "status_paste_hint",
+      "value": "已聚焦配对码输入框，请长按并选择「粘贴」。"
     }
   ]
 }

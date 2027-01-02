@@ -1,10 +1,6 @@
 {
   "string": [
     {
-      "name": "app_name",
-      "value": "Code Judge"
-    },
-    {
       "name": "permission_camera_reason",
       "value": "Scan pairing QR codes from the desktop app or capture problems"
     },
@@ -122,11 +118,11 @@
     },
     {
       "name": "status_clipboard_pasted",
-      "value": "Pairing code pasted from clipboard."
+      "value": "Pasted from system menu."
     },
     {
-      "name": "err_clipboard_empty",
-      "value": "Clipboard is empty or unavailable."
+      "name": "status_paste_hint",
+      "value": "Pairing field is focused. Long-press it and choose Paste from the system menu."
     }
   ]
 }

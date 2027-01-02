@@ -74,6 +74,24 @@ if (!(Test-Path "$libs/zxing.jar")) {
 
 }
 
+if (!(Test-Path "$libs/androidx-annotation.jar")) {
+
+    if (!(Test-Path "$deps/androidx-annotation.jar")) {
+
+        Invoke-Native '下载 androidx.annotation' { curl.exe -fLsS --retry 2 -o "$deps/androidx-annotation.jar" https://dl.google.com/dl/android/maven2/androidx/annotation/annotation-jvm/1.8.2/annotation-jvm-1.8.2.jar }
+
+    }
+
+    Copy-Item "$deps/androidx-annotation.jar" "$libs/androidx-annotation.jar"
+
+}
+
+if (!(Test-Path "$deps/kotlin-stdlib.jar")) {
+
+    Invoke-Native '下载 kotlin-stdlib' { curl.exe -fLsS --retry 2 -o "$deps/kotlin-stdlib.jar" https://repo.maven.apache.org/maven2/org/jetbrains/kotlin/kotlin-stdlib/2.0.21/kotlin-stdlib-2.0.21.jar }
+
+}
+
 Copy-Item ../../data/certs/ca.cer "$work/res/raw/judge_ca.cer"
 
 Invoke-Native 'aapt2 编译资源' { & "$tools/aapt2.exe" compile --dir app/src/main/res -o "$work/app.zip" }
@@ -83,10 +101,11 @@ Invoke-Native 'aapt2 编译 CA 资源' { & "$tools/aapt2.exe" compile --dir "$wo
 Invoke-Native 'aapt2 链接清单' { & "$tools/aapt2.exe" link -I $platform --manifest app/src/main/AndroidManifest.xml -A app/src/main/assets --min-sdk-version 26 --target-sdk-version 35 --version-code 4 --version-name 0.3.1 --java "$work/generated" -o "$work/unsigned.apk" "$work/app.zip" "$work/ca.zip" }
 
 $jars = @("$libs/androidx-webkit.jar","$libs/androidx-core.jar","$libs/zxing.jar")
+$compileOnlyJars = @("$libs/androidx-annotation.jar","$deps/kotlin-stdlib.jar")
 
 $sources = (Get-ChildItem app/src/main/java,"$work/generated" -Recurse -Filter '*.java').FullName
 
-Invoke-Native 'javac 编译' { javac "-J-Duser.language=en" -encoding UTF-8 --release 17 -cp (($jars + $platform) -join ';') -d "$work/classes" $sources }
+Invoke-Native 'javac 编译' { javac "-J-Duser.language=en" -encoding UTF-8 --release 17 -cp (($jars + $compileOnlyJars + $platform) -join ';') -d "$work/classes" $sources }
 
 Invoke-Native 'jar 打包' { jar cf "$work/app.jar" -C "$work/classes" . }
 

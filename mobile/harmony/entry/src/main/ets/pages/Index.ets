@@ -4,7 +4,6 @@ import { preferences } from '@kit.ArkData';
 import { scanBarcode, scanCore } from '@kit.ScanKit';
 import { util } from '@kit.ArkTS';
 import { connection } from '@kit.NetworkKit';
-import { pasteboard } from '@kit.BasicServicesKit';
 import { resolvePair, validIp } from './Network';
 
 @Entry
@@ -86,12 +85,16 @@ struct Index {
 
   aboutToAppear(): void {
     const context = this.context();
-    this.store = preferences.getPreferencesSync(context, {name:'pair'});
-    this.ca = util.TextDecoder.create('utf-8').decodeToString(
-      context.resourceManager.getRawFileContentSync('judge_ca.pem'));
     this.status = this.tr('status_hint');
-    this.serverId = this.store.getSync('id','') as string;
-    this.address = this.store.getSync('ip','') as string;
+    try {
+      this.store = preferences.getPreferencesSync(context, {name:'pair'});
+      this.ca = util.TextDecoder.create('utf-8').decodeToString(
+        context.resourceManager.getRawFileContentSync('judge_ca.pem'));
+      this.serverId = this.store.getSync('id','') as string;
+      this.address = this.store.getSync('ip','') as string;
+    } catch {
+      /* 本地存储或内置证书不可用时按未配对状态继续，用户可手动重试。 */
+    }
     try {
       this.netListener = connection.createNetConnection();
       this.netListener.register(() => {});
@@ -163,21 +166,11 @@ struct Index {
   }
 
   private paste(): void {
+    this.status = this.tr('status_paste_hint');
     try {
-      const board = pasteboard.getSystemPasteboard();
-      if (!board.hasDataSync()) {
-        this.status = this.tr('err_clipboard_empty');
-        return;
-      }
-      const text = board.getDataSync().getPrimaryText();
-      if (this.parse(text)) {
-        this.status = this.tr('status_clipboard_pasted');
-        this.connect();
-      } else {
-        this.status = this.tr('status_invalid_pair');
-      }
+      this.getUIContext().getFocusController().requestFocus('pairCodeInput');
     } catch {
-      this.status = this.tr('err_clipboard_empty');
+      /* 聚焦失败时用户仍可长按配对码输入框粘贴。 */
     }
   }
 
@@ -282,8 +275,12 @@ struct Index {
       return true;
     }
     if (!this.connected) return false;
-    if (this.controller.accessBackward()) this.controller.backward();
-    else this.disconnect(this.tr('status_returned'));
+    try {
+      if (this.controller.accessBackward()) this.controller.backward();
+      else this.disconnect(this.tr('status_returned'));
+    } catch {
+      this.disconnect(this.tr('status_returned'));
+    }
     return true;
   }
 
@@ -367,11 +364,19 @@ struct Index {
           Text(this.status).fontSize(15).fontColor(this.subColor()).lineHeight(23)
           Text(this.tr('label_pair')).fontSize(15).fontColor(this.textColor()).margin({top:10})
           TextInput({text:this.serverId,placeholder:this.tr('hint_pair')})
+            .id('pairCodeInput')
             .height(52).fontColor(this.textColor()).backgroundColor(this.surface())
             .placeholderColor(this.placeholder())
             .border({ width: 1, color: this.lineColor() }).borderRadius(12)
             .enabled(!this.busy)
             .onChange((value:string) => { this.serverId = value; this.parse(value); })
+            .onPaste((content:string, event:PasteEvent) => {
+              if (this.parse(content)) {
+                if (event.preventDefault) event.preventDefault();
+                this.status = this.tr('status_clipboard_pasted');
+                this.connect();
+              }
+            })
           Text(this.tr('label_address')).fontSize(15).fontColor(this.textColor())
           TextInput({text:this.address,placeholder:this.tr('hint_address')})
             .height(52).fontColor(this.textColor()).backgroundColor(this.surface())

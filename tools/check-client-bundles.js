@@ -643,7 +643,9 @@ const harmonyIndex = read('mobile/harmony/entry/src/main/ets/pages/Index.ets');
 const trKeys = new Set([...harmonyIndex.matchAll(/this\.tr\('([a-z_]+)'\)/g)].map(m => m[1]));
 const moduleJson = read('mobile/harmony/entry/src/main/module.json5');
 for (const m of moduleJson.matchAll(/\$string:([a-z_]+)/g)) trKeys.add(m[1]);
-const missingHarmony = [...trKeys].filter(key => !(key in harmonyStrings.base));
+const harmonyAppStrings = JSON.parse(read('mobile/harmony/AppScope/resources/base/element/string.json'));
+const harmonyAppMap = Object.fromEntries(harmonyAppStrings.string.map(item => [item.name, item.value]));
+const missingHarmony = [...trKeys].filter(key => !(key in harmonyStrings.base) && !(key in harmonyAppMap));
 check('鸿蒙 Index.ets / module.json5 引用的资源键全部存在',
   missingHarmony.length === 0 && referenced.size >= 20 && trKeys.size >= 20, missingHarmony.join(','));
 check('鸿蒙界面无硬编码中文', !/'[^'\n]*[\u4e00-\u9fff][^'\n]*'/.test(harmonyIndex));
@@ -655,10 +657,11 @@ check('鸿蒙启动即全屏沉浸布局（隐藏状态栏与导航栏）', (() 
   return ability.includes('getMainWindowSync()') && ability.includes('setWindowLayoutFullScreen(true)')
     && ability.includes('setWindowSystemBarEnable([])');
 })());
-check('鸿蒙支持从剪贴板粘贴配对码',
-  harmonyIndex.includes("from '@kit.BasicServicesKit'") && harmonyIndex.includes('pasteboard.getSystemPasteboard()')
-  && harmonyIndex.includes('this.paste()') && harmonyIndex.includes("this.tr('button_paste')")
-  && ['button_paste', 'status_clipboard_pasted', 'err_clipboard_empty']
+check('鸿蒙支持通过系统粘贴菜单粘贴配对码（不申请受限剪贴板权限）',
+  !harmonyIndex.includes('pasteboard') && harmonyIndex.includes('onPaste(') && harmonyIndex.includes('getFocusController()')
+  && harmonyIndex.includes('this.paste()')
+  && harmonyIndex.includes("this.tr('button_paste')") && !moduleJson.includes('READ_PASTEBOARD')
+  && ['button_paste', 'status_clipboard_pasted', 'status_paste_hint']
     .every(key => harmonyLocales.every(folder => key in harmonyStrings[folder])));
 check('鸿蒙 HAP 版本 0.2.1（versionCode 3）', (() => {
   const app = JSON.parse(read('mobile/harmony/AppScope/app.json5'));

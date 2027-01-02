@@ -22,6 +22,7 @@ import java.io.InputStream;
 import java.util.concurrent.*;
 import java.util.regex.*;
 
+@SuppressWarnings("deprecation")
 public final class MainActivity extends Activity {
     private static final Pattern PAIR = Pattern.compile("CJ1:([a-f0-9]{24})@([0-9.]+)",Pattern.CASE_INSENSITIVE);
     /** 从配对码、包含配对码的下载链接或整段二维码文本中提取 [服务器标识, 地址]。 */
