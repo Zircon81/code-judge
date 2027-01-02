@@ -1468,6 +1468,94 @@ export function showExamSummary(summary, opts = {}) {
   }
 }
 
+/* ---------------- 专题条横向滑动 ---------------- */
+
+/** 按当前滚动位置更新两端渐隐提示。 */
+function syncTopicFade(panel) {
+  const max = panel.scrollWidth - panel.clientWidth;
+  const scrollable = max > 2;
+  panel.dataset.fadeLeft = scrollable && panel.scrollLeft > 2 ? '1' : '0';
+  panel.dataset.fadeRight = scrollable && max - panel.scrollLeft > 2 ? '1' : '0';
+}
+
+/** 把当前选中的专题卡滚入可视区（只动专题条，不带动页面滚动）。 */
+function revealActiveTopic(bar) {
+  const panel = bar.querySelector('.topic-panel:not([hidden])');
+  if (!panel) return;
+  syncTopicFade(panel);
+  const active = panel.querySelector('.topic-tab[aria-selected="true"]');
+  if (!active || panel.clientWidth <= 0) return;
+  const max = panel.scrollWidth - panel.clientWidth;
+  if (max <= 2) return;
+  const left = active.getBoundingClientRect().left - panel.getBoundingClientRect().left + panel.scrollLeft;
+  const centered = left - (panel.clientWidth - active.offsetWidth) / 2;
+  panel.scrollLeft = Math.max(0, Math.min(max, centered));
+  syncTopicFade(panel);
+}
+
+/** 让专题条支持滚轮横向滚动与鼠标按住拖动（触屏使用原生惯性滚动）。 */
+function bindTopicScroller(panel) {
+  panel.addEventListener('scroll', () => syncTopicFade(panel), { passive: true });
+
+  /* 纵向滚轮在专题条上转为横向滑动；到达首尾后不再拦截，放行页面滚动 */
+  panel.addEventListener('wheel', event => {
+    if (event.ctrlKey || event.metaKey) return;
+    const max = panel.scrollWidth - panel.clientWidth;
+    if (max <= 2) return;
+    const delta = Math.abs(event.deltaX) > Math.abs(event.deltaY) ? event.deltaX : event.deltaY;
+    if (!delta) return;
+    const next = Math.max(0, Math.min(max, panel.scrollLeft + delta));
+    if (next === panel.scrollLeft) return;
+    event.preventDefault();
+    panel.scrollLeft = next;
+  }, { passive: false });
+
+  let drag = null;
+  let dragMoved = false;
+  panel.addEventListener('pointerdown', event => {
+    if (event.pointerType === 'touch' || event.button !== 0) return;
+    if (panel.scrollWidth - panel.clientWidth <= 2) return;
+    drag = { id: event.pointerId, x: event.clientX, left: panel.scrollLeft };
+    dragMoved = false;
+  });
+  panel.addEventListener('pointermove', event => {
+    if (!drag || event.pointerId !== drag.id) return;
+    const dx = event.clientX - drag.x;
+    if (!dragMoved) {
+      if (Math.abs(dx) < 6) return;
+      dragMoved = true;
+      panel.classList.add('is-dragging');
+      try { panel.setPointerCapture(drag.id); } catch { /* 指针已释放 */ }
+    }
+    event.preventDefault();
+    panel.scrollLeft = drag.left - dx;
+  });
+  const finishDrag = event => {
+    if (!drag || (event && event.pointerId !== drag.id)) return;
+    drag = null;
+    panel.classList.remove('is-dragging');
+    syncTopicFade(panel);
+    if (dragMoved) setTimeout(() => { dragMoved = false; }, 0);
+  };
+  panel.addEventListener('pointerup', finishDrag);
+  panel.addEventListener('pointercancel', finishDrag);
+  panel.addEventListener('lostpointercapture', finishDrag);
+  /* 拖拽结束时吞掉落回卡片上的 click，避免松手误切专题 */
+  panel.addEventListener('click', event => {
+    if (!dragMoved) return;
+    event.preventDefault();
+    event.stopPropagation();
+  }, true);
+}
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('resize', () => {
+    for (const panel of document.querySelectorAll('.topic-panel')) {
+      if (!panel.hidden) syncTopicFade(panel);
+    }
+  }, { passive: true });
+}
+
 /**
  * 专题导航（分层）。上层是 5 个学习领域，下层是当前领域下的专题卡片；
  * 每张专题卡仍显示专题名、题数、已通过数与进度条。
@@ -1565,6 +1653,7 @@ export function renderTopics(topics, activeKey, stats, onPick) {
         bar.dataset.group = group.id;
         for (const item of nav.children) item.setAttribute('aria-pressed', item === chip ? 'true' : 'false');
         for (const panel of panels.children) panel.hidden = panel.dataset.group !== group.id;
+        revealActiveTopic(bar);
       });
       nav.append(chip);
     }
@@ -1581,9 +1670,12 @@ export function renderTopics(topics, activeKey, stats, onPick) {
     panel.setAttribute('aria-label', group.name);
     if (!single) panel.hidden = group.id !== activeGroupId;
     for (const topic of group.topics) panel.append(makeTab(topic));
+    bindTopicScroller(panel);
     panels.append(panel);
   }
   bar.append(panels);
+  /* 渲染后把选中的专题卡滚到可视区（放在下一帧，等布局完成再量宽度） */
+  requestAnimationFrame(() => revealActiveTopic(bar));
 }
 
 /**

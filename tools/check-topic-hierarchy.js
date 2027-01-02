@@ -117,6 +117,13 @@ try {
     allTabs: document.querySelectorAll('#topicBar .topic-tab').length,
     selected: document.querySelector('#topicBar .topic-tab[aria-selected="true"]')?.dataset.topic,
     overflow: document.documentElement.scrollWidth > document.documentElement.clientWidth,
+    /* 专题卡固定单行横向滑动：不换行、容器自身出现横向滚动 */
+    visibleRows: new Set([...document.querySelectorAll('#topicBar .topic-panel:not([hidden]) .topic-tab')]
+      .map(b => Math.round(b.getBoundingClientRect().top))).size,
+    panelScrollable: (() => {
+      const el = document.querySelector('#topicBar .topic-panel:not([hidden])');
+      return !!el && el.scrollWidth > el.clientWidth && getComputedStyle(el).flexWrap === 'nowrap';
+    })(),
   }));
   assert.deepEqual(nav.groups, ['fundamentals', 'algorithms', 'math', 'structures', 'oop'], '应渲染 5 个领域标签');
   assert.deepEqual(nav.pressed, ['fundamentals'], '初始应激活当前专题所在领域');
@@ -126,6 +133,8 @@ try {
   assert.equal(nav.allTabs, 42, '42 张专题卡应始终保留在 DOM 中');
   assert.equal(nav.selected, 'basics', '第一个专题默认选中');
   assert.equal(nav.overflow, false, '桌面端不应横向溢出');
+  assert.equal(nav.visibleRows, 1, '专题卡应单行展示，不换行');
+  assert.ok(nav.panelScrollable, '专题条应可横向滑动');
 
   // 切换领域
   await page.evaluate(() => document.querySelector('#topicBar .topic-group[data-group="algorithms"]').click());
@@ -170,6 +179,13 @@ try {
   // 移动端
   await page.setViewport({ width: 390, height: 844 });
   await sleep(400);
+  const topicCss = readFileSync(path.join(ROOT, 'public/css/base.css'), 'utf8');
+  const topicUi = readFileSync(path.join(ROOT, 'public/js/ui.js'), 'utf8');
+  assert.ok(topicUi.includes('bindTopicScroller') && topicUi.includes("addEventListener('wheel'")
+    && topicUi.includes("addEventListener('pointerdown'"), '专题条应支持滚轮与拖拽横向滑动');
+  assert.ok(/\.topic-panel\s*\{[^}]*flex-wrap:\s*nowrap/.test(topicCss), '专题条容器应固定不换行');
+  assert.ok(/\[data-fade-right="1"\]/.test(topicCss) && /::-webkit-scrollbar-thumb/.test(topicCss), '专题条应有渐隐提示与细滚动条样式');
+
   const mobileNav = await page.evaluate(() => ({
     overflow: document.documentElement.scrollWidth > document.documentElement.clientWidth,
     barWidth: Math.round(document.getElementById('topicBar').getBoundingClientRect().width),

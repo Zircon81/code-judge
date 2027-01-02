@@ -19,10 +19,15 @@ export function mountTutor(teacher,allowed,getEditor,jump,getContext,startPaper)
   launch.id='openTutor';
   launch.className='btn small';
   launch.textContent=teacher?'AI 备课':'AI 助教';
-  /* 页头操作组末尾（「退出」已移入账号详情弹层） */
+  /*
+   * 学生端挂在页头操作组末尾（「退出」已移入账号详情弹层）；
+   * 管理后台仍以页头「退出」按钮为锚点（AI 备课入口插在它前面）。
+   */
   const nav=document.querySelector('.practice-navigation');
   if(nav)nav.append(launch);
-  else $('studyBtn')?.after(launch);
+  else if($('logoutBtn'))$('logoutBtn').before(launch);
+  else if($('studyBtn'))$('studyBtn').after(launch);
+  else document.body.append(launch);
   const css=document.createElement('link');
   css.rel='stylesheet';
   css.href=new URL('../css/tutor.css',import.meta.url).href;

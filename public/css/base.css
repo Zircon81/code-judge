@@ -1522,11 +1522,62 @@ pre {
 
 /* 第二层：当前领域的专题卡片 */
 .topic-panels { min-width: 0; }
-.topic-panel { display: flex; flex-wrap: wrap; gap: var(--sp-2); min-width: 0; }
-.topic-panel .topic-tab { flex: 1 1 148px; max-width: 240px; }
+
+/*
+ * 专题卡片始终保持单行，超出时横向滑动（不换行）。
+ * 容器本身带细滚动条 + 两端渐隐提示 + 滚轮/拖拽横向滑动（交互由 ui.js 接入）。
+ */
+.topic-panel {
+  --topic-fade-l: 0px;
+  --topic-fade-r: 0px;
+  display: flex;
+  flex-wrap: nowrap;
+  gap: var(--sp-2);
+  min-width: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  /* 顶部/左右留出焦点环与悬停抬升的空间，底部留给滚动条 */
+  padding: 4px 4px 9px;
+  margin: -4px -4px 0;
+  scroll-snap-type: x proximity;
+  scroll-padding-inline: 4px;
+  overscroll-behavior-x: contain;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--fg-dim) 32%, transparent) transparent;
+  -webkit-mask-image: linear-gradient(to right, transparent 0, #000 var(--topic-fade-l), #000 calc(100% - var(--topic-fade-r)), transparent 100%);
+  mask-image: linear-gradient(to right, transparent 0, #000 var(--topic-fade-l), #000 calc(100% - var(--topic-fade-r)), transparent 100%);
+}
+
+.topic-panel[data-fade-left="1"] { --topic-fade-l: 28px; }
+.topic-panel[data-fade-right="1"] { --topic-fade-r: 28px; }
+
+.topic-panel::-webkit-scrollbar { height: 6px; }
+.topic-panel::-webkit-scrollbar-track { background: transparent; }
+.topic-panel::-webkit-scrollbar-thumb {
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--fg-dim) 28%, transparent);
+}
+.topic-panel::-webkit-scrollbar-thumb:hover {
+  background: color-mix(in srgb, var(--fg-dim) 46%, transparent);
+}
+
+.topic-panel.is-dragging {
+  cursor: grabbing;
+  scroll-snap-type: none;
+  user-select: none;
+}
+.topic-panel.is-dragging .topic-tab { cursor: grabbing; }
+
+.topic-panel .topic-tab {
+  flex: 0 0 clamp(168px, 15vw, 216px);
+  width: clamp(168px, 15vw, 216px);
+  max-width: none;
+  scroll-snap-align: start;
+}
 .topic-panel[hidden] { display: none !important; }
 
-/* 窄屏：领域标签与专题卡片都改为横向滑动，避免把题目挤出首屏 */
+/* 窄屏：领域标签也改为横向滑动，与专题条一致，避免把题目挤出首屏 */
 @media (max-width: 900px) {
   .topic-groups {
     flex-wrap: nowrap;
@@ -1541,22 +1592,9 @@ pre {
   .topic-groups::-webkit-scrollbar { display: none; }
   .topic-group { flex: 0 0 auto; }
 
-  .topic-panel {
-    flex-wrap: nowrap;
-    overflow-x: auto;
-    padding-bottom: 4px;
-    scrollbar-width: thin;
-    scroll-snap-type: x proximity;
-    scroll-padding-inline: 2px;
-    -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent 100%);
-    mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent 100%);
-  }
-
   .topic-panel .topic-tab {
-    flex: 0 0 auto;
-    min-width: 136px;
-    max-width: none;
-    scroll-snap-align: start;
+    flex-basis: 168px;
+    width: 168px;
   }
 }
 
@@ -1620,9 +1658,11 @@ body.paper-active .topic-tab[aria-selected="true"] {
   align-items: baseline;
   justify-content: space-between;
   gap: var(--sp-2);
+  min-width: 0;
 }
 
 .topic-tab .tt-name {
+  min-width: 0;
   font-size: var(--fs-sm);
   font-weight: 750;
   overflow: hidden;
