@@ -18,19 +18,19 @@ SETUP_FILE = f"Code Judge_{VERSION}_x64-setup.exe"
 CLIENTS = {
     f"Code-Judge-{VERSION}-x64-setup.exe": (
         f"desktop/target/release/bundle/nsis/{SETUP_FILE}",
-        "66177c67ad5ca088fd9becfdb32c4b66274f819702b5454d7c456508061bc0ef",
+        "efc16124c909dc4aab35c4ec5154487736180adb99c634ef46f238c142371489",
     ),
     "code-judge-desktop.exe": (
         "desktop/target/release/code-judge-desktop.exe",
-        "b1f0b3847095fb5ea06b6c75928984366e2e25f7b958a1e153cc744ec0a33a01",
+        "b9de335ae3c9a7fd89fffe047dd916ec17c64f14b15d1137bf4c1cce975711a1",
     ),
     "CodeJudge-debug.apk": (
         "mobile/android/build/CodeJudge-debug.apk",
-        "37a4e6e11b5dbda361608bad94c522078718157271df8c5aba5bf38af5013cd1",
+        "7d46de2cd6639d901f91608a777d376cdaa3f5a57e2b920a9b2bb62b1d8b6a95",
     ),
     "CodeJudge-Harmony-0.2.1.hap": (
         "mobile/harmony/entry/build/default/outputs/default/entry-default-signed.hap",
-        "dee56449ccf4c5753958a79895778fd7ad23b4c6dd7cbaf8d00e970ff61a31fd",
+        "3ba241e1afa31ed9d2729bdedeec738712bd97cf0ca4899a641bcbc05d6b9c23",
     ),
 }
 LINKS = {
