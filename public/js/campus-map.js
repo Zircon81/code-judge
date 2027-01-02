@@ -425,8 +425,7 @@ export function createCampusMap(container, options = {}) {
       const p = project(Number(lat), Number(lng), zoom);
       return { x: p.x - left, y: p.y - top };
     };
-    const cx = width / 2;
-    const cy = height / 2;
+    const anchor = toScreen(data.lat, data.lng);
     const mpp = metersPerPixel(center.lat, zoom);
     const px = meters => Math.max(0, Math.min(60000, meters / mpp));
     const polygonMode = data.boundaryType !== 'circle';
@@ -449,7 +448,8 @@ export function createCampusMap(container, options = {}) {
       for (const circle of circles) {
         const r = px(circle.rM);
         if (r < 0.5) continue;
-        const el = svgEl('circle', { class: circle.cls, cx, cy, r });
+        /* 圆心必须绑定校区起始点的屏幕位置；地图平移 / 缩放后随地图一起移动 */
+        const el = svgEl('circle', { class: circle.cls, cx: anchor.x.toFixed(1), cy: anchor.y.toFixed(1), r });
         const title = svgEl('title');
         title.textContent = circle.label;
         el.append(title);
@@ -502,7 +502,6 @@ export function createCampusMap(container, options = {}) {
       }
     }
 
-    const anchor = toScreen(data.lat, data.lng);
     const pin = svgEl('g', { class: 'cm-pin', transform: `translate(${anchor.x.toFixed(1)} ${anchor.y.toFixed(1)})` });
     pin.append(
       svgEl('circle', { class: 'cm-pin-halo', r: 13 }),

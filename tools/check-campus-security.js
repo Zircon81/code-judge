@@ -721,6 +721,7 @@ try {
     && mapJs.includes('scheduleSnapshot') && mapJs.includes('has-snapshot')
     && mapJs.includes('cm-circle-allow') && mapJs.includes('cm-circle-warn') && mapJs.includes('cm-circle-submit')
     && mapJs.includes('cm-toolbar') && mapJs.includes('cm-legend') && mapJs.includes('cm-scale')
+    && mapJs.includes('cx: anchor.x.toFixed(1), cy: anchor.y.toFixed(1)')
     && mapJs.includes('cm-shape-allow') && mapJs.includes('cm-shape-warn') && mapJs.includes('cm-shape-submit')
     && mapJs.includes('offsetPolygon') && mapJs.includes('cm-vertex') && mapJs.includes('onPickPoint')
     && mapJs.includes('onAddVertex') && mapJs.includes('rectangleVertices') && mapJs.includes('building'),
