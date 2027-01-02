@@ -441,7 +441,8 @@ export function monitorPanel(initialData, options = {}) {
         geoMapPlaceholder.hidden = true;
       }
       const bits = [];
-      if (info.campus) bits.push('校区：' + info.campus.name + (info.radiusKm != null ? '（判定半径 ' + info.radiusKm + ' 公里）' : ''));
+      if (info.campus) bits.push('校区：' + info.campus.name + (info.campus.radiusM ? '（允许 ' + info.campus.radiusM + ' 米）' : (info.radiusKm != null ? '（判定半径 ' + info.radiusKm + ' 公里）' : '')));
+      if ((info.campuses?.length || 0) > 1) bits.push('共 ' + info.campuses.length + ' 个校区');
       bits.push('已定位 ' + (info.mapped || 0) + ' 人');
       if (info.riskCount) bits.push('位置异常 ' + info.riskCount + ' 人');
       if (info.truncated) bits.push('仅标注前 ' + info.mapped + ' 人');
@@ -609,13 +610,19 @@ export function monitorPanel(initialData, options = {}) {
       const geoHead = el('div', '', 'monitor-timeline-head');
       geoHead.append(el('strong', '地理位置'));
       if (geo.status === 'ok') {
-        const dist = geo.distanceKm != null ? ' · 距校区 ' + geo.distanceKm + ' 公里' : '';
-        const within = geo.withinCampus === false ? ' · 偏离校区' : (geo.withinCampus === true && geo.campusName ? ' · 位于' + geo.campusName + '附近' : '');
+        const dist = geo.distanceM != null
+          ? ' · 距“' + (geo.campusName || '校区') + '” ' + Math.round(geo.distanceM) + ' 米'
+            + (geo.allowedM != null ? '（允许 ' + geo.allowedM + ' 米）' : '')
+          : (geo.distanceKm != null ? ' · 距校区 ' + geo.distanceKm + ' 公里' : '');
+        const within = geo.withinCampus === false ? ' · 偏离校区' : (geo.withinCampus === true ? ' · 校区范围内' : '');
         geoHead.append(el('span', geo.label + dist + within, 'note'));
       } else {
         geoHead.append(el('span', geo.label || '暂无位置信息', 'note'));
       }
       geoBox.append(geoHead);
+      if (m.geoAlert?.message) {
+        geoBox.append(el('p', (m.geoAlert.action === 'submit' ? '已自动交卷：' : '已警告：') + m.geoAlert.message, 'note monitor-geo-alert'));
+      }
       if (geo.flags?.length) {
         const flagRow = el('div', '', 'monitor-geo-flags');
         for (const flag of geo.flags) {

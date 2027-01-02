@@ -7,6 +7,7 @@ import { onReload } from './recovery.js';
 import { presenceForExam } from './exam-presence.js';
 import { screenForExam } from './exam-screen.js';
 import { enrichMonitoringGeo } from './exam-geo.js';
+import { EXAM_GEO } from './config.js';
 /**
  * 考试：下发、时间窗、作答记录。
  *
@@ -1239,7 +1240,9 @@ export function examConduct(exam, uid) {
   const stages=exam.policy?.stages||[];
   const stage=Math.min(entry.stage||0,Math.max(0,stages.length-1));
   return { stage,strikes:entry.strikes || 0, limit:stages[stage]?.limit??(exam.policy||defaults).limit, policy:exam.policy||defaults, forced:!!entry.forced,
-    deduction:entry.deduction||0,frozenUntil:entry.frozenUntil||0,warningAt:entry.warningAt || 0 };
+    deduction:entry.deduction||0,frozenUntil:entry.frozenUntil||0,warningAt:entry.warningAt || 0,
+    geoWarnAt:entry.geoWarnAt || 0, geoSubmitAt:entry.geoSubmitAt || 0, autoReason:entry.autoReason || '',
+    geoAlert:entry.geoAlert || null };
 }
 async function addViolationUnlocked(questionId, kind, userId, examId) {
   if (!userId || !eventKinds.has(kind)) throw Object.assign(new Error('无效的监考事件'), {status:400});
@@ -1305,6 +1308,66 @@ async function addViolationUnlocked(questionId, kind, userId, examId) {
 
 }
 
+/**
+ * 执行超距处置（校区范围反作弊）：
+ *   - warn：在冷却时间内记一次警告（warningAt + geoAlert），心跳会把提醒下发给考生；
+ *   - submit：立即标记强制交卷并记入处罚台账，监考面板可复核撤销或恢复作答。
+ * 与违规计次共用写锁与落盘，避免与交卷/心跳并发覆盖。
+ */
+async function applyGeoEnforcementUnlocked({ examId = '', uid = '', enforcement = null, now = Date.now() } = {}) {
+  if (!uid || !enforcement || !['warn', 'submit'].includes(enforcement.action)) {
+    return { action: 'none', changed: false };
+  }
+  const list = structuredClone(await readAll());
+  const exam = list.find(e => !e.unlimited && (!examId || e.id === examId) && includesStudent(e, uid)
+    && !e.submitted?.[uid] && statusOf(e, now) === 'active');
+  if (!exam) return { action: enforcement.action, changed: false, skipped: 'inactive' };
+  exam.conduct ||= {};
+  const record = exam.conduct[uid] ||= {};
+  const message = String(enforcement.message || '').slice(0, 240);
+  const alertBase = {
+    at: now,
+    message,
+    distanceM: Number.isFinite(Number(enforcement.distanceM)) ? Number(enforcement.distanceM) : null,
+    radiusM: Number.isFinite(Number(enforcement.radiusM)) ? Number(enforcement.radiusM) : null,
+    warnM: Number.isFinite(Number(enforcement.warnM)) ? Number(enforcement.warnM) : null,
+    submitM: Number.isFinite(Number(enforcement.submitM)) ? Number(enforcement.submitM) : null,
+    campusId: String(enforcement.campusId || ''),
+    campusName: String(enforcement.campusName || ''),
+  };
+  if (enforcement.action === 'warn') {
+    if (now - (Number(record.geoWarnAt) || 0) < EXAM_GEO.warnCooldownMs) {
+      return { action: 'warn', changed: false, cooldown: true, examId: exam.id, ...examConduct(exam, uid) };
+    }
+    record.geoWarnAt = now;
+    record.warningAt = now;
+    record.geoAlert = { ...alertBase, level: 'warn', action: 'warn' };
+    await writeAll(list);
+    return { action: 'warn', changed: true, examId: exam.id, ...examConduct(exam, uid) };
+  }
+  if (exam.submitted?.[uid]) return { action: 'submit', changed: false, skipped: 'submitted', examId: exam.id };
+  exam.submitted ||= {};
+  exam.submitted[uid] = now;
+  exam.violations ||= {};
+  const mine = exam.violations[uid] ||= [];
+  const event = {
+    at: now, kind: 'geo-anomaly', questionId: '', counted: false, weight: 0,
+    penalty: 'submit', geo: true, auto: true, reason: 'outside-campus', detail: message,
+  };
+  mine.push(event);
+  if (mine.length > 200) mine.shift();
+  record.forced = true;
+  record.autoAt = now;
+  record.autoReason = 'geo';
+  record.geoSubmitAt = now;
+  record.geoAlert = { ...alertBase, level: 'critical', action: 'submit' };
+  record.ledger ||= [];
+  event.pid = String(now) + '-' + record.ledger.length;
+  record.ledger.push({ ...event });
+  await writeAll(list);
+  return { action: 'submit', changed: true, examId: exam.id, forced: true, ...examConduct(exam, uid) };
+}
+
 /** 题目是否在「当前进行中的考试」范围内。 */
 export async function isInExam(questionId) {
   const { mode, exam } = await getMode();
@@ -1367,6 +1430,8 @@ export function reviewConduct(examId, uid, decision, note, actor, pid) {
         if(!live||exam.submitted[uid]!==item.at||!record.forced) throw Object.assign(new Error('场次已结束或已恢复'),{status:409});
         delete exam.submitted[uid];
         record.forced=false;
+        record.geoSubmitAt=0;
+        record.autoReason='';
       }
       if(item.penalty==='deduct') record.deduction=Math.max(0,(record.deduction||0)-item.points);
       if(item.penalty==='freeze'&&record.frozenUntil===item.until) record.frozenUntil=0;
@@ -1380,6 +1445,8 @@ export function reviewConduct(examId, uid, decision, note, actor, pid) {
         for(const e of ledger) if(e.penalty==='submit'&&!e.revoked) e.revoked=at;
         delete exam.submitted[uid];
         record.forced = false;
+        record.geoSubmitAt = 0;
+        record.autoReason = '';
       }
       record.strikes = 0;
       record.stage=0;
@@ -1397,3 +1464,4 @@ export function reviewConduct(examId, uid, decision, note, actor, pid) {
 }
 
 export const addViolation = (...args) => examWrites.run(() => addViolationUnlocked(...args));
+export const applyGeoEnforcement = (...args) => examWrites.run(() => applyGeoEnforcementUnlocked(...args));

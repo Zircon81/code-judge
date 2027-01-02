@@ -271,8 +271,12 @@ export const EXAM_GEO = Object.freeze({
   ipCacheTtlMs: envInt('PYEXAM_GEO_IP_CACHE_TTL_MS', 6 * HOUR, { min: MINUTE }),
   ipFailTtlMs: envInt('PYEXAM_GEO_IP_FAIL_TTL_MS', 10 * MINUTE, { min: SECOND }),
   ipCacheEntries: envInt('PYEXAM_GEO_IP_CACHE_ENTRIES', 500, { min: 1, max: 100000 }),
-  /** 考生 IP 位置与校区位置的最大允许距离（公里），超出标记「偏离校区」。 */
+  /** 旧版默认允许距离（公里）：仅用于未单独设置允许范围的旧校区数据与兼容展示。 */
   campusRadiusKm: envNumber('PYEXAM_GEO_CAMPUS_RADIUS_KM', 80, { min: 0, max: 20000 }),
+  /** 新保存校区的默认允许范围（米）。 */
+  campusRadiusM: envInt('PYEXAM_GEO_CAMPUS_RADIUS_M', 1000, { min: 10, max: 500000 }),
+  /** 超出警告距离后，同一考生重复提醒的最短间隔（毫秒）。 */
+  warnCooldownMs: envInt('PYEXAM_GEO_WARN_COOLDOWN_MS', 3 * MINUTE, { min: 1000, max: 60 * MINUTE }),
   /** 同一考生在一次考试中的位置突变阈值（公里）与时间窗。 */
   jumpKm: envNumber('PYEXAM_GEO_JUMP_KM', 200, { min: 0, max: 20000 }),
   jumpWindowMs: envInt('PYEXAM_GEO_JUMP_WINDOW_MS', 6 * HOUR, { min: MINUTE }),
@@ -293,15 +297,28 @@ export const MAP = Object.freeze({
   keyFile: 'tencent-map.key',
   staticTtlMs: envInt('TENCENT_MAP_STATIC_TTL_MS', 30 * MINUTE, { min: SECOND }),
   staticMaxEntries: envInt('TENCENT_MAP_STATIC_MAX_ENTRIES', 40, { min: 1, max: 10000 }),
-  staticMaxBytes: envInt('TENCENT_MAP_STATIC_MAX_BYTES', 400 * KiB, { min: 4 * KiB, max: 8 * MiB }),
-  staticSize: envString('TENCENT_MAP_STATIC_SIZE', '320*180'),
+  staticSize: envString('TENCENT_MAP_STATIC_SIZE', '640*360'),
   staticZoom: envInt('TENCENT_MAP_STATIC_ZOOM', 15, { min: 1, max: 18 }),
+  /** 静态图清晰度倍数：2 表示 size 的宽高各乘 2（4–17 级缩放支持），高分屏/大图更清晰。 */
+  staticScale: envInt('TENCENT_MAP_STATIC_SCALE', 2, { min: 1, max: 2 }),
+  /** 单张静态图体积上限（默认 2 MiB，高清图更大）。 */
+  staticMaxBytes: envInt('TENCENT_MAP_STATIC_MAX_BYTES', 4 * MiB, { min: 4 * KiB, max: 8 * MiB }),
   addressMaxLength: envInt('TENCENT_MAP_ADDRESS_MAX_LENGTH', 120, { min: 1, max: 1000 }),
   nameMaxLength: envInt('TENCENT_MAP_NAME_MAX_LENGTH', 60, { min: 1, max: 1000 }),
 });
 
 export const CAMPUS = Object.freeze({
   weatherTtlMs: envInt('PYEXAM_CAMPUS_WEATHER_TTL_MS', 10 * MINUTE, { min: SECOND }),
+  /** 校区数量上限。 */
+  maxCampuses: envInt('PYEXAM_CAMPUS_MAX', 20, { min: 1, max: 100 }),
+  /** 新增校区的默认允许范围、警告距离（0 表示同允许范围）与直接交卷距离（0 表示不启用），单位米。 */
+  defaultRadiusM: envInt('PYEXAM_CAMPUS_RADIUS_M', 1000, { min: 10, max: 500000 }),
+  defaultWarnM: envInt('PYEXAM_CAMPUS_WARN_M', 0, { min: 0, max: 1000000 }),
+  defaultSubmitM: envInt('PYEXAM_CAMPUS_SUBMIT_M', 0, { min: 0, max: 2000000 }),
+  /** 校区位置高清静态地图：尺寸、缩放与倍图（2 倍图在宽屏下更清晰）。 */
+  mapSize: envString('PYEXAM_CAMPUS_MAP_SIZE', '800*450'),
+  mapZoom: envInt('PYEXAM_CAMPUS_MAP_ZOOM', 16, { min: 4, max: 17 }),
+  mapScale: envInt('PYEXAM_CAMPUS_MAP_SCALE', 2, { min: 1, max: 2 }),
 });
 
 /* ---------------- 文件输入与离线同步 ---------------- */

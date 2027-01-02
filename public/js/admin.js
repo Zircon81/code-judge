@@ -2001,137 +2001,522 @@ async function loadSystem() {
   ensureCampus();
 }
 
-/* ---------------- 校区位置与天气（腾讯位置服务） ---------------- */
+/* ---------------- 校区位置、天气与考勤范围（腾讯位置服务） ---------------- */
 
 let campusBound = false;
 let campusLoaded = false;
 let campusDirty = false;
+let campusFilling = false;
+let campusBusy = false;
 let campusLast = null;
+let campusEditingId = null;
+let campusSelectedId = '';
+
+function cNode(tag, className = '', text = '') {
+  const el = document.createElement(tag);
+  if (className) el.className = className;
+  if (text !== undefined && text !== null && text !== '') el.textContent = String(text);
+  return el;
+}
+
+function fmtMeters(value) {
+  const n = Number(value);
+  return Number.isFinite(n) ? Math.round(n).toLocaleString('zh-CN') + ' 米' : '—';
+}
+
+function campusList() {
+  return Array.isArray(campusLast?.campuses) ? campusLast.campuses : [];
+}
+
+function campusById(id) {
+  return campusList().find(c => c.id === id) || null;
+}
+
+/** 一句话描述校区的范围与处置规则（列表卡片与预览共用）。 */
+function campusRuleText(loc) {
+  if (!loc) return '';
+  const radiusM = Number(loc.radiusM) || 0;
+  const warnM = Number(loc.warnM) || radiusM;
+  const submitM = Number(loc.submitM) || 0;
+  const parts = [`允许 ${fmtMeters(radiusM)}`];
+  parts.push(warnM > radiusM ? `超 ${fmtMeters(warnM)} 警告` : '超出即警告');
+  parts.push(submitM > 0 ? `超 ${fmtMeters(submitM)} 直接交卷` : '不自动交卷');
+  return parts.join(' · ');
+}
+
+function readCampusForm() {
+  const rawWarn = ($('campusWarnM')?.value || '').trim();
+  const rawSubmit = ($('campusSubmitM')?.value || '').trim();
+  const radius = Number(($('campusRadiusM')?.value || '').trim());
+  return {
+    id: campusEditingId || undefined,
+    name: ($('campusName')?.value || '').trim(),
+    region: ($('campusRegion')?.value || '').trim(),
+    address: ($('campusAddress')?.value || '').trim(),
+    radiusM: Number.isFinite(radius) ? radius : 0,
+    warnM: rawWarn === '' ? 0 : Number(rawWarn),
+    submitM: rawSubmit === '' ? 0 : Number(rawSubmit),
+    enabled: !!$('campusEnabled')?.checked,
+  };
+}
+
+function updateCampusPreview() {
+  const el = $('campusRulePreview');
+  if (!el) return;
+  const values = readCampusForm();
+  if (!Number.isFinite(values.radiusM) || values.radiusM < 10) {
+    el.textContent = '当前规则：请填写允许范围（至少 10 米）。';
+    return;
+  }
+  const warn = values.warnM > 0 ? values.warnM : values.radiusM;
+  if (!Number.isFinite(warn) || warn < values.radiusM) {
+    el.textContent = '当前规则：警告距离不能小于允许范围。';
+    return;
+  }
+  if (!Number.isFinite(values.submitM) || values.submitM < 0) {
+    el.textContent = '当前规则：直接交卷距离应为 0 或正数（米）。';
+    return;
+  }
+  if (values.submitM > 0 && values.submitM < warn) {
+    el.textContent = '当前规则：直接交卷距离不能小于警告距离。';
+    return;
+  }
+  const parts = [`允许 ${fmtMeters(values.radiusM)}`];
+  parts.push(warn === values.radiusM ? '超出允许范围即警告' : `超出 ${fmtMeters(warn)} 警告`);
+  parts.push(values.submitM > 0 ? `超出 ${fmtMeters(values.submitM)} 自动交卷` : '不自动交卷');
+  el.textContent = '当前规则：' + parts.join(' → ') + '。';
+}
+
+function syncCampusButtons() {
+  const data = campusLast || {};
+  const list = campusList();
+  const busy = campusBusy;
+  const save = $('campusSave');
+  if (save) {
+    save.disabled = busy || !data.keyConfigured;
+    save.title = data.keyConfigured ? '' : '未配置腾讯位置服务 Key';
+  }
+  const clear = $('campusClear');
+  if (clear) clear.disabled = busy || !list.length;
+  const neu = $('campusNew');
+  if (neu) neu.disabled = busy || (Number(data.maxCampuses) > 0 && list.length >= Number(data.maxCampuses));
+  const cancel = $('campusCancel');
+  if (cancel) cancel.hidden = !campusEditingId;
+}
+
+/** 把校区数据填入表单；campus 为空表示新增。 */
+function fillCampusForm(campus) {
+  campusFilling = true;
+  const defaults = campusLast?.defaults || { radiusM: 1000, warnM: 1000, submitM: 0 };
+  const loc = campus || null;
+  campusEditingId = loc?.id || null;
+  if ($('campusName')) $('campusName').value = loc?.name || '';
+  if ($('campusRegion')) $('campusRegion').value = loc?.region || '';
+  if ($('campusAddress')) $('campusAddress').value = loc?.address || '';
+  if ($('campusRadiusM')) $('campusRadiusM').value = loc ? (loc.radiusM || defaults.radiusM) : (defaults.radiusM || 1000);
+  if ($('campusWarnM')) $('campusWarnM').value = loc ? (loc.warnM || loc.radiusM || '') : '';
+  if ($('campusSubmitM')) $('campusSubmitM').value = loc ? (loc.submitM || 0) : '';
+  if ($('campusEnabled')) $('campusEnabled').checked = loc ? loc.enabled !== false : true;
+  if ($('campusFormTitle')) $('campusFormTitle').textContent = loc ? `编辑校区：${loc.name || loc.address}` : '新增校区';
+  if ($('campusFormHint')) $('campusFormHint').textContent = loc
+    ? '修改地址会重新解析坐标；仅调整范围不会重复请求定位'
+    : '地址将自动解析为坐标与行政区划';
+  if ($('campusSave')) $('campusSave').textContent = loc ? '保存修改并定位' : '保存并定位';
+  campusDirty = false;
+  campusFilling = false;
+  updateCampusPreview();
+  syncCampusButtons();
+}
 
 function bindCampus() {
   if (campusBound) return;
   campusBound = true;
-  for (const id of ['campusName', 'campusRegion', 'campusAddress']) {
-    $(id)?.addEventListener('input', () => { campusDirty = true; });
+  for (const id of ['campusName', 'campusRegion', 'campusAddress', 'campusRadiusM', 'campusWarnM', 'campusSubmitM']) {
+    $(id)?.addEventListener('input', () => {
+      if (campusFilling) return;
+      campusDirty = true;
+      updateCampusPreview();
+    });
   }
-  $('campusSave')?.addEventListener('click', async () => {
-    const address = ($('campusAddress')?.value || '').trim();
+  $('campusEnabled')?.addEventListener('change', () => {
+    if (campusFilling) return;
+    campusDirty = true;
+  });
+  $('campusSave')?.addEventListener('click', saveCampusForm);
+  $('campusNew')?.addEventListener('click', () => {
+    if (campusBusy) return;
+    if (campusDirty && !window.confirm('当前表单有未保存的修改，新增校区将清空表单，是否继续？')) return;
+    fillCampusForm(null);
+    $('campusAddress')?.focus();
+  });
+  $('campusCancel')?.addEventListener('click', () => {
+    if (campusBusy) return;
+    const current = campusById(campusEditingId) || campusById(campusSelectedId);
+    if (current) fillCampusForm(current);
+    else fillCampusForm(null);
+  });
+  $('campusClear')?.addEventListener('click', clearAllCampuses);
+  $('campusRefresh')?.addEventListener('click', () => {
+    loadCampus({ refresh: true, campusId: campusSelectedId || campusEditingId || '', fill: !campusDirty });
+  });
+}
+
+async function selectCampus(id) {
+  if (campusBusy || !id) return;
+  if (campusDirty && !window.confirm('当前表单有未保存的修改，切换校区将丢弃这些修改，是否继续？')) return;
+  campusDirty = false;
+  await loadCampus({ campusId: id, fill: true });
+}
+
+async function saveCampusForm() {
+  if (campusBusy) return;
+  const status = $('campusStatus');
+  const fail = message => {
+    if (status) status.textContent = message;
+    say(message, 'bad');
+  };
+  const values = readCampusForm();
+  if (!values.address || values.address.length < 2) return fail('请填写校区地址（至少 2 个字符）');
+  if (!Number.isFinite(values.radiusM) || values.radiusM < 10) return fail('允许范围应为不少于 10 米的整数');
+  const warn = values.warnM > 0 ? values.warnM : values.radiusM;
+  if (!Number.isFinite(warn) || warn < values.radiusM) return fail('警告距离不能小于允许范围');
+  if (!Number.isFinite(values.submitM) || values.submitM < 0) return fail('直接交卷距离应为 0 或正数（米）');
+  if (values.submitM > 0 && values.submitM < warn) return fail('直接交卷距离不能小于警告距离');
+  const body = { action: 'save', ...values };
+  if (!body.id) delete body.id;
+  const wasEdit = !!values.id;
+  campusBusy = true;
+  syncCampusButtons();
+  if (status) status.textContent = '正在解析地址并生成高清地图…';
+  try {
+    const data = await api.adminLocationAction(body);
+    campusLast = data;
+    campusDirty = false;
+    if (data.location?.id) campusSelectedId = data.location.id;
+    renderCampus(data);
+    fillCampusForm(data.location || null);
+    {
+      const saved = data.location;
+      if (status && saved) {
+        status.textContent = `已保存「${saved.name || saved.address}」 · ${campusRuleText(saved)}`;
+      }
+    }
+    say(wasEdit ? '校区修改已保存' : '校区已添加', 'ok');
+  } catch (err) {
+    if (status) status.textContent = '保存失败：' + (err.message || err);
+    say('校区保存失败', 'bad');
+  } finally {
+    campusBusy = false;
+    syncCampusButtons();
+  }
+}
+
+async function setPrimaryCampus(campus) {
+  if (campusBusy || !campus?.id) return;
+  campusBusy = true;
+  syncCampusButtons();
+  try {
+    const data = await api.adminLocationAction({ action: 'primary', id: campus.id });
+    campusLast = data;
+    if (!campusDirty) {
+      renderCampus(data);
+      fillCampusForm(data.location || campus);
+    } else {
+      renderCampus(data);
+    }
+    say(`已将「${campus.name || campus.address}」设为主校区`, 'ok');
+  } catch (err) {
+    say(err.message || '设置主校区失败', 'bad');
+  } finally {
+    campusBusy = false;
+    syncCampusButtons();
+  }
+}
+
+async function deleteCampus(campus) {
+  if (campusBusy || !campus?.id) return;
+  if (!window.confirm(`删除校区「${campus.name || campus.address}」？该校区不再参与位置判定与监考地图。`)) return;
+  campusBusy = true;
+  syncCampusButtons();
+  try {
+    const data = await api.adminLocationAction({ action: 'delete', id: campus.id });
+    campusLast = data;
+    campusDirty = false;
+    if (campusEditingId === campus.id) campusEditingId = null;
+    renderCampus(data);
+    fillCampusForm(data.location || null);
+    say('校区已删除', 'ok');
+  } catch (err) {
+    say(err.message || '删除校区失败', 'bad');
+  } finally {
+    campusBusy = false;
+    syncCampusButtons();
+  }
+}
+
+async function clearAllCampuses() {
+  const list = campusList();
+  if (campusBusy || !list.length) return;
+  if (!window.confirm(`确认清除全部校区配置（共 ${list.length} 个）？清除后位置监测将不再判定校区范围。`)) return;
+  campusBusy = true;
+  syncCampusButtons();
+  try {
+    const data = await api.adminLocationAction({ action: 'clear' });
+    campusLast = data;
+    campusDirty = false;
+    campusEditingId = null;
+    campusSelectedId = '';
+    renderCampus(data);
+    fillCampusForm(null);
+    say('已清除全部校区', 'ok');
+  } catch (err) {
     const status = $('campusStatus');
-    if (!address) { if (status) status.textContent = '请填写校区地址'; return; }
-    const btn = $('campusSave');
-    if (btn) btn.disabled = true;
-    if (status) status.textContent = '正在解析地址并获取天气…';
-    try {
-      const data = await api.adminLocationAction({
-        action: 'save',
-        name: ($('campusName')?.value || '').trim(),
-        region: ($('campusRegion')?.value || '').trim(),
-        address,
+    if (status) status.textContent = '清除失败：' + (err.message || err);
+    say('清除全部校区失败', 'bad');
+  } finally {
+    campusBusy = false;
+    syncCampusButtons();
+  }
+}
+
+function renderCampusList(data) {
+  const box = $('campusList');
+  if (!box) return;
+  const list = Array.isArray(data?.campuses) ? data.campuses : [];
+  if (!list.length) {
+    const empty = cNode('div', 'campus-empty');
+    empty.append(
+      cNode('strong', '', '还没有校区'),
+      cNode('span', '', '在右侧填写校区地址与范围，保存后即可用于位置判定与监考地图。'),
+    );
+    box.replaceChildren(empty);
+    return;
+  }
+  const activeId = data?.location?.id || '';
+  box.replaceChildren(...list.map(campus => {
+    const card = cNode('article', 'campus-card'
+      + (campus.id === activeId ? ' is-active' : '')
+      + (campus.id === campusEditingId ? ' is-editing' : ''));
+    card.dataset.id = campus.id;
+    const main = cNode('button', 'campus-card-main');
+    main.type = 'button';
+    main.setAttribute('aria-pressed', String(campus.id === activeId));
+    const top = cNode('span', 'cc-top');
+    top.append(cNode('strong', 'cc-name', campus.name || campus.address || '未命名校区'));
+    if (campus.isPrimary) top.append(cNode('span', 'cc-badge is-primary', '主校区'));
+    if (campus.enabled === false) top.append(cNode('span', 'cc-badge is-off', '已停用'));
+    const addr = cNode('span', 'cc-address', campus.address || '');
+    const meta = cNode('span', 'cc-meta', campusRuleText(campus));
+    main.append(top, addr, meta);
+    main.addEventListener('click', () => {
+      if (campusBusy) return;
+      /* 只有「已在查看且表单正编辑该校区的未修改状态」才跳过；新增态或查看其他校区时点击应回填表单 */
+      if (campus.id === campusSelectedId && campus.id === campusEditingId && !campusDirty) return;
+      selectCampus(campus.id);
+    });
+    card.append(main);
+    const actions = cNode('div', 'cc-actions');
+    if (!campus.isPrimary) {
+      const primaryBtn = cNode('button', 'tiny', '设为主校区');
+      primaryBtn.type = 'button';
+      primaryBtn.addEventListener('click', event => {
+        event.stopPropagation();
+        setPrimaryCampus(campus);
       });
-      campusDirty = false;
-      campusLoaded = true;
-      renderCampus(data);
-      say('校区位置已保存', 'ok');
-    } catch (err) {
-      if (status) status.textContent = '保存失败：' + (err.message || err);
-      say('校区位置保存失败', 'bad');
-      if (btn) btn.disabled = !(campusLast && campusLast.keyConfigured);
+      actions.append(primaryBtn);
     }
-  });
-  $('campusClear')?.addEventListener('click', async () => {
-    if (!window.confirm('确认清除已保存的校区位置？')) return;
-    const status = $('campusStatus');
-    const btn = $('campusClear');
-    if (btn) btn.disabled = true;
-    try {
-      const data = await api.adminLocationAction({ action: 'clear' });
-      campusDirty = false;
-      campusLoaded = true;
-      renderCampus(data);
-      say('校区位置已清除', 'ok');
-    } catch (err) {
-      if (status) status.textContent = '清除失败：' + (err.message || err);
-      if (btn) btn.disabled = !(campusLast && campusLast.configured);
-    }
-  });
-  $('campusRefresh')?.addEventListener('click', () => loadCampus({ refresh: true }));
+    const delBtn = cNode('button', 'tiny cc-del', '删除');
+    delBtn.type = 'button';
+    delBtn.addEventListener('click', event => {
+      event.stopPropagation();
+      deleteCampus(campus);
+    });
+    actions.append(delBtn);
+    card.append(actions);
+    return card;
+  }));
+}
+
+function openCampusMapDialog(src, loc) {
+  let dialog = document.getElementById('campusMapDialog');
+  if (!dialog) {
+    dialog = document.createElement('dialog');
+    dialog.id = 'campusMapDialog';
+    dialog.className = 'campus-map-dialog';
+    const img = document.createElement('img');
+    img.id = 'campusMapDialogImg';
+    img.alt = '校区位置高清地图';
+    const close = cNode('button', 'campus-map-close', '关闭');
+    close.type = 'button';
+    close.addEventListener('click', () => dialog.close());
+    dialog.append(img, close);
+    dialog.addEventListener('click', event => { if (event.target === dialog) dialog.close(); });
+    document.body.append(dialog);
+  }
+  const img = document.getElementById('campusMapDialogImg');
+  if (img) {
+    img.src = src;
+    img.alt = `${loc?.name || loc?.address || '校区'} 位置高清地图`;
+  }
+  if (dialog.open) return;
+  if (typeof dialog.showModal === 'function') dialog.showModal();
+  else dialog.setAttribute('open', '');
+}
+
+function renderCampusDetail(data) {
+  const box = $('campusResult');
+  if (!box) return;
+  box.replaceChildren();
+  const loc = data?.location;
+  if (!loc) {
+    const empty = cNode('div', 'campus-empty-detail');
+    empty.append(
+      cNode('strong', '', '尚未添加校区'),
+      cNode('p', 'note', '添加校区后，这里会显示行政区、坐标、实时天气与高清位置地图；考试期间可按校区范围触发警告或自动交卷。'),
+    );
+    box.append(empty);
+    return;
+  }
+
+  /* 1) 校区概况 */
+  const summary = cNode('section', 'campus-summary');
+  const head = cNode('div', 'cs-head');
+  const title = cNode('div', 'cs-title');
+  title.append(
+    cNode('span', 'cs-eyebrow', '当前查看'),
+    cNode('h4', '', loc.name || loc.address || '未命名校区'),
+    cNode('p', 'cs-address', loc.address || ''),
+  );
+  const badges = cNode('div', 'cs-badges');
+  if (loc.isPrimary) badges.append(cNode('span', 'cc-badge is-primary', '主校区'));
+  badges.append(cNode('span', 'cc-badge ' + (loc.enabled === false ? 'is-off' : 'is-on'), loc.enabled === false ? '已停用' : '启用中'));
+  head.append(title, badges);
+  summary.append(head);
+  const region = [loc.province, loc.city, loc.district].filter(Boolean).join(' ');
+  const facts = cNode('dl', 'campus-facts');
+  const fact = (label, value, cls = '') => {
+    const cell = cNode('div');
+    cell.append(cNode('dt', '', label), cNode('dd', cls, value));
+    return cell;
+  };
+  facts.append(
+    fact('行政区', region || '—', region ? '' : 'is-dim'),
+    fact('坐标', `${Number(loc.lat).toFixed(5)}, ${Number(loc.lng).toFixed(5)}`),
+    fact('允许范围', fmtMeters(loc.radiusM)),
+    fact('警告距离', fmtMeters(loc.warnM || loc.radiusM)),
+    fact('直接交卷', Number(loc.submitM) > 0 ? fmtMeters(loc.submitM) : '不自动交卷', Number(loc.submitM) > 0 ? 'is-bad' : 'is-dim'),
+  );
+  summary.append(facts);
+  box.append(summary);
+
+  /* 2) 天气 + 范围规则 */
+  const insights = cNode('div', 'campus-insights');
+  const weather = cNode('section', 'campus-weather');
+  const wHead = cNode('div', 'cw-head');
+  wHead.append(
+    cNode('strong', '', '实时天气'),
+    cNode('span', 'note', data.weather?.updatedAt ? '更新 ' + data.weather.updatedAt : ''),
+  );
+  weather.append(wHead);
+  if (data.weather) {
+    const wt = data.weather;
+    const main = cNode('div', 'cw-main');
+    const temp = Number.isFinite(Number(wt.temperature)) ? `${wt.temperature}℃` : '';
+    main.append(cNode('strong', '', [wt.weather, temp].filter(Boolean).join(' ')));
+    const wind = [wt.windDirection, wt.windPower].filter(Boolean).join(' · ');
+    if (wind) main.append(cNode('span', 'cw-wind', wind));
+    weather.append(main);
+    const extra = [];
+    if (Number.isFinite(Number(wt.humidity))) extra.push('湿度 ' + wt.humidity + '%');
+    if (Number.isFinite(Number(wt.airPressure))) extra.push('气压 ' + wt.airPressure + ' hPa');
+    if (extra.length) weather.append(cNode('p', 'cw-extra', extra.join(' · ')));
+  } else {
+    weather.append(cNode('p', 'cw-empty', data.weatherError ? '天气暂不可用：' + data.weatherError : '未获取天气'));
+  }
+
+  const policy = cNode('section', 'campus-policy');
+  const pHead = cNode('div', 'cp-head');
+  pHead.append(cNode('strong', '', '范围与处置'), cNode('span', 'note', '按最近的启用校区判定'));
+  policy.append(pHead);
+  const chain = cNode('div', 'cp-chain');
+  const radiusM = Number(loc.radiusM) || 0;
+  const warnM = Number(loc.warnM) || radiusM;
+  const submitM = Number(loc.submitM) || 0;
+  chain.append(cNode('span', 'cp-step is-ok', `校区内 ≤ ${fmtMeters(radiusM)}`));
+  if (warnM > radiusM) {
+    chain.append(cNode('span', 'cp-arrow', '→'), cNode('span', 'cp-step is-dim', `${fmtMeters(radiusM)}–${fmtMeters(warnM)} 仅复核`));
+  }
+  chain.append(cNode('span', 'cp-arrow', '→'), cNode('span', 'cp-step is-warn', `超 ${fmtMeters(warnM)} 警告`));
+  if (submitM > 0) {
+    chain.append(cNode('span', 'cp-arrow', '→'), cNode('span', 'cp-step is-bad', `超 ${fmtMeters(submitM)} 直接交卷`));
+  } else {
+    chain.append(cNode('span', 'cp-arrow', '→'), cNode('span', 'cp-step is-dim', '不自动交卷'));
+  }
+  policy.append(chain);
+  policy.append(cNode('p', 'note', '位置来自来源 IP 的近似定位；警告会推送给考生并记入事件中心，自动交卷可在监考面板撤销或恢复作答。'));
+  insights.append(weather, policy);
+  box.append(insights);
+
+  /* 3) 高清位置地图 */
+  const figure = cNode('figure', 'sec-map campus-map');
+  if (typeof data.mapImage === 'string' && data.mapImage.startsWith('data:image/')) {
+    const frame = cNode('div', 'campus-map-frame');
+    const img = document.createElement('img');
+    img.src = data.mapImage;
+    img.alt = `${loc.name || loc.address || '校区'} 位置地图`;
+    img.decoding = 'async';
+    img.title = '点击查看大图';
+    img.addEventListener('click', () => openCampusMapDialog(data.mapImage, loc));
+    frame.append(img);
+    const zoom = cNode('button', 'btn small campus-map-zoom', '查看大图');
+    zoom.type = 'button';
+    zoom.addEventListener('click', () => openCampusMapDialog(data.mapImage, loc));
+    frame.append(zoom);
+    figure.append(frame);
+    const caption = cNode('figcaption');
+    caption.append(cNode('span', '', `${loc.name || loc.address} · 腾讯位置服务 · 高清 2×`));
+    figure.append(caption);
+  } else {
+    const emptyMap = cNode('div', 'campus-map-empty');
+    emptyMap.append(
+      cNode('strong', '', data?.keyConfigured ? '地图暂不可用' : '未配置腾讯位置服务 Key'),
+      cNode('span', 'note', data?.mapError || (data?.keyConfigured ? '请稍后点击「刷新」重试' : '配置 Key 后将显示校区高清地图')),
+    );
+    figure.append(emptyMap);
+  }
+  box.append(figure);
 }
 
 function renderCampus(data) {
   campusLast = data || {};
+  const list = campusList();
+  if (data?.location?.id) campusSelectedId = data.location.id;
+  else if (!list.some(c => c.id === campusSelectedId)) campusSelectedId = data?.primaryId || list[0]?.id || '';
   const status = $('campusStatus');
-  const location = data?.location || null;
   const keyNote = data?.keyConfigured
     ? 'Key 来源：' + (data.keySource === 'env' ? '环境变量 TENCENT_MAP_KEY' : 'data/tencent-map.key')
     : '未配置腾讯位置服务 Key：请设置环境变量 TENCENT_MAP_KEY 或在 data/tencent-map.key 写入 Key。';
   if (status) {
-    status.textContent = keyNote + (location ? ' · 已定位：' + (location.name || location.address) : ' · 尚未设置校区位置');
+    const primary = list.find(c => c.isPrimary);
+    status.textContent = keyNote + (list.length
+      ? ` · 共 ${list.length}${data.maxCampuses ? ' / ' + data.maxCampuses : ''} 个校区 · 主校区：${primary?.name || primary?.address || '—'}`
+      : ' · 尚未设置校区位置');
   }
-  const save = $('campusSave');
-  if (save) save.disabled = !data?.keyConfigured;
-  const clear = $('campusClear');
-  if (clear) clear.disabled = !location;
-  if (!campusDirty) {
-    if ($('campusName')) $('campusName').value = location?.name || '';
-    if ($('campusRegion')) $('campusRegion').value = location?.region || '';
-    if ($('campusAddress')) $('campusAddress').value = location?.address || '';
-  }
-  const box = $('campusResult');
-  if (!box) return;
-  box.replaceChildren();
-  if (!location) return;
-
-  const dl = document.createElement('dl');
-  dl.className = 'sec-kv campus-kv';
-  const region = [location.province, location.city, location.district].filter(Boolean).join(' ');
-  const weather = data.weather;
-  const weatherText = weather
-    ? [weather.weather, Number.isFinite(Number(weather.temperature)) ? weather.temperature + '℃' : ''].filter(Boolean).join(' ')
-      + [weather.windDirection, weather.windPower].filter(Boolean).map(v => ' · ' + v).join('')
-      + (Number.isFinite(Number(weather.humidity)) ? ' · 湿度 ' + weather.humidity + '%' : '')
-    : (data.weatherError ? '暂不可用（' + data.weatherError + '）' : '未获取');
-  const rows = [
-    ['名称', location.name || '—', ''],
-    ['地址', location.address || '—', ''],
-    ['行政区', region || '—', region ? '' : 'is-dim'],
-    ['坐标', `${Number(location.lat).toFixed(5)}, ${Number(location.lng).toFixed(5)}`, ''],
-    ['实时天气', weatherText, weather ? '' : 'is-dim'],
-  ];
-  if (weather?.updatedAt) rows.push(['天气更新', weather.updatedAt, '']);
-  for (const [key, value, cls] of rows) {
-    const cell = document.createElement('div');
-    const dt = document.createElement('dt');
-    dt.textContent = key;
-    const dd = document.createElement('dd');
-    dd.textContent = value;
-    if (cls) dd.className = cls;
-    cell.append(dt, dd);
-    dl.append(cell);
-  }
-  const nodes = [dl];
-  if (typeof data.mapImage === 'string' && data.mapImage.startsWith('data:image/')) {
-    const figure = document.createElement('figure');
-    figure.className = 'sec-map campus-map';
-    const img = document.createElement('img');
-    img.src = data.mapImage;
-    img.alt = '校区位置地图';
-    img.loading = 'lazy';
-    const caption = document.createElement('figcaption');
-    caption.textContent = (location.name || location.address) + ' · 腾讯位置服务';
-    figure.append(img, caption);
-    nodes.push(figure);
-  }
-  box.append(...nodes);
+  renderCampusList(campusLast);
+  renderCampusDetail(campusLast);
+  syncCampusButtons();
 }
 
-async function loadCampus({ refresh = false } = {}) {
+async function loadCampus({ refresh = false, campusId = '', fill = true } = {}) {
   bindCampus();
   const status = $('campusStatus');
   if (!campusLoaded && status) status.textContent = '正在读取校区位置…';
   try {
-    const data = await api.adminLocation(refresh);
+    const data = await api.adminLocation(refresh, campusId || '');
     campusLoaded = true;
+    campusLast = data;
     renderCampus(data);
+    if (fill) fillCampusForm(data.location || null);
   } catch (err) {
     if (status) status.textContent = '校区位置读取失败：' + (err.message || err);
   }

@@ -192,6 +192,7 @@ import {
   getMode, startExam, endExam, recordAnswer, isExamActive, isExamActiveFor,
   listExams, addViolation, examConduct, reviewConduct, buildSummary, getActiveExam, finishForUser, resultForUser, historyForUser, resultsForExam, toCsv, removeExam, updateExam, getExamDetail,
   activeExamFor, comparison, setPolicy, setKnownStudents, findSimilar, questionsForExam, prepareExamQuestions, planExamRejudge, applyExamRejudge,
+  applyGeoEnforcement,
 } from './exam.js';
 import { recordPresence, clearExamPresence } from './exam-presence.js';
 import { putScreen, getScreen, clearExamScreen } from './exam-screen.js';
@@ -581,6 +582,7 @@ async function handleApi(req, res, url) {
       abort,
       addSubmission,
       addViolation,
+      applyGeoEnforcement,
       activeExamFor,
       clearExamPresence,
       clearExamScreen,

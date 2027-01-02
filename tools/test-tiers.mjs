@@ -43,6 +43,7 @@ export const TIERS = {
     'check-account-security.js',
     'check-tencent-map.js',
     'check-exam-geo.js',
+    'check-campus-security.js',
     'check-oop-analysis.js',
     'check-file-topic.js',
     'check-bank-2027.js',

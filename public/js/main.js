@@ -4029,6 +4029,14 @@ async function handlePresenceUpdate(res) {
   if (res.examId === null) { stopExamPresence(); return; }
   if (state.mode !== 'exam' || !state.exam || res.examId !== state.exam.id) return;
   if (res.submitted) {
+    /* 超距自动交卷：服务端在提交态里带回 geoAlert，这里补一条明确提示 */
+    const submitAlert = res.geoAlert;
+    if (submitAlert?.at && submitAlert.at > (Number(state.exam.myConduct?.geoAlert?.at) || 0)) {
+      state.exam.myConduct = { ...(state.exam.myConduct || {}), ...res };
+      const text = submitAlert.message || '当前位置超出校区范围，本场考试已自动交卷。';
+      ui.setStatus(text, 'bad');
+      notify('violation', { title: '超出校区范围，已自动交卷', body: text, key: 'geo-' + submitAlert.at });
+    }
     stopExamPresence();
     try { await syncServerMode(await api.getMode()); } catch { /* 下一次轮询恢复 */ }
     return;
@@ -4049,8 +4057,21 @@ async function handlePresenceUpdate(res) {
       key: 'policy-' + res.policy.at,
     });
   }
+  const geoAlert = res.geoAlert;
+  if (geoAlert?.at && geoAlert.at > (Number(prev.geoAlert?.at) || 0)) {
+    const submitAlert = geoAlert.action === 'submit';
+    const text = geoAlert.message || (submitAlert
+      ? '当前位置超出校区范围，本场考试已自动交卷。'
+      : '当前位置超出校区允许范围，请尽快返回校区。');
+    ui.setStatus(text, submitAlert ? 'bad' : 'warn');
+    notify('violation', {
+      title: submitAlert ? '超出校区范围，已自动交卷' : '校区范围提醒',
+      body: text,
+      key: 'geo-' + geoAlert.at,
+    });
+  }
   const warningAt = Number(res.warningAt) || 0;
-  if (warningAt > (Number(prev.warningAt) || 0)) {
+  if (warningAt > (Number(prev.warningAt) || 0) && !(geoAlert?.at === warningAt)) {
     notify('violation', {
       title: '监考提醒',
       body: '请遵守考试规则，如有异常请联系监考老师。',

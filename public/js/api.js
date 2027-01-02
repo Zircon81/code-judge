@@ -1445,9 +1445,13 @@ export function adminSecurityLookup(ip) {
   return request('/admin/security/lookup?ip=' + encodeURIComponent(ip), { timeoutMs: 10000 });
 }
 
-/** 校区位置、天气与静态地图（管理员）。refresh 为真时跳过天气缓存。 */
-export function adminLocation(refresh = false) {
-  return request('/admin/location' + (refresh ? '?refresh=1' : ''), { timeoutMs: 15000 });
+/** 校区列表与选中校区的位置、天气、高清静态地图（管理员）。refresh 为真时跳过天气缓存。 */
+export function adminLocation(refresh = false, campusId = '') {
+  const query = new URLSearchParams();
+  if (refresh) query.set('refresh', '1');
+  if (campusId) query.set('campusId', campusId);
+  const tail = query.toString();
+  return request('/admin/location' + (tail ? '?' + tail : ''), { timeoutMs: 25000 });
 }
 
 /** 保存或清除校区位置（管理员）。 */

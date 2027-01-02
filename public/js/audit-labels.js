@@ -30,6 +30,8 @@ const AUDIT_LABELS = {
   'security.policy.set': '调整安全策略',
   'location.campus.save': '设置校区位置',
   'location.campus.clear': '清除校区位置',
+  'location.campus.delete': '删除校区',
+  'location.campus.primary': '设为主校区',
 
   /* 题库 */
   'question.update': '改题目',
@@ -47,6 +49,8 @@ const AUDIT_LABELS = {
   'exam.delete': '删考试',
   'exam.rejudge': '重判成绩',
   'exam.ai.anomaly': 'AI 考试异常分析',
+  'exam.geoWarn': '超出校区范围警告',
+  'exam.geoSubmit': '超出校区范围自动交卷',
   'template.save': '保存考试模板',
   'template.delete': '删除考试模板',
   'task.create': '新建定时任务',

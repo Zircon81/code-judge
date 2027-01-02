@@ -1196,29 +1196,69 @@
       </div>
     </div>
     <div class="ov-group sys-campus-panel" data-tone="data">
-      <h3 class="ov-title">校区位置与天气</h3>
-      <p class="note">通过腾讯位置服务解析地址、显示位置地图与实时天气；Key 仅保存在服务端（<code>data/tencent-map.key</code> 或环境变量 <code>TENCENT_MAP_KEY</code>），不会下发到浏览器。</p>
-      <div class="campus-form">
-        <label class="sec-field">
-          <span class="sec-field-name">名称（可选）</span>
-          <span class="sec-field-ctl"><input id="campusName" type="text" maxlength="60" placeholder="如 深圳大学粤海校区" autocomplete="off" aria-label="校区名称"></span>
-        </label>
-        <label class="sec-field">
-          <span class="sec-field-name">城市/区域（可选）</span>
-          <span class="sec-field-ctl"><input id="campusRegion" type="text" maxlength="20" placeholder="如 深圳" autocomplete="off" aria-label="城市或区域"></span>
-        </label>
-        <label class="sec-field campus-address">
-          <span class="sec-field-name">地址</span>
-          <span class="sec-field-ctl"><input id="campusAddress" type="text" maxlength="120" placeholder="如 广东省深圳市南山区南海大道3688号" autocomplete="off" aria-label="校区地址"></span>
-        </label>
-        <div class="campus-actions">
-          <button id="campusSave" class="btn small" type="button">保存并定位</button>
+      <div class="campus-head">
+        <div class="campus-head-copy">
+          <h3 class="ov-title">校区位置、天气与考勤范围</h3>
+          <p class="note">支持多校区：按最近的启用校区判定距离。超出警告距离会提醒考生，超出直接交卷距离会自动交卷。地图与天气来自腾讯位置服务，Key 仅保存在服务端。</p>
+        </div>
+        <div class="campus-head-actions">
+          <button id="campusNew" class="btn small" type="button">新增校区</button>
           <button id="campusRefresh" class="btn small btn-quiet" type="button">刷新</button>
-          <button id="campusClear" class="btn small btn-quiet" type="button">清除位置</button>
         </div>
       </div>
-      <div id="campusStatus" class="note" role="status"></div>
-      <div id="campusResult" class="campus-result"></div>
+      <div class="campus-layout">
+        <div class="campus-side">
+          <div id="campusList" class="campus-list" aria-live="polite"></div>
+          <p id="campusStatus" class="note" role="status"></p>
+        </div>
+        <div class="campus-main">
+          <div class="campus-form">
+            <div class="campus-form-head">
+              <strong id="campusFormTitle">新增校区</strong>
+              <span class="note" id="campusFormHint">地址将自动解析为坐标与行政区划</span>
+            </div>
+            <div class="campus-fields">
+              <label class="sec-field">
+                <span class="sec-field-name">名称（可选）</span>
+                <span class="sec-field-ctl"><input id="campusName" type="text" maxlength="60" placeholder="如 深圳大学粤海校区" autocomplete="off" aria-label="校区名称"></span>
+              </label>
+              <label class="sec-field">
+                <span class="sec-field-name">城市/区域（可选）</span>
+                <span class="sec-field-ctl"><input id="campusRegion" type="text" maxlength="20" placeholder="如 深圳" autocomplete="off" aria-label="城市或区域"></span>
+              </label>
+              <label class="sec-field campus-address">
+                <span class="sec-field-name">地址</span>
+                <span class="sec-field-ctl"><input id="campusAddress" type="text" maxlength="120" placeholder="如 广东省深圳市南山区南海大道3688号" autocomplete="off" aria-label="校区地址"></span>
+              </label>
+            </div>
+            <div class="campus-thresholds">
+              <label class="sec-field">
+                <span class="sec-field-name">允许范围（米）</span>
+                <span class="sec-field-ctl"><input id="campusRadiusM" type="number" min="10" max="500000" step="10" placeholder="1000" inputmode="numeric" aria-label="允许范围（米）"></span>
+              </label>
+              <label class="sec-field">
+                <span class="sec-field-name">警告距离（米）</span>
+                <span class="sec-field-ctl"><input id="campusWarnM" type="number" min="0" max="1000000" step="10" placeholder="默认同允许范围" inputmode="numeric" aria-label="警告距离（米）"></span>
+              </label>
+              <label class="sec-field">
+                <span class="sec-field-name">直接交卷距离（米）</span>
+                <span class="sec-field-ctl"><input id="campusSubmitM" type="number" min="0" max="2000000" step="10" placeholder="0 表示不自动交卷" inputmode="numeric" aria-label="直接交卷距离（米）"></span>
+              </label>
+            </div>
+            <label class="campus-enabled">
+              <input id="campusEnabled" type="checkbox" checked>
+              <span>启用该校区（参与位置判定与监考地图标注）</span>
+            </label>
+            <p class="note campus-rule-note" id="campusRulePreview"></p>
+            <div class="campus-actions">
+              <button id="campusSave" class="btn small primary" type="button">保存并定位</button>
+              <button id="campusCancel" class="btn small btn-quiet" type="button" hidden>取消编辑</button>
+              <button id="campusClear" class="btn small btn-quiet" type="button">清除全部校区</button>
+            </div>
+          </div>
+          <div id="campusResult" class="campus-result"></div>
+        </div>
+      </div>
     </div>
     <details class="file-panel">
       <summary>存储明细 <span id="sysSize"></span></summary>

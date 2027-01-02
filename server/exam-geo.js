@@ -4,11 +4,12 @@
  * 能力：
  *   - IP 定位缓存：学生心跳携带的来源 IP 经腾讯位置服务解析为省市区/坐标；
  *     相同 IP 在缓存期内只请求一次，失败结果短缓存；本机/内网地址不请求外网。
- *   - 风险判定（仅作监考复核线索，不直接认定作弊）：
- *       · outside-campus：IP 位置距已配置校区超过阈值；
+ *   - 风险与处置判定（支持多校区，按最近的启用校区计算）：
+ *       · outside-campus：距最近校区超过该校区允许范围（米）；
  *       · geo-jump：同一考生在考试期间 IP 位置跨城突变且距离超过阈值；
- *       · multi-location：同一账号多个在线设备来自相距较远的城市。
- *   - 监考汇总地图：把校区与考生位置合并为一张腾讯静态图（markers 多标记），
+ *       · multi-location：同一账号多个在线设备来自相距较远的城市；
+ *       · enforcement：超过警告距离 → warn（提醒考生并记录）；超过直接交卷距离 → submit（立即强制交卷）。
+ *   - 监考汇总地图：把全部启用校区与考生位置合并为一张腾讯静态图（2 倍高清、markers 多标记），
  *     仅管理员接口返回，不下发到学生端。
  *
  * 隐私边界：只使用服务端看到的请求来源 IP 与管理员主动配置的校区地址；
@@ -18,7 +19,9 @@ import net from 'node:net';
 import { createGate } from './gate.js';
 import { EXAM_GEO } from './config.js';
 import { ipLocation, mapStatus, staticMapDataUrl } from './tencent-map.js';
-import { readCampus } from './campus-location.js';
+import {
+  readCampus, readActiveCampuses, effectiveRadiusM, effectiveWarnM, effectiveSubmitM,
+} from './campus-location.js';
 
 const ipCache = new Map();
 const inflight = new Map();
@@ -160,17 +163,73 @@ function watcherKey(examId, uid) {
   return `${String(examId || '')}:${String(uid || '')}`;
 }
 
-function flagsOf(geo, campus, watcher) {
-  const flags = [];
-  if (geo.status === 'ok' && campus && Number.isFinite(Number(campus.lat)) && Number.isFinite(Number(campus.lng))) {
+/** 距最近启用校区的判定：距离、允许范围、警告距离、直接交卷距离与处置级别。 */
+export function nearestCampus(geo, campuses = readActiveCampuses()) {
+  if (!geo || geo.status !== 'ok'
+    || !Number.isFinite(Number(geo.lat)) || !Number.isFinite(Number(geo.lng))) return null;
+  let best = null;
+  for (const campus of campuses || []) {
+    if (!campus || campus.enabled === false) continue;
+    if (!Number.isFinite(Number(campus.lat)) || !Number.isFinite(Number(campus.lng))) continue;
     const km = distanceKm(geo, campus);
-    if (km !== null && km > EXAM_GEO.campusRadiusKm) {
-      flags.push({
-        code: 'outside-campus',
-        label: '偏离校区',
-        detail: `距校区约 ${Math.round(km)} 公里（${campus.name || '校区'}）`,
-      });
-    }
+    if (km === null) continue;
+    const distanceM = km * 1000;
+    if (!best || distanceM < best.distanceM) best = { campus, km, distanceM };
+  }
+  if (!best) return null;
+  const radiusM = effectiveRadiusM(best.campus);
+  const warnM = effectiveWarnM(best.campus);
+  const submitM = effectiveSubmitM(best.campus);
+  let action = 'none';
+  if (submitM > 0 && best.distanceM > submitM) action = 'submit';
+  else if (best.distanceM > warnM) action = 'warn';
+  return {
+    campus: best.campus,
+    distanceKm: best.km,
+    distanceM: best.distanceM,
+    radiusM,
+    warnM,
+    submitM,
+    within: best.distanceM <= radiusM,
+    outside: best.distanceM > radiusM,
+    action,
+  };
+}
+
+function formatKm(km) {
+  if (km >= 100) return String(Math.round(km));
+  if (km >= 10) return km.toFixed(1);
+  return km.toFixed(2);
+}
+
+function campusLabel(campus) {
+  return campus?.name || campus?.address || '校区';
+}
+
+function outsideDetail(metrics) {
+  const distM = Math.round(metrics.distanceM);
+  return `距“${campusLabel(metrics.campus)}”约 ${formatKm(metrics.distanceKm)} 公里（约 ${distM} 米，允许 ${metrics.radiusM} 米）`;
+}
+
+/** 生成发给考生的提醒 / 自动交卷说明。 */
+export function geoNotice(metrics) {
+  if (!metrics || metrics.action === 'none') return '';
+  const name = campusLabel(metrics.campus);
+  const distM = Math.round(metrics.distanceM);
+  if (metrics.action === 'submit') {
+    return `当前位置距“${name}”约 ${distM} 米，已超过直接交卷距离（${metrics.submitM} 米），本场考试已自动交卷。如有异议请联系监考老师。`;
+  }
+  return `当前位置距“${name}”约 ${distM} 米，已超过校区警告距离（${metrics.warnM} 米），请尽快返回校区，否则超出 ${metrics.submitM > 0 ? metrics.submitM + ' 米将自动交卷' : '规定范围将按考试规则处理'}。`;
+}
+
+function flagsOf(geo, metrics, watcher) {
+  const flags = [];
+  if (geo.status === 'ok' && metrics?.outside) {
+    flags.push({
+      code: 'outside-campus',
+      label: '偏离校区',
+      detail: outsideDetail(metrics),
+    });
   }
   if (watcher && watcher.geo?.status === 'ok' && watcher.geo.ip === geo.ip) {
     for (const flag of watcher.flags || []) {
@@ -180,24 +239,23 @@ function flagsOf(geo, campus, watcher) {
   return flags;
 }
 
-function assessGeo(geo, { campus = readCampus(), watcher = null } = {}) {
-  const flags = flagsOf(geo, campus, watcher);
-  let distance = null;
-  let withinCampus = null;
-  if (geo.status === 'ok' && campus && Number.isFinite(Number(campus.lat)) && Number.isFinite(Number(campus.lng))) {
-    distance = distanceKm(geo, campus);
-    if (distance !== null) {
-      distance = Math.round(distance * 10) / 10;
-      withinCampus = distance <= EXAM_GEO.campusRadiusKm;
-    }
-  }
+function assessGeo(geo, { metrics = null, watcher = null } = {}) {
+  const m = metrics || nearestCampus(geo);
+  const flags = flagsOf(geo, m, watcher);
+  const distanceKm = m ? Math.round(m.distanceKm * 10) / 10 : null;
   return {
     ...geo,
-    distanceKm: distance,
-    withinCampus,
-    campusName: campus?.name || '',
+    distanceKm,
+    distanceM: m ? Math.round(m.distanceM) : null,
+    allowedM: m ? m.radiusM : null,
+    warnM: m ? m.warnM : null,
+    submitM: m ? m.submitM : null,
+    withinCampus: m ? m.within : null,
+    campusId: m?.campus?.id || '',
+    campusName: m?.campus?.name || '',
     flags,
     risk: flags.length > 0,
+    action: m ? m.action : 'none',
   };
 }
 
@@ -210,32 +268,31 @@ function pruneWatchers() {
 }
 
 /**
- * 观察一次考生心跳来源 IP：更新每场考试的最近位置与地理风险标记。
- * 返回 { geo, flags, newFlags }；newFlags 只包含首次出现的风险，供调用方记一次监考线索。
+ * 观察一次考生心跳来源 IP：更新每场考试的最近位置、地理风险标记与超距处置。
+ * 返回 { geo, flags, newFlags, enforcement }；newFlags 只包含首次出现的风险，
+ * enforcement.action 为 none / warn / submit，供调用方执行提醒或强制交卷。
  */
 export async function observePresenceGeo({ examId, uid, ip, now = Date.now() } = {}) {
   if (!examId || !uid) return null;
   const geo = await ipGeo(ip);
-  const campus = readCampus();
+  const campuses = readActiveCampuses();
   const key = watcherKey(examId, uid);
   const prev = watchers.get(key) || null;
 
   if (geo.status !== 'ok') {
-    const assessment = assessGeo(geo, { campus, watcher: null });
+    const assessment = assessGeo(geo, { metrics: null, watcher: null });
     if (!prev) watchers.set(key, { ip: geo.ip, geo, at: now, flags: [], notified: new Set() });
-    return { geo: assessment, flags: [], newFlags: [] };
+    return { geo: assessment, flags: [], newFlags: [], enforcement: { action: 'none' } };
   }
 
+  const metrics = nearestCampus(geo, campuses);
   const flags = [];
-  if (campus && Number.isFinite(Number(campus.lat)) && Number.isFinite(Number(campus.lng))) {
-    const km = distanceKm(geo, campus);
-    if (km !== null && km > EXAM_GEO.campusRadiusKm) {
-      flags.push({
-        code: 'outside-campus',
-        label: '偏离校区',
-        detail: `距校区约 ${Math.round(km)} 公里（${campus.name || '校区'}）`,
-      });
-    }
+  if (metrics?.outside) {
+    flags.push({
+      code: 'outside-campus',
+      label: '偏离校区',
+      detail: outsideDetail(metrics),
+    });
   }
   let jumpAt = 0;
   if (prev?.geo?.status === 'ok' && prev.geo.ip !== geo.ip && now - prev.at >= 0 && now - prev.at <= EXAM_GEO.jumpWindowMs) {
@@ -263,8 +320,19 @@ export async function observePresenceGeo({ examId, uid, ip, now = Date.now() } =
   watchers.set(key, { ip: geo.ip, geo, at: now, flags, notified, jumpAt });
   pruneWatchers();
 
-  const assessment = assessGeo(geo, { campus, watcher: { ip: geo.ip, geo, flags } });
-  return { geo: assessment, flags, newFlags };
+  const assessment = assessGeo(geo, { metrics, watcher: { ip: geo.ip, geo, flags } });
+  const action = metrics?.action || 'none';
+  const enforcement = {
+    action,
+    distanceM: metrics ? Math.round(metrics.distanceM) : null,
+    radiusM: metrics ? metrics.radiusM : null,
+    warnM: metrics ? metrics.warnM : null,
+    submitM: metrics ? metrics.submitM : null,
+    campusId: metrics?.campus?.id || '',
+    campusName: campusLabel(metrics?.campus || null),
+    message: geoNotice(metrics),
+  };
+  return { geo: assessment, flags, newFlags, enforcement };
 }
 
 /**
@@ -282,15 +350,16 @@ export async function enrichMonitoringGeo(rows, examId = '') {
     }
   }
   if (ips.size) await Promise.all([...ips].map(ip => ipGeo(ip).catch(() => null)));
-  const campus = readCampus();
+  const campuses = readActiveCampuses();
   for (const row of rows) {
     const p = row?.presence;
     if (!p?.ip) { row.geo = null; continue; }
     const geo = await ipGeo(p.ip);
     const key = watcherKey(examId, row.uid);
     const watcher = watchers.get(key);
+    const metrics = nearestCampus(geo, campuses);
     const assessment = assessGeo(geo, {
-      campus,
+      metrics,
       watcher: watcher && watcher.ip === normalizeIp(p.ip) ? watcher : null,
     });
     if (Array.isArray(p.ips) && p.ips.length > 1 && geo.status === 'ok') {
@@ -343,22 +412,25 @@ function candidateLabel(index) {
 }
 
 /**
- * 生成监考位置汇总地图：校区（绿）+ 正常考生（蓝）+ 位置异常考生（红）。
+ * 生成监考位置汇总地图：全部启用校区（绿）+ 正常考生（蓝）+ 位置异常考生（红）。
  * 管理员接口专用；地图由服务端代理生成并缓存，学生端不接触 Key。
  */
 export async function buildExamGeoMap(monitoring = [], { refresh = false } = {}) {
   const status = mapStatus();
-  const campus = readCampus();
+  const campuses = readActiveCampuses();
+  const primary = readCampus();
   const list = Array.isArray(monitoring) ? monitoring : [];
   const located = list
     .filter(row => row?.geo?.status === 'ok' && Number.isFinite(Number(row.geo.lat)) && Number.isFinite(Number(row.geo.lng)))
     .slice()
     .sort((a, b) => Number(!!b.geo.risk) - Number(!!a.geo.risk) || String(a.name || '').localeCompare(String(b.name || ''), 'zh-Hans-CN'));
   const markers = [];
-  if (campus && Number.isFinite(Number(campus.lat)) && Number.isFinite(Number(campus.lng))) {
+  for (const campus of campuses.slice(0, EXAM_GEO.maxMarkers)) {
+    if (!Number.isFinite(Number(campus.lat)) || !Number.isFinite(Number(campus.lng))) continue;
     markers.push({
       kind: 'campus',
-      name: campus.name || '校区',
+      id: campus.id || '',
+      name: campus.name || campus.address || '校区',
       lat: Number(campus.lat),
       lng: Number(campus.lng),
       color: 'green',
@@ -384,20 +456,31 @@ export async function buildExamGeoMap(monitoring = [], { refresh = false } = {})
     });
   });
 
+  const primaryActive = campuses.find(c => c.id === primary?.id) || campuses[0] || null;
+  const campusSummary = c => ({
+    id: c.id || '',
+    name: c.name || '',
+    address: c.address || '',
+    city: c.city || '',
+    district: c.district || '',
+    lat: c.lat,
+    lng: c.lng,
+    radiusM: effectiveRadiusM(c),
+    warnM: effectiveWarnM(c),
+    submitM: effectiveSubmitM(c),
+  });
   const summary = {
     keyConfigured: status.configured,
-    campus: campus ? {
-      name: campus.name || '', address: campus.address || '',
-      city: campus.city || '', district: campus.district || '', lat: campus.lat, lng: campus.lng,
-    } : null,
-    radiusKm: EXAM_GEO.campusRadiusKm,
+    campus: primaryActive ? campusSummary(primaryActive) : (primary ? campusSummary(primary) : null),
+    campuses: campuses.map(campusSummary),
+    radiusKm: primaryActive ? Math.round(effectiveRadiusM(primaryActive) / 10) / 100 : EXAM_GEO.campusRadiusKm,
     markers,
     mapped: picked.length,
     total: list.length,
     riskCount: picked.filter(row => row.geo?.risk).length,
     truncated: located.length > picked.length,
     generatedAt: Date.now(),
-    signature: `${markers.map(m => `${m.kind === 'campus' ? 'c' : m.uid}:${Number(m.lat).toFixed(3)},${Number(m.lng).toFixed(3)}:${m.color}`).join('|')}|${EXAM_GEO.mapSize}`,
+    signature: `${markers.map(m => `${m.kind === 'campus' ? 'c' + (m.id || '') : m.uid}:${Number(m.lat).toFixed(3)},${Number(m.lng).toFixed(3)}:${m.color}`).join('|')}|${EXAM_GEO.mapSize}`,
   };
 
   if (!status.configured) {

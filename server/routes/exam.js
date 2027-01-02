@@ -27,7 +27,7 @@ function readRawBody(req, limit) {
 }
 
 export function createExamRoutes($ctx) {
-  const { loadQuestions, getMode, startExam, endExam, isExamActiveFor, listExams, addViolation, examConduct, finishForUser, resultForUser, historyForUser, toCsv, sendJson, sendCsv, sendText, readBody, expandExamAudience, audit, activeExamFor, recordPresence, clearExamPresence, clearExamScreen, putScreen, clientIp } = $ctx;
+  const { loadQuestions, getMode, startExam, endExam, isExamActiveFor, listExams, addViolation, applyGeoEnforcement, examConduct, finishForUser, resultForUser, historyForUser, toCsv, sendJson, sendCsv, sendText, readBody, expandExamAudience, audit, activeExamFor, recordPresence, clearExamPresence, clearExamScreen, putScreen, clientIp } = $ctx;
   return async function examRoutes(req, res, url, parts, route, method, action) {
     {
 
@@ -262,7 +262,8 @@ export function createExamRoutes($ctx) {
       const exam = await activeExamFor(req.user.id, typeof body?.examId === 'string' ? body.examId : '');
       if (!exam) return sendJson(res, 200, { examId: null });
       if (exam.submitted?.[req.user.id]) {
-        return sendJson(res, 200, { examId: exam.id, submitted: true, at: Date.now() });
+        /* 附带监考状态：超距自动交卷时前端能看到 geoAlert 并给出明确提示 */
+        return sendJson(res, 200, { ...examConduct(exam, req.user.id), examId: exam.id, submitted: true, at: Date.now() });
       }
       const questionId = typeof body?.questionId === 'string' && (exam.questionIds || []).includes(body.questionId)
         ? body.questionId : '';
@@ -306,15 +307,40 @@ export function createExamRoutes($ctx) {
        * 默认规则不含该类型，教师可在本场监考规则里勾选后才计入处罚。
        */
       void observePresenceGeo({ examId: exam.id, uid: req.user.id, ip, now })
-        .then((result) => {
-          if (!result?.newFlags?.length) return null;
-          recordAdminEvent({
-            type: 'exam.geo', level: 'warn',
-            title: `地理位置异常：${req.user.nickname || req.user.username}`,
-            detail: `考试 ${exam.title || exam.id} · ${result.newFlags.join(' / ')}`,
-            scope: 'exams', view: 'exams',
-          }).catch(() => null);
-          return addViolation(questionId, 'geo-anomaly', req.user.id, exam.id);
+        .then(async (result) => {
+          if (!result) return null;
+          if (result.newFlags?.length) {
+            recordAdminEvent({
+              type: 'exam.geo', level: 'warn',
+              title: `地理位置异常：${req.user.nickname || req.user.username}`,
+              detail: `考试 ${exam.title || exam.id} · ${result.newFlags.map(f => f.label || f.code).join(' / ')}`,
+              scope: 'exams', view: 'exams',
+            }).catch(() => null);
+            await addViolation(questionId, 'geo-anomaly', req.user.id, exam.id);
+          }
+          /* 超出校区警告 / 直接交卷阈值：按校区设置执行处置（冷却与落盘在 exam.js 内） */
+          const enforcement = result.enforcement;
+          if (!enforcement || enforcement.action === 'none') return null;
+          const outcome = await applyGeoEnforcement({ examId: exam.id, uid: req.user.id, enforcement });
+          if (!outcome?.changed) return null;
+          if (outcome.action === 'submit') {
+            recordAdminEvent({
+              type: 'exam.geo-submit', level: 'critical',
+              title: `超出校区范围自动交卷：${req.user.nickname || req.user.username}`,
+              detail: `考试 ${exam.title || exam.id} · ${enforcement.message}`,
+              scope: 'exams', view: 'exams',
+            }).catch(() => null);
+            audit(req, 'exam.geoSubmit', exam.title || exam.id, enforcement.message);
+          } else {
+            recordAdminEvent({
+              type: 'exam.geo-warn', level: 'warn',
+              title: `超出校区范围警告：${req.user.nickname || req.user.username}`,
+              detail: `考试 ${exam.title || exam.id} · ${enforcement.message}`,
+              scope: 'exams', view: 'exams',
+            }).catch(() => null);
+            audit(req, 'exam.geoWarn', exam.title || exam.id, enforcement.message);
+          }
+          return null;
         })
         .catch(() => null);
       const base = {

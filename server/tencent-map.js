@@ -218,7 +218,7 @@ function autoZoom(points, minZoom, maxZoom) {
  * 支持传入多个 markers（最多 100 个）用于监考位置分布图；不传时保持单点行为。
  */
 export async function staticMapDataUrl({
-  lat, lng, zoom, size = '', markers = null, center = null, refresh = false,
+  lat, lng, zoom, size = '', markers = null, center = null, refresh = false, scale = undefined,
 } = {}) {
   const hasMarkers = Array.isArray(markers);
   if (hasMarkers && (!markers.length || markers.length > 100)) {
@@ -255,10 +255,22 @@ export async function staticMapDataUrl({
       ? autoZoom(points, 4, DEFAULT_STATIC_ZOOM)
       : Math.max(4, Math.min(18, Math.round(Number(zoom)))))
     : Math.max(5, Math.min(18, Math.round(Number(zoom) || DEFAULT_STATIC_ZOOM)));
-  const dim = /^\d{2,3}\*\d{2,3}$/.test(String(size)) ? String(size) : DEFAULT_STATIC_SIZE;
+  /*
+   * 清晰度：scale=2 时腾讯按 size 的宽高各乘 2 返回图片（4–17 级缩放支持），
+   * 页面上仍按 CSS 尺寸显示即可在高分屏 / 宽面板下保持清晰。
+   */
+  const requestedScale = Number(scale);
+  let scaleNum = requestedScale === 1 || requestedScale === 2 ? requestedScale : Number(MAP.staticScale) || 2;
+  if (scaleNum === 2 && zoomNum > 17) scaleNum = 1;
+  const rawSize = /^(\d{2,4})\*(\d{2,4})$/.exec(String(size || DEFAULT_STATIC_SIZE));
+  const sizeW = rawSize ? Number(rawSize[1]) : 0;
+  const sizeH = rawSize ? Number(rawSize[2]) : 0;
+  const sizeOk = sizeW >= 50 && sizeW <= 1680 && sizeH >= 50 && sizeH <= 1200
+    && !(scaleNum === 2 && (sizeW > 900 || sizeH > 900));
+  const dim = sizeOk ? `${sizeW}*${sizeH}` : DEFAULT_STATIC_SIZE;
   const cacheKey = hasMarkers
-    ? `m|${points.map(p => `${p.lat.toFixed(3)},${p.lng.toFixed(3)},${p.color},${p.label}`).join(';')}|${centerLat.toFixed(3)},${centerLng.toFixed(3)}|${zoomNum}|${dim}`
-    : `${points[0].lat.toFixed(3)},${points[0].lng.toFixed(3)},${zoomNum},${dim}`;
+    ? `m|${points.map(p => `${p.lat.toFixed(3)},${p.lng.toFixed(3)},${p.color},${p.label}`).join(';')}|${centerLat.toFixed(3)},${centerLng.toFixed(3)}|${zoomNum}|${dim}|${scaleNum}`
+    : `${points[0].lat.toFixed(3)},${points[0].lng.toFixed(3)},${zoomNum},${dim}|${scaleNum}`;
   const hit = refresh ? null : staticMapCache.get(cacheKey);
   if (hit && Date.now() - hit.at < STATIC_MAP_TTL_MS) return hit.value;
 
@@ -269,6 +281,7 @@ export async function staticMapDataUrl({
   url.searchParams.set('center', `${centerLat},${centerLng}`);
   url.searchParams.set('zoom', String(zoomNum));
   url.searchParams.set('size', dim);
+  url.searchParams.set('scale', String(scaleNum));
   for (const point of points) {
     const value = hasMarkers
       ? `size:mid|color:${point.color}${point.label ? '|label:' + point.label : ''}|${point.lat},${point.lng}`

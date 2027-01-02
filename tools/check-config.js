@@ -126,6 +126,18 @@ assert.equal(defaults.examGeo.ipCacheTtlMs, 6 * 3600 * 1000);
 assert.equal(defaults.examGeo.ipFailTtlMs, 10 * 60 * 1000);
 assert.equal(defaults.examGeo.maxMarkers, 30);
 assert.equal(defaults.examGeo.mapSize, '640*360');
+assert.equal(defaults.examGeo.campusRadiusM, 1000);
+assert.equal(defaults.examGeo.warnCooldownMs, 180000);
+assert.equal(defaults.campus.maxCampuses, 20);
+assert.equal(defaults.campus.defaultRadiusM, 1000);
+assert.equal(defaults.campus.defaultWarnM, 0);
+assert.equal(defaults.campus.defaultSubmitM, 0);
+assert.equal(defaults.campus.mapSize, '800*450');
+assert.equal(defaults.campus.mapZoom, 16);
+assert.equal(defaults.campus.mapScale, 2);
+assert.equal(defaults.map.staticSize, '640*360');
+assert.equal(defaults.map.staticScale, 2);
+assert.equal(defaults.map.staticMaxBytes, 4 * 1024 * 1024);
 assert.equal(defaults.client.monitorGeoMapMs, 30000);
 assert.equal(defaults.clientConfig.monitorGeoMapMs, 30000);
 assert.equal(defaults.runtime.shutdownGraceMs, 10000);
@@ -171,8 +183,19 @@ const overridden = readConfig({
   PYEXAM_MAX_CODE_CHARS: '4096',
   PYEXAM_SHUTDOWN_GRACE_MS: '3000',
   PYEXAM_GEO_CAMPUS_RADIUS_KM: '35',
+  PYEXAM_GEO_CAMPUS_RADIUS_M: '1500',
+  PYEXAM_GEO_WARN_COOLDOWN_MS: '60000',
   PYEXAM_GEO_JUMP_KM: '500',
   PYEXAM_GEO_MAX_MARKERS: '12',
+  PYEXAM_CAMPUS_MAX: '8',
+  PYEXAM_CAMPUS_RADIUS_M: '1200',
+  PYEXAM_CAMPUS_WARN_M: '1800',
+  PYEXAM_CAMPUS_SUBMIT_M: '5000',
+  PYEXAM_CAMPUS_MAP_SIZE: '800*450',
+  PYEXAM_CAMPUS_MAP_ZOOM: '15',
+  PYEXAM_CAMPUS_MAP_SCALE: '1',
+  TENCENT_MAP_STATIC_SIZE: '500*300',
+  TENCENT_MAP_STATIC_SCALE: '1',
   PYEXAM_CLIENT_MONITOR_GEO_MAP_MS: '15000',
 });
 assert.equal(overridden.port, 5123);
@@ -211,8 +234,19 @@ assert.equal(overridden.ipIntel.geoTimeoutMs, 2500);
 assert.equal(overridden.store.maxCodeChars, 4096);
 assert.equal(overridden.runtime.shutdownGraceMs, 3000);
 assert.equal(overridden.examGeo.campusRadiusKm, 35);
+assert.equal(overridden.examGeo.campusRadiusM, 1500);
+assert.equal(overridden.examGeo.warnCooldownMs, 60000);
 assert.equal(overridden.examGeo.jumpKm, 500);
 assert.equal(overridden.examGeo.maxMarkers, 12);
+assert.equal(overridden.campus.maxCampuses, 8);
+assert.equal(overridden.campus.defaultRadiusM, 1200);
+assert.equal(overridden.campus.defaultWarnM, 1800);
+assert.equal(overridden.campus.defaultSubmitM, 5000);
+assert.equal(overridden.campus.mapSize, '800*450');
+assert.equal(overridden.campus.mapZoom, 15);
+assert.equal(overridden.campus.mapScale, 1);
+assert.equal(overridden.map.staticSize, '500*300');
+assert.equal(overridden.map.staticScale, 1);
 assert.equal(overridden.client.monitorGeoMapMs, 15000);
 assert.equal(overridden.clientConfig.monitorGeoMapMs, 15000);
 
@@ -287,6 +321,9 @@ for (const [rel, needle] of [
   ['server/ws.js', 'RUNTIME.wsPingMs'],
   ['server/tencent-map.js', 'MAP.timeoutMs'],
   ['server/campus-location.js', 'CAMPUS.weatherTtlMs'],
+  ['server/campus-location.js', 'CAMPUS.mapSize'],
+  ['server/campus-location.js', 'CAMPUS.mapScale'],
+  ['server/tencent-map.js', 'MAP.staticScale'],
   ['server/file-input.js', 'FILE_LIMITS.zipMaxOutputBytes'],
   ['server/offline-sync.js', 'OFFLINE.maxSnapshotChars'],
   ['server/reminder.js', 'REMINDER.tickMs'],
@@ -300,6 +337,7 @@ for (const [rel, needle] of [
   ['server/ip-intel.js', 'IP_INTEL.geoTimeoutMs'],
   ['server/store.js', 'STORE.maxCodeChars'],
   ['server/exam-geo.js', 'EXAM_GEO.campusRadiusKm'],
+  ['server/exam.js', 'EXAM_GEO.warnCooldownMs'],
   ['server/exam-geo.js', 'EXAM_GEO.jumpKm'],
   ['server/exam-geo.js', 'EXAM_GEO.maxMarkers'],
   ['server/index.js', 'TRUST_PROXY'],
@@ -327,7 +365,7 @@ for (const [rel, needle] of [
   assert.ok(read(rel).includes(needle), `${rel} 应使用前端统一配置 ${needle}`);
 }
 const readme = read('README.md');
-for (const key of ['PYEXAM_JUDGE_TIMEOUT_MS', 'PYEXAM_CLIENT_EXAM_HEARTBEAT_MS', 'PYEXAM_PRESENCE_ONLINE_MS', 'PYEXAM_GEO_CAMPUS_RADIUS_KM', 'server/config.js']) {
+for (const key of ['PYEXAM_JUDGE_TIMEOUT_MS', 'PYEXAM_CLIENT_EXAM_HEARTBEAT_MS', 'PYEXAM_PRESENCE_ONLINE_MS', 'PYEXAM_GEO_CAMPUS_RADIUS_KM', 'PYEXAM_CAMPUS_RADIUS_M', 'TENCENT_MAP_STATIC_SCALE', 'server/config.js']) {
   assert.ok(readme.includes(key), `README 环境变量附录应说明 ${key}`);
 }
 
