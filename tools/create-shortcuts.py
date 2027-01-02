@@ -18,11 +18,11 @@ SETUP_FILE = f"Code Judge_{VERSION}_x64-setup.exe"
 CLIENTS = {
     f"Code-Judge-{VERSION}-x64-setup.exe": (
         f"desktop/target/release/bundle/nsis/{SETUP_FILE}",
-        "119981ff9dd5aaf1e1bc5e06c25a62afba5fc1c63be23e3cc5d9bbf4a80d2903",
+        "cb085e1178a13b7eaf92d3b5e39e1813d0fb5a16072812f5bfe57c2dc0d65453",
     ),
     "code-judge-desktop.exe": (
         "desktop/target/release/code-judge-desktop.exe",
-        "a4077a1e0cf2b91ecfbcddbaee9ebafd86918166bd21ada85376d528df53d3bc",
+        "478d280d29193b9ad8a331b029619a4999c6cb8349522bd323a38f8870ec706d",
     ),
     "CodeJudge-debug.apk": (
         "mobile/android/build/CodeJudge-debug.apk",

@@ -6,6 +6,11 @@
   <meta name="color-scheme" content="dark light">
   <title>Code Judge · 连接与配对</title>
   <link rel="icon" href="data:,">
+  <!-- 首屏底色：在样式表加载前立即铺底，避免启动器出现一帧白屏 -->
+  <style>
+    html, body { margin: 0; background: #0b1220; }
+    @media (prefers-color-scheme: light) { html, body { background: #f2f6fc; } }
+  </style>
   <link rel="stylesheet" href="style.css">
   <script src="vendor/jsQR.js" defer></script>
   <script type="module" src="app.js"></script>

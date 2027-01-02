@@ -12,11 +12,14 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 use tauri::utils::config::Color;
+use tauri::webview::PageLoadEvent;
 use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
 
 /// 判题平台 / 离线工作台与启动器一致的深色页面底色（--bg-page #0a1018）：
 /// 新建 Webview 窗口在首帧渲染前先用它铺底，避免进入平台时闪一帧白屏。
 const PAGE_BG: Color = Color(10, 16, 24, 255);
+/// 启动器主窗口是否已就绪显示（前端 ui_ready 或兜底定时器先到者生效）。
+static MAIN_READY: AtomicBool = AtomicBool::new(false);
 
 /// 以 `--minimized` 启动（开机自启）时为 true：主窗口只驻留托盘，前端据此跳过自动连接。
 static SILENT_START: AtomicBool = AtomicBool::new(false);
@@ -1203,6 +1206,24 @@ fn set_auto(
     Ok(())
 }
 #[tauri::command]
+fn ui_ready(window: tauri::WebviewWindow) -> Result<(), String> {
+    if window.label() != "main" {
+        return Ok(());
+    }
+    let launch = LAUNCH.get();
+    let hide = launch
+        .map(|l| l.offline || (l.minimized && !l.diagnostics && l.connect.is_none()))
+        .unwrap_or(false);
+    if !hide {
+        MAIN_READY.store(true, Ordering::SeqCst);
+        let _ = window.unminimize();
+        let _ = window.show();
+        let _ = window.set_focus();
+    }
+    Ok(())
+}
+
+#[tauri::command]
 async fn connect(
     app: tauri::AppHandle,
     window: tauri::WebviewWindow,
@@ -1254,11 +1275,32 @@ async fn connect(
             .inner_size(1280., 860.)
             .data_directory(file.parent().unwrap().join("webview").join(&pair.id))
             .fullscreen(true)
+            // 先隐藏创建并铺深色底，等页面加载完成再显示：避免全屏白窗在启动器上闪一下。
+            .visible(false)
             .background_color(PAGE_BG)
+            .on_page_load(|window, payload| {
+                if matches!(payload.event(), PageLoadEvent::Finished)
+                    && !window.is_visible().unwrap_or(true)
+                {
+                    let _ = window.show();
+                    let _ = window.set_focus();
+                }
+            })
             .initialization_script(include_str!("../ui/desktop-chrome.js"))
             .additional_browser_args(&args)
             .build()
             .map_err(|e| e.to_string())?;
+    // 页面加载失败等异常时兜底显示，避免平台窗口一直隐藏。
+    {
+        let reveal = view.clone();
+        tauri::async_runtime::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(2500)).await;
+            if !reveal.is_visible().unwrap_or(true) {
+                let _ = reveal.show();
+                let _ = reveal.set_focus();
+            }
+        });
+    }
     if let Err(error) = std::fs::write(&file, serde_json::to_vec(&pair).unwrap()) {
         let _ = view.close();
         return Err(error.to_string());
@@ -1282,7 +1324,6 @@ async fn connect(
     // 连接器窗口保持打开，与判题平台窗口同时存在于任务栏，可用 Alt+Tab 自由切换。
     let _ = window.unminimize();
     let _ = window.show();
-    let _ = view.set_focus();
     let stop = std::sync::Mutex::new(Some(stop));
     view.on_window_event(move |event| {
         if matches!(event, tauri::WindowEvent::Destroyed) {
@@ -1671,8 +1712,19 @@ fn main() {
                     if !launch.windowed {
                         let _ = main.set_fullscreen(true);
                     }
-                    let _ = main.show();
-                    let _ = main.set_focus();
+                    // 主窗口初始隐藏（tauri.conf.json visible=false）：等前端首屏样式与内容就绪后
+                    // 调用 ui_ready 再显示，避免启动阶段露出白屏；另以定时器兜底防止前端异常卡住。
+                    let handle = app.handle().clone();
+                    tauri::async_runtime::spawn(async move {
+                        tokio::time::sleep(Duration::from_millis(1800)).await;
+                        if !MAIN_READY.swap(true, Ordering::SeqCst) {
+                            if let Some(window) = handle.get_webview_window("main") {
+                                let _ = window.unminimize();
+                                let _ = window.show();
+                                let _ = window.set_focus();
+                            }
+                        }
+                    });
                 }
             }
             Ok(())
@@ -1680,6 +1732,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             initial,
             launch_intent,
+            ui_ready,
             connect,
             service,
             restart_service,

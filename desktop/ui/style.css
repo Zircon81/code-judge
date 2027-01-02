@@ -48,6 +48,7 @@
   }
 }
 * { box-sizing: border-box; }
+html { background: var(--bg); background-color: var(--bg); }
 html, body { min-height: 100%; }
 body {
   margin: 0;

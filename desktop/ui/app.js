@@ -1342,6 +1342,8 @@ function bind() {
 
 /* ---------------- 启动 ---------------- */
 bind();
+// 首屏 DOM 与样式已就绪：通知桌面端显示主窗口，避免启动阶段露出白屏。
+invoke('ui_ready').catch(() => {});
 run(async () => {
   await refresh();
   const pair = await invoke('initial');
