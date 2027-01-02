@@ -5413,6 +5413,23 @@ async function refresh({ entering = false, automatic = false } = {}) {
   return task;
 }
 
+/**
+ * 把页头实际高度写入 --admin-header-h。
+ * 桌面端侧栏紧贴页头下沿并按其高度计算可视高度；页头在窄屏会换行，
+ * 用 ResizeObserver 跟随，避免写死高度导致缝隙或重叠。
+ */
+function syncAdminHeaderHeight() {
+  const header = document.querySelector('.admin-header');
+  const height = header?.getBoundingClientRect().height;
+  if (height) document.documentElement.style.setProperty('--admin-header-h', Math.round(height) + 'px');
+}
+syncAdminHeaderHeight();
+window.addEventListener('resize', syncAdminHeaderHeight, { passive: true });
+if (typeof ResizeObserver === 'function') {
+  const header = document.querySelector('.admin-header');
+  if (header) new ResizeObserver(syncAdminHeaderHeight).observe(header);
+}
+
 async function main() {
   let info = null;
   try {

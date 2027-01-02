@@ -15,10 +15,11 @@
   position: sticky;
   top: 0;
   z-index: 35;
-  background: color-mix(in srgb, var(--bg-elev) 90%, transparent);
-  backdrop-filter: blur(14px) saturate(1.15);
-  box-shadow: 0 1px 0 var(--line), 0 8px 24px -20px rgba(15, 23, 42, .45);
-  border-radius: 0 0 var(--r-lg) var(--r-lg);
+  /* 与侧栏共用同一块实色底，顶部和左侧不再有圆角/缝隙，接缝自然 */
+  background: var(--bg-elev);
+  backdrop-filter: none;
+  box-shadow: 0 1px 0 var(--line);
+  border-radius: 0;
 }
 
 .admin-header .brand-title {
@@ -89,21 +90,84 @@
 
 /* ---------------- 侧栏与导航 ---------------- */
 
-.admin-shell {
-  grid-template-columns: 228px minmax(0, 1fr);
-  gap: var(--sp-4);
-  padding-top: var(--sp-4);
+/*
+ * 桌面端：侧栏贴住视口左边与页头下沿，成为整页的「左栏」而不是浮在
+ * 内容区里的圆角卡片；内容区在剩余宽度里居中，窄屏（<=900px）仍走抽屉。
+ */
+:root {
+  --admin-header-h: 64px;
 }
 
-.admin-nav {
-  padding: 14px 10px 18px;
-  border-radius: 18px;
-  border: 1px solid var(--line);
-  background: var(--bg-elev);
-  box-shadow: var(--sh-sm), 0 18px 40px -32px rgba(15, 23, 42, .35);
-  max-height: calc(100vh - 88px);
-  top: 76px;
-  scrollbar-width: thin;
+@media (min-width: 901px) {
+  :root { --admin-rail: 232px; }
+
+  .admin-shell {
+    display: block;
+    width: calc(100% + var(--sp-4) * 2);
+    max-width: none;
+    margin: 0 calc(var(--sp-4) * -1);
+    padding: 0;
+  }
+
+  /*
+   * 固定左栏：从页头下沿一直铺到视口底部，贴住左边；
+   * 页面滚动时只滚主内容区，侧栏保持不动。
+   */
+  .admin-nav {
+    position: fixed;
+    top: var(--admin-header-h, 64px);
+    left: 0;
+    bottom: 0;
+    z-index: 20;
+    width: var(--admin-rail);
+    height: auto;
+    max-height: none;
+    padding: 14px 12px 24px;
+    border: 0;
+    border-right: 1px solid var(--line);
+    border-radius: 0;
+    background: var(--bg-elev);
+    box-shadow: none;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+    scrollbar-color: color-mix(in srgb, var(--fg-dim) 30%, transparent) transparent;
+  }
+
+  .admin-nav::-webkit-scrollbar { width: 8px; }
+  .admin-nav::-webkit-scrollbar-track { background: transparent; }
+  .admin-nav::-webkit-scrollbar-thumb {
+    border: 2px solid transparent;
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--fg-dim) 28%, transparent) padding-box;
+  }
+  .admin-nav::-webkit-scrollbar-thumb:hover {
+    background: color-mix(in srgb, var(--fg-dim) 45%, transparent) padding-box;
+  }
+
+  #adminMain {
+    min-width: 0;
+    margin-left: var(--admin-rail);
+    padding: 18px 24px 32px;
+    /* 页面短时也把内容区撑满，固定侧栏下方不露出页面底色 */
+    min-height: calc(100vh - var(--admin-header-h, 64px));
+  }
+
+  /* 宽屏时内容区在右侧剩余宽度内居中并限宽，避免卡片被拉得过长 */
+  #adminMain > * {
+    width: 100%;
+    max-width: 1400px;
+    margin-inline: auto;
+  }
+
+  /* 页脚与主内容左右对齐，避免被固定侧栏压住 */
+  .admin-foot {
+    margin: var(--sp-5) calc(var(--sp-4) / 2) 0 calc(var(--admin-rail) + var(--sp-4) / 2);
+  }
+
+  body.nav-collapsed .admin-nav { display: none; }
+  body.nav-collapsed #adminMain { margin-left: 0; }
+  body.nav-collapsed .admin-foot { margin-left: calc(var(--sp-4) / 2); }
 }
 
 .nav-close {
@@ -784,11 +848,9 @@
 
 /* ---------------- 响应式 ---------------- */
 
-@media (max-width: 1180px) {
-  .admin-shell {
-    grid-template-columns: 200px minmax(0, 1fr);
-    gap: 12px;
-  }
+@media (min-width: 901px) and (max-width: 1180px) {
+  :root { --admin-rail: 212px; }
+  #adminMain { padding: 16px 18px 28px; }
 }
 
 @media (max-width: 900px) {
