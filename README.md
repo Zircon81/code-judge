@@ -82,7 +82,7 @@ Code Judge 采用「浏览器前端 + Node.js 服务端 + 本地存储」的单�
 | 语言 | 服务端可用时 | 离线 / 服务端不可用时 |
 |:--|:--|:--|
 | Python | 服务端 Python 3.13 解释器执行，Docker 容器或进程级沙箱隔离 | 浏览器内 Pyodide 执行，比对公开样例 |
-| C / C++ | Docker 容器（`gcc` 镜像）或进程内作业对象编译执行 | 浏览器内 Clang / LLD / WASI（WebAssembly）编译执行公开样例 |
+| C / C++ | Docker 容器（`gcc` 镜像）；无 Docker 时 Windows 走作业对象、Linux / macOS 走本机 `gcc`/`g++` + POSIX 资源限制（独立进程组、`prlimit`/`ulimit`、内存采样与超时强杀） | 浏览器内 Clang / LLD / WASI（WebAssembly）编译执行公开样例 |
 
 服务端判题默认启用资源限制：单测试点时限、内存、输出长度、并发闸门、同用户同题冷却、队列上限与自定义校验器限制，均通过集中配置控制。
 
@@ -358,6 +358,7 @@ stop.bat --all               停止所有匹配实例（需确认）
 - **技能与检索**：内置技能库（55 项核心技能）、多引擎联网检索与结果校验、上下文压缩与配额控制。
 - **外部模型与个人密钥**：管理员可配置外部 OpenAI 兼容服务；用户可在工作台配置个人 API Key、模型列表与默认模型；支持调用与评测看板、提示词工作台与质量评测批次归档。
 - **教师侧闭环**：支持将 AI 生成的命题、题面校对结果保存到题库或应用到题目，以及将教学回答导出并发布为共享资料。
+- **无障碍与弱网**：全站提供跳过导航链接、`main` landmark、读屏播报区（`role=status` / `aria-live`）、键盘可见焦点环、`prefers-reduced-motion` 与强制颜色模式适配；学生端 / 后台 / 离线页统一挂载网络状态条（断网、慢请求提示、恢复提示与「刷新重试」按钮），离线时保留本机草稿与离线内容并提示可继续使用。
 
 ### 4.7 离线工作台
 
@@ -475,6 +476,8 @@ stop.bat --all               停止所有匹配实例（需确认）
 | `PYEXAM_ADMIN_CONFIRM_MAX_FAILS` / `PYEXAM_ADMIN_CONFIRM_LOCK_MS` | `5` / `900000` | 危险操作管理员密码连续输错上限与锁定时间 |
 | `PYEXAM_TLS_MIN_VERSION` / `PYEXAM_TLS_MAX_VERSION` / `PYEXAM_TLS_CIPHERS` | `TLSv1.2` / `TLSv1.3` / AEAD 套件列表 | 内置 HTTPS 服务的最低/最高 TLS 版本与套件顺序（服务端优先） |
 | `PYEXAM_VAULT_STRICT` / `PYEXAM_ALLOW_PEPPER_RESET` | `1` / `0` | 密钥严格模式（密钥损坏/无法写入时拒绝启动，不降级明文）与显式允许重建 pepper |
+| `PYEXAM_MASTER_PASSPHRASE` | 未设置 | 设置后 `vault.key` 以 scrypt + AES-256-GCM 密文信封落盘，启动时必须提供同一口令；首次设置会自动把既有明文根密钥封装 |
+| `PYEXAM_BACKUP_OFFSITE_DIR` | 未设置 | 自动备份完成后的异地副本目录（挂载盘 / NAS）：仅复制加密容器并按保留份数轮转 |
 | `PYEXAM_BACKUP_ENCRYPT` / `PYEXAM_BACKUP_ENCRYPT_DOWNLOAD` | `1` / `1` | 自动备份整包加密落盘（AES-256-GCM，vault 派生密钥）与后台导出默认加密（`?encrypted=0` 显式关闭） |
 | `PYEXAM_WS_ALLOW_QUERY_TOKEN` | `0` | 是否允许 WebSocket 用 `?token=` 查询参数鉴权（默认关闭，前端使用 `Sec-WebSocket-Protocol` 子协议） |
 | `PYEXAM_CERT_PASSPHRASE` | `pyexam-local` | 本地 CA / 服务器 PFX 保护口令（新部署建议覆盖；修改后旧证书需重新生成） |
@@ -696,7 +699,8 @@ stop.bat --all               停止所有匹配实例（需确认）
 
 - **审计哈希链**：每条审计记录携带前序哈希，支持整链校验与断点定位；审计保留最近 2000 条，失败操作同样记录，详情落盘前经敏感信息脱敏。
 - **手动与自动备份**：备份为整站快照，包含题库、用户、提交、考试、作业、班级、配置、审计与密钥指纹；不包含明文密钥。快照附带 HMAC-SHA256 签名（由 vault 派生密钥），篡改文件清单或校验和会导致签名校验失败。
-- **自动备份轮转**：按 `PYEXAM_AUTO_BACKUP_INTERVAL_MS` 周期生成，自动备份默认整包 AES-256-GCM 加密落盘（密钥由 vault 派生，丢失 `vault.key` 无法恢复），保存在 `data/backups/auto/`，保留最近 `PYEXAM_AUTO_BACKUP_KEEP` 份；后台下载默认返回密文容器（`?decrypted=1` 才还原明文，仅用于兼容/人工查看）。后台手动导出默认同样加密（`?encrypted=0` 显式关闭，仅用于调试与兼容旧脚本）。
+- **根密钥保护**：`vault.key`、`pepper.key`、`session.key` 权限收紧为仅当前用户可读；可通过 `PYEXAM_MASTER_PASSPHRASE` 将 `vault.key` 以 scrypt + AES-256-GCM 信封加密落盘（磁盘上不再有明文根密钥，启动时必须提供主口令）。
+- **自动备份轮转**：按 `PYEXAM_AUTO_BACKUP_INTERVAL_MS` 周期生成，自动备份默认整包 AES-256-GCM 加密落盘（密钥由 vault 派生，丢失 `vault.key` 无法恢复），写盘前先做签名/校验和/密钥指纹自检，失败不覆盖可用备份；保存在 `data/backups/auto/`，保留最近 `PYEXAM_AUTO_BACKUP_KEEP` 份；可配置 `PYEXAM_BACKUP_OFFSITE_DIR` 同步一份加密副本到异地目录。后台下载默认返回密文容器（`?decrypted=1` 才还原明文，仅用于兼容/人工查看）。后台手动导出默认同样加密（`?encrypted=0` 显式关闭，仅用于调试与兼容旧脚本）。
 - **恢复流程**：先校验快照结构与完整性（自动识别并解密加密容器），再确认应用；恢复会替换数据文件并关闭相关连接，操作要求管理员密码与确认词。移动端发布支持经环境变量注入 release keystore 签名（`CODEJUDGE_KEYSTORE` 等），不再依赖调试签名。
 
 ---
@@ -759,16 +763,16 @@ stop.bat --all               停止所有匹配实例（需确认）
 
 ### 9.1 测试分级
 
-`tools/` 下共 274 个 `check-*.js`，覆盖服务端模块、接口契约、无头浏览器界面、环境与诊断。按改动影响面分为四级，登记表位于 `tools/test-tiers.mjs`：
+`tools/` 下共 276 个 `check-*.js`，覆盖服务端模块、接口契约、无头浏览器界面、环境与诊断。按改动影响面分为四级，登记表位于 `tools/test-tiers.mjs`：
 
 | 级别 | 数量 | 说明 |
 |:--|:--|:--|
 | core | 102 | 服务端模块、路由契约、数据一致性、权限与安全、题库与判题、AI 与离线 |
-| ui | 142 | 无头浏览器端到端交互与回归（学生端、管理后台、客户端页面） |
-| env | 16 | 环境、依赖、容器、证书与客户端构建产物检查 |
+| ui | 143 | 无头浏览器端到端交互与回归（学生端、管理后台、客户端页面） |
+| env | 17 | 环境、依赖、容器、证书、跨平台执行与客户端构建产物检查 |
 | diag | 14 | 诊断与辅助检查脚本 |
 
-四个级别条目合计 274 个。默认执行 core、ui、env 三级，共 260 个用例。每个脚本自带隔离数据目录或独立服务实例，互不干扰。
+四个级别条目合计 276 个。默认执行 core、ui、env 三级，共 262 个用例。每个脚本自带隔离数据目录或独立服务实例，互不干扰。
 
 ### 9.2 运行测试
 

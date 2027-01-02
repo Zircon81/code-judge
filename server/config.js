@@ -210,6 +210,11 @@ export const VAULT = Object.freeze({
   strict: envBool('PYEXAM_VAULT_STRICT', true),
   /** 显式允许在缺失 pepper 时重建（会令所有既有密码失效，仅限运维知情操作）。 */
   allowPepperReset: envBool('PYEXAM_ALLOW_PEPPER_RESET', false),
+  /**
+   * 主口令（可选）：设置后 vault.key 会以 scrypt + AES-256-GCM 密文形式落盘，
+   * 磁盘上的密钥文件不再直接可用；每次启动需通过环境变量提供同一口令。
+   */
+  masterPassphrase: envString('PYEXAM_MASTER_PASSPHRASE', ''),
 });
 
 export const WS = Object.freeze({
@@ -514,6 +519,8 @@ export const ADMIN_ALERTS = Object.freeze({
   /** 定时备份间隔与保留份数（自动备份到 data/backups/auto/）。 */
   autoBackupIntervalMs: envInt('PYEXAM_AUTO_BACKUP_INTERVAL_MS', DAY, { min: HOUR }),
   autoBackupKeep: envInt('PYEXAM_AUTO_BACKUP_KEEP', 7, { min: 1, max: 60 }),
+  /** 异地备份目录（可选，如挂载的移动硬盘/NAS 路径）：自动备份完成后同步一份加密副本并同样轮转。 */
+  offsiteDir: envString('PYEXAM_BACKUP_OFFSITE_DIR', ''),
 });
 
 /* ---------------- 考试模板与定时任务 ---------------- */

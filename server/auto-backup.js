@@ -5,10 +5,10 @@
  * 保留最近 ADMIN_ALERTS.autoBackupKeep 份，超出后从旧到新删除。
  * 首次检查在启动 1 分钟后：已有比间隔更新的备份就跳过，避免频繁重启刷出多份。
  */
-import { mkdir, readdir, stat, writeFile, rename, unlink } from 'node:fs/promises';
+import { mkdir, readdir, stat, writeFile, rename, unlink, copyFile, chmod } from 'node:fs/promises';
 import path from 'node:path';
 import { ADMIN_ALERTS, BACKUP, DATA_DIR } from './config.js';
-import { buildSnapshot, encryptSnapshot } from './backup.js';
+import { buildSnapshot, encryptSnapshot, verifySnapshot } from './backup.js';
 import { exportSubmissionsSealed } from './store.js';
 import { recordAdminEvent } from './admin-events.js';
 
@@ -74,6 +74,11 @@ export async function runAutoBackup(reason = 'manual') {
     const snapshot = await buildSnapshot('full', { exportSubmissions: exportSubmissionsSealed });
     /* 自动备份默认整包加密落盘（密钥由 vault.key 派生），避免磁盘/云盘泄露直接暴露全部数据 */
     const payload = BACKUP.encryptAuto ? encryptSnapshot(snapshot) : snapshot;
+    /* 写盘前自检：校验和、签名、密钥指纹任一不通过都不覆盖可用备份（失败会触发告警事件） */
+    const check = await verifySnapshot(payload);
+    if (!check.ok) {
+      throw new Error('备份自检未通过：' + (check.problems || []).join('；'));
+    }
     await mkdir(BACKUP_DIR, { recursive: true });
     const d = new Date();
     const p = n => String(n).padStart(2, '0');
@@ -85,10 +90,31 @@ export async function runAutoBackup(reason = 'manual') {
     const body = JSON.stringify(payload);
     await writeFile(tmp, body, { encoding: 'utf8', mode: 0o600 });
     await rename(tmp, target);
+    try { await chmod(target, 0o600); } catch { /* Windows 忽略 */ }
     const pruned = await pruneAutoBackups();
+
+    /* 可选的异地副本：仅复制已加密容器文件，不额外解密；同一保留份数轮转 */
+    let offsite = null;
+    if (ADMIN_ALERTS.offsiteDir) {
+      try {
+        const offsiteDir = path.resolve(ADMIN_ALERTS.offsiteDir);
+        await mkdir(offsiteDir, { recursive: true });
+        await copyFile(target, path.join(offsiteDir, name));
+        try { await chmod(path.join(offsiteDir, name), 0o600); } catch { /* 忽略 */ }
+        const names = (await readdir(offsiteDir)).filter(n => n.startsWith(PREFIX) && n.endsWith('.json')).sort();
+        for (const old of names.slice(0, Math.max(0, names.length - ADMIN_ALERTS.autoBackupKeep))) {
+          await unlink(path.join(offsiteDir, old)).catch(() => null);
+        }
+        offsite = true;
+      } catch (err) {
+        console.error('[backup] 异地副本写入失败：', err.message);
+        offsite = false;
+      }
+    }
+
     let at = Date.now();
     try { at = (await stat(target)).mtimeMs; } catch { /* 保留当前时间 */ }
-    return { name, size: Buffer.byteLength(body, 'utf8'), at, pruned };
+    return { name, size: Buffer.byteLength(body, 'utf8'), at, pruned, verified: true, offsite };
   })();
 
   try {

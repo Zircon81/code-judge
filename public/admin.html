@@ -38,8 +38,10 @@
 <link rel="stylesheet" href="css/pwa.css">
 <!-- 后台专属设计系统：在其它样式之后加载，覆盖后台布局与组件视觉 -->
 <link rel="stylesheet" href="css/admin.css">
+<link rel="stylesheet" href="css/a11y.css">
 </head>
 <body>
+<a class="skip-link" href="#adminMain">跳到主要内容</a>
 
 <!-- admin-header：三栏布局，标题绝对居中（见 base.css） -->
 <header class="site-header admin-header">
@@ -1686,6 +1688,7 @@ node tools/restore-backup.js &lt;备份文件&gt;</pre>
   </div>
 </footer>
 
+<script type="module" src="js/a11y.js"></script>
 <script type="module" src="js/admin.js"></script>
 <script type="module" src="js/teacher-tutor.js"></script>
 <script type="module" src="js/pwa.js"></script>

@@ -1,0 +1,123 @@
+/* 全站无障碍与弱网基础样式（与 base.css 的设计令牌配合） */
+
+/* 屏幕阅读器专用文本 */
+.sr-only {
+  position: absolute !important;
+  width: 1px !important;
+  height: 1px !important;
+  padding: 0 !important;
+  margin: -1px !important;
+  overflow: hidden !important;
+  clip: rect(0, 0, 0, 0) !important;
+  clip-path: inset(50%) !important;
+  white-space: nowrap !important;
+  border: 0 !important;
+}
+
+/* 跳过导航链接：默认移出视口，键盘聚焦时出现在左上角 */
+.skip-link {
+  position: fixed;
+  left: 12px;
+  top: -80px;
+  z-index: 9999;
+  padding: 10px 16px;
+  border-radius: 10px;
+  background: var(--accent, #2563eb);
+  color: #fff;
+  font-weight: 700;
+  font-size: 14px;
+  text-decoration: none;
+  box-shadow: 0 8px 24px rgba(15, 23, 42, .28);
+  transition: top .16s ease;
+}
+.skip-link:focus,
+.skip-link:focus-visible {
+  top: 12px;
+  outline: 2px solid #fff;
+  outline-offset: 2px;
+}
+
+/* 主内容区被跳过链接聚焦时的可见提示 */
+main:focus,
+main:focus-visible,
+[tabindex="-1"]:focus {
+  outline: none;
+}
+
+/* 全局键盘焦点环兜底：鼠标点击不显示，键盘导航时可见 */
+:where(a, button, input, select, textarea, summary, [tabindex]):focus-visible {
+  outline: 2px solid var(--accent, #2563eb);
+  outline-offset: 2px;
+}
+
+/* 弱网 / 离线全局状态条 */
+.net-banner {
+  position: fixed;
+  left: 50%;
+  bottom: 18px;
+  transform: translateX(-50%);
+  z-index: 9800;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: min(640px, calc(100vw - 32px));
+  padding: 10px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--line, rgba(148, 163, 184, .35));
+  background: var(--panel, #111827);
+  color: var(--text, #e5e7eb);
+  font-size: 13px;
+  line-height: 1.5;
+  box-shadow: 0 12px 32px rgba(2, 6, 23, .35);
+}
+.net-banner[hidden] { display: none; }
+.net-banner-dot {
+  width: 9px;
+  height: 9px;
+  flex: 0 0 auto;
+  border-radius: 50%;
+  background: #f59e0b;
+}
+.net-banner[data-kind="offline"] { border-color: rgba(239, 68, 68, .55); }
+.net-banner[data-kind="offline"] .net-banner-dot { background: #ef4444; }
+.net-banner[data-kind="slow"] .net-banner-dot { background: #f59e0b; animation: net-banner-pulse 1.2s ease-in-out infinite; }
+.net-banner[data-kind="online"] { border-color: rgba(34, 197, 94, .55); }
+.net-banner[data-kind="online"] .net-banner-dot { background: #22c55e; }
+.net-banner-text { flex: 1 1 auto; min-width: 0; }
+.net-banner-retry { flex: 0 0 auto; }
+.net-banner[data-kind="online"] .net-banner-retry { display: none; }
+
+@keyframes net-banner-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: .35; }
+}
+
+/* 减少动态效果：关闭脉冲动画与过渡 */
+@media (prefers-reduced-motion: reduce) {
+  .skip-link,
+  .net-banner,
+  .net-banner-dot {
+    transition: none !important;
+    animation: none !important;
+  }
+}
+
+/* Windows 高对比度 / 强制颜色模式 */
+@media (forced-colors: active) {
+  .skip-link:focus,
+  :where(a, button, input, select, textarea, summary, [tabindex]):focus-visible {
+    outline: 3px solid Highlight;
+    outline-offset: 2px;
+  }
+  .net-banner { border: 1px solid CanvasText; }
+}
+
+@media (max-width: 560px) {
+  .net-banner {
+    left: 12px;
+    right: 12px;
+    bottom: 12px;
+    transform: none;
+    max-width: none;
+  }
+}

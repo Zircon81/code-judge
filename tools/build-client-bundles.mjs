@@ -24,12 +24,14 @@ const CHECK = process.argv.includes('--check');
 
 const ASSETS = [
   ['css/pwa.css', 'public/css/pwa.css'],
+  ['css/a11y.css', 'public/css/a11y.css'],
   ['favicon.svg', 'public/favicon.svg'],
   ['icons/icon-192.png', 'public/icons/icon-192.png'],
 ];
 // 客户端内置页使用单文件经典脚本（非 ES Module）：
 // 鸿蒙 rawfile / Android asset / Tauri 自定义协议下均不受模块脚本 CORS 限制。
 export const OFFLINE_ENTRIES = [
+  'a11y.js',
   'offline-workspace.js',
   'offline-study.js',
   'offline-cards.js',
@@ -50,6 +52,7 @@ export function buildOfflinePage(source = readFileSync(join(ROOT, 'public/offlin
     html = html.split(from).join(to);
   };
   must('href="/css/pwa.css"', 'href="css/pwa.css"');
+  must('href="/css/a11y.css"', 'href="css/a11y.css"');
   must('href="/favicon.svg"', 'href="favicon.svg"');
   must('src="/icons/icon-192.png"', 'src="icons/icon-192.png"');
   // 清单与远程入口在客户端离线窗口内不可用，移除以免发起无效请求。

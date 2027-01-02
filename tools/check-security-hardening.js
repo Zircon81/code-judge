@@ -55,6 +55,16 @@ try {
   fs.writeFileSync(vaultFile, original, 'utf8');
   await vault.initVault();
 
+  /* --- 主口令封装 vault.key：信封不含明文密钥，错误口令被拒 --- */
+  const sampleHex = 'ab'.repeat(32);
+  const wrappedKey = vault.wrapVaultKeyWithPassphrase(sampleHex, 'vault-pass-123');
+  out.unit.vaultPassphraseWrapped = wrappedKey?.alg === 'scrypt-aes-256-gcm'
+    && wrappedKey.ct && wrappedKey.tag && !JSON.stringify(wrappedKey).includes(sampleHex);
+  out.unit.vaultPassphraseUnwrap = vault.unwrapVaultKeyWithPassphrase(wrappedKey, 'vault-pass-123') === sampleHex;
+  let wrongPassRejected = false;
+  try { vault.unwrapVaultKeyWithPassphrase(wrappedKey, 'wrong-pass'); } catch { wrongPassRejected = true; }
+  out.unit.vaultPassphraseRejectWrong = wrongPassRejected;
+
   /* --- 信封：AAD / nonce / 响应方向绑定 --- */
   await seal.initSeal();
   const sessionKey = crypto.randomBytes(32);

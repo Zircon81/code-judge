@@ -18,7 +18,7 @@
  * 兼容老数据：加密后的值带 `enc:v1:` 前缀，没有前缀的按明文读 ——
  * 升级过程中历史提交不会被读坏。
  */
-import { createCipheriv, createDecipheriv, randomBytes, hkdfSync } from 'node:crypto';
+import { createCipheriv, createDecipheriv, randomBytes, hkdfSync, scryptSync } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { mkdir, readFile, writeFile, rename, chmod } from 'node:fs/promises';
 import os from 'node:os';
@@ -53,6 +53,69 @@ export async function restrictKeyFile(file) {
   });
 }
 
+/** 主口令信封参数（仅封装 vault.key 本身，与数据加密的 enc:v1 格式隔离） */
+const VAULT_ENVELOPE_ALG = 'scrypt-aes-256-gcm';
+const VAULT_ENVELOPE_AAD = Buffer.from('code-judge:vault-key:v1', 'utf8');
+const SCRYPT_PARAMS = Object.freeze({ N: 32768, r: 8, p: 1, maxmem: 64 * 1024 * 1024 });
+
+/**
+ * 用主口令包裹 vault.key 的 64 位十六进制内容。
+ * 导出用于测试与离线密钥轮换工具；调用方必须自行保证口令强度。
+ */
+export function wrapVaultKeyWithPassphrase(hexKey, passphrase) {
+  const pass = String(passphrase || '');
+  if (!pass) throw new Error('缺少主口令');
+  const salt = randomBytes(16);
+  const iv = randomBytes(12);
+  const derived = scryptSync(pass, salt, 32, SCRYPT_PARAMS);
+  const cipher = createCipheriv('aes-256-gcm', derived, iv);
+  cipher.setAAD(VAULT_ENVELOPE_AAD);
+  const ct = Buffer.concat([cipher.update(String(hexKey), 'utf8'), cipher.final()]);
+  return {
+    alg: VAULT_ENVELOPE_ALG,
+    kdf: { name: 'scrypt', N: SCRYPT_PARAMS.N, r: SCRYPT_PARAMS.r, p: SCRYPT_PARAMS.p, salt: salt.toString('base64') },
+    iv: iv.toString('base64'),
+    tag: cipher.getAuthTag().toString('base64'),
+    ct: ct.toString('base64'),
+  };
+}
+
+/** 用主口令解开 vault.key 信封，返回 64 位十六进制；口令错误或数据被改时抛错。 */
+export function unwrapVaultKeyWithPassphrase(envelope, passphrase) {
+  try {
+    if (!envelope || envelope.alg !== VAULT_ENVELOPE_ALG) throw new Error('unsupported');
+    const pass = String(passphrase || '');
+    if (!pass) throw new Error('missing passphrase');
+    const kdf = envelope.kdf || {};
+    const salt = Buffer.from(String(kdf.salt || ''), 'base64');
+    const derived = scryptSync(pass, salt, 32, {
+      N: Number(kdf.N) || SCRYPT_PARAMS.N,
+      r: Number(kdf.r) || SCRYPT_PARAMS.r,
+      p: Number(kdf.p) || SCRYPT_PARAMS.p,
+      maxmem: SCRYPT_PARAMS.maxmem,
+    });
+    const decipher = createDecipheriv('aes-256-gcm', derived, Buffer.from(String(envelope.iv || ''), 'base64'));
+    decipher.setAAD(VAULT_ENVELOPE_AAD);
+    decipher.setAuthTag(Buffer.from(String(envelope.tag || ''), 'base64'));
+    const text = Buffer.concat([
+      decipher.update(Buffer.from(String(envelope.ct || ''), 'base64')),
+      decipher.final(),
+    ]).toString('utf8');
+    if (!/^[0-9a-fA-F]{64}$/.test(text)) throw new Error('bad key');
+    return text;
+  } catch {
+    throw new Error('主口令不正确，或 vault.key 已损坏');
+  }
+}
+
+async function writeVaultKeyFile(text) {
+  await mkdir(DATA_DIR, { recursive: true });
+  const tmp = KEY_FILE + '.' + randomBytes(6).toString('hex') + '.tmp';
+  await writeFile(tmp, text, { encoding: 'utf8', mode: 0o600 });
+  await rename(tmp, KEY_FILE);
+  await restrictKeyFile(KEY_FILE);
+}
+
 /** 启动时调用一次。严格模式下密钥损坏或无法创建时抛错（拒绝以明文降级运行）。 */
 export async function initVault() {
   const fail = (message, cause) => {
@@ -60,6 +123,7 @@ export async function initVault() {
     key = null;
     return { ready: false, error: message };
   };
+  const passphrase = VAULT.masterPassphrase;
 
   let raw = null;
   try {
@@ -69,23 +133,45 @@ export async function initVault() {
   }
 
   if (raw) {
-    /* 文件里存 hex，32 字节 = 64 个字符 */
     const text = raw.toString('utf8').trim();
-    if (!/^[0-9a-fA-F]{64}$/.test(text)) {
+    let hex = '';
+    if (text.startsWith('{')) {
+      /* 主口令封装的密钥信封：必须提供正确口令才能解开 */
+      let envelope;
+      try { envelope = JSON.parse(text); } catch { return fail('vault.key 信封损坏，拒绝按明文降级运行'); }
+      if (!passphrase) {
+        return fail('vault.key 已使用主口令加密：请设置环境变量 PYEXAM_MASTER_PASSPHRASE 后启动');
+      }
+      try {
+        hex = unwrapVaultKeyWithPassphrase(envelope, passphrase).toLowerCase();
+      } catch (err) {
+        return fail('vault.key 解锁失败：' + err.message, err);
+      }
+    } else if (/^[0-9a-fA-F]{64}$/.test(text)) {
+      hex = text.toLowerCase();
+      /* 首次启用主口令：把既有明文根密钥就地封装为密文信封 */
+      if (passphrase) {
+        try {
+          const envelope = wrapVaultKeyWithPassphrase(hex, passphrase);
+          await writeVaultKeyFile(JSON.stringify(envelope));
+        } catch (err) {
+          return fail('无法使用主口令封装 vault.key：' + err.message, err);
+        }
+      }
+    } else {
       return fail('vault.key 损坏或格式无效（应为 64 位十六进制），拒绝按明文降级运行');
     }
-    key = Buffer.from(text, 'hex');
+    key = Buffer.from(hex, 'hex');
     await restrictKeyFile(KEY_FILE);
-    return { ready: true };
+    return { ready: true, protected: text.startsWith('{') || !!passphrase };
   }
 
   const fresh = randomBytes(32);
   try {
-    await mkdir(DATA_DIR, { recursive: true });
-    const tmp = KEY_FILE + '.' + randomBytes(6).toString('hex') + '.tmp';
-    await writeFile(tmp, fresh.toString('hex'), { encoding: 'utf8', mode: 0o600 });
-    await rename(tmp, KEY_FILE);
-    await restrictKeyFile(KEY_FILE);
+    const payload = passphrase
+      ? JSON.stringify(wrapVaultKeyWithPassphrase(fresh.toString('hex'), passphrase))
+      : fresh.toString('hex');
+    await writeVaultKeyFile(payload);
   } catch (err) {
     return fail('无法创建 vault.key：' + err.message, err);
   }

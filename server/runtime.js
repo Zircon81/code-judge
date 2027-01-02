@@ -13,7 +13,7 @@
  */
 import { spawn, spawnSync } from 'node:child_process';
 import { mkdtemp, writeFile, rm } from 'node:fs/promises';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -88,19 +88,22 @@ export async function availableLanguages() {
 
   const docker = await detectDocker();
   const tc = detectLocalToolchain();
+  const posix = process.platform !== 'win32';
   for (const id of ['c', 'cpp']) {
     const dockerReady = docker.available && docker.images[id]?.present === true;
-    const localReady = tc.jobrunner && Boolean(tc[id]);
+    const localReady = posix ? Boolean(tc[id]) : (tc.jobrunner && Boolean(tc[id]));
     const ready = dockerReady || localReady;
     out.push({
       id,
       name: LANGUAGES[id].name,
       version: dockerReady ? docker.version : (localReady ? tc[id].version : ''),
       ready,
-      source: dockerReady ? 'docker' : (localReady ? 'jobrunner' : ''),
+      source: dockerReady ? 'docker' : (localReady ? (posix ? 'rlimit' : 'jobrunner') : ''),
       hint: ready
         ? ''
-        : '服务端缺少 Docker 镜像，也没找到本地编译器。练习可使用浏览器编译。',
+        : (posix
+          ? '服务端缺少 Docker 镜像，也没找到本地 gcc / g++（Linux 可安装 build-essential，macOS 可安装 Xcode Command Line Tools）。练习可使用浏览器编译。'
+          : '服务端缺少 Docker 镜像，也没找到本地编译器。练习可使用浏览器编译。'),
     });
   }
 
@@ -135,8 +138,25 @@ let toolchainCache;
 export function detectLocalToolchain() {
   if (toolchainCache !== undefined) return toolchainCache;
 
-  const info = { jobrunner: false, c: null, cpp: null };
+  const info = { jobrunner: false, c: null, cpp: null, prlimit: false };
   if (process.platform !== 'win32') {
+    /* Linux / macOS：直接使用系统 gcc / g++，执行时通过 POSIX 资源限制与独立进程组约束 */
+    for (const id of ['c', 'cpp']) {
+      const name = id === 'c' ? 'gcc' : 'g++';
+      for (const exe of [name, `/usr/bin/${name}`, `/usr/local/bin/${name}`]) {
+        const probe = spawnSync(exe, ['--version'], { encoding: 'utf8', timeout: 5000 });
+        if (probe.error || probe.status !== 0) continue;
+        info[id] = {
+          exe,
+          version: String(probe.stdout || '').split('\n')[0].trim(),
+        };
+        break;
+      }
+    }
+    if (process.platform === 'linux') {
+      const probe = spawnSync('prlimit', ['--version'], { encoding: 'utf8', timeout: 3000 });
+      info.prlimit = !probe.error && probe.status === 0;
+    }
     toolchainCache = info;
     return info;
   }
@@ -188,6 +208,16 @@ export async function isolationInfo() {
     };
   }
 
+  if (process.platform !== 'win32' && (tc.c || tc.cpp)) {
+    return {
+      kind: 'rlimit',
+      label: 'POSIX 资源限制',
+      reason: 'Docker 未运行，C/C++ 在独立进程组中执行，受输出上限、超时强杀、文件大小/进程数限制'
+        + (tc.prlimit ? '与 prlimit 内存上限' : '；内存上限依赖系统 ulimit')
+        + '；Python 使用进程内沙箱',
+    };
+  }
+
   return { kind: 'process', label: '进程内沙箱', reason: docker.reason || '' };
 }
 
@@ -198,7 +228,35 @@ async function executionModeFor(id) {
   if (id === 'python') return 'process';
 
   const tc = detectLocalToolchain();
+  if (process.platform !== 'win32') return tc[id] ? 'rlimit' : 'none';
   return tc.jobrunner && tc[id] ? 'jobrunner' : 'none';
+}
+
+/**
+ * 生成非 Windows 本地编译产物的受限执行计划（纯函数，便于跨平台单测）。
+ *
+ * Linux 有 prlimit 时：硬限制地址空间（设为进程内存上限的 3 倍，留出 C++ 运行时映射余量，
+ * 真正的内存上限由 runChild 轮询 /proc/<pid>/status 的 VmRSS 判定）+ 进程数；并放入独立进程组，
+ * 超时/超内存时整组 SIGKILL，避免学生程序 fork 出的子进程逃逸。
+ * macOS 或无 prlimit 时：用 sh 的 ulimit（CPU 时间、文件大小）加进程组与超时强杀兜底。
+ */
+export function posixLimitPlan({ platform = process.platform, prlimit = false, memKb = LIMITS.memKb, timeoutMs = LIMITS.timeoutMs, runName = 'main.exe' } = {}) {
+  const target = './' + runName;
+  if (platform === 'linux' && prlimit) {
+    const asLimitKb = Math.max(Number(memKb) * 3, 256 * 1024);
+    return {
+      cmd: 'prlimit',
+      args: [`--as=${asLimitKb * 1024}`, '--nproc=64', '--', target],
+      shell: false,
+    };
+  }
+  const memLine = platform === 'linux' ? `ulimit -v ${Math.max(Number(memKb) * 2, 128 * 1024)} 2>/dev/null || true; ` : '';
+  const cpuSec = Math.max(1, Math.ceil(Number(timeoutMs) / 1000));
+  return {
+    cmd: 'sh',
+    args: ['-c', `${memLine}ulimit -t ${cpuSec} 2>/dev/null || true; ulimit -f 65536 2>/dev/null || true; exec "${target}"`],
+    shell: false,
+  };
 }
 
 export function pythonSandboxEnv(cwd) {
@@ -209,8 +267,19 @@ export function pythonSandboxEnv(cwd) {
   return env;
 }
 
-/** 运行本机 Python 沙箱并限制运行时间和输出。 */
-function runChild(cmd, args, { cwd, stdin = '', timeoutMs = LIMITS.timeoutMs, env } = {}) {
+/** 结束子进程；POSIX 独立进程组下连同其派生的子进程一起强杀。 */
+function killChildTree(child, detached) {
+  if (detached && process.platform !== 'win32' && child.pid) {
+    try { process.kill(-child.pid, 'SIGKILL'); } catch { /* 进程组不存在则退回单进程强杀 */ }
+  }
+  try { child.kill('SIGKILL'); } catch { /* 已退出 */ }
+}
+
+/** 运行子进程并限制运行时间、输出与（可选）采样内存。 */
+function runChild(cmd, args, {
+  cwd, stdin = '', timeoutMs = LIMITS.timeoutMs, env,
+  detached = false, sampleMemory = false, memLimitKb = null,
+} = {}) {
   const started = Date.now();
 
   return new Promise(resolve => {
@@ -218,7 +287,15 @@ function runChild(cmd, args, { cwd, stdin = '', timeoutMs = LIMITS.timeoutMs, en
     let err = '';
     let truncated = false;
     let finished = false;
-    const child = spawn(cmd, args, { cwd, windowsHide: true, env: env || pythonSandboxEnv(cwd) });
+    let memKb = null;
+    let overMem = false;
+
+    const child = spawn(cmd, args, {
+      cwd,
+      windowsHide: true,
+      env: env || pythonSandboxEnv(cwd),
+      detached: detached && process.platform !== 'win32',
+    });
 
     const collect = (target, chunk) => {
       if (target.length >= LIMITS.outputChars) { truncated = true; return target; }
@@ -227,10 +304,12 @@ function runChild(cmd, args, { cwd, stdin = '', timeoutMs = LIMITS.timeoutMs, en
       return next;
     };
 
+    let memTimer = null;
     const finish = (exit, extra = '') => {
       if (finished) return;
       finished = true;
       clearTimeout(timer);
+      if (memTimer) clearInterval(memTimer);
 
       const tail = truncated ? '\n[输出超过上限，已截断]' : '';
       resolve({
@@ -238,14 +317,35 @@ function runChild(cmd, args, { cwd, stdin = '', timeoutMs = LIMITS.timeoutMs, en
         err: err + extra + tail,
         exit,
         ms: Date.now() - started,
-        memKb: null,
+        memKb,
+        overMem,
       });
     };
 
     const timer = setTimeout(() => {
-      try { child.kill('SIGKILL'); } catch { /* 已退出 */ }
+      killChildTree(child, detached);
       finish(124, `\n运行超时：单次执行超过 ${Math.round(timeoutMs / 1000)} 秒`);
     }, timeoutMs);
+
+    /* Linux 下采样 /proc/<pid>/status 的 VmRSS：超过内存上限整组强杀并报 MLE */
+    if (sampleMemory && Number.isFinite(memLimitKb) && memLimitKb > 0 && process.platform === 'linux' && child.pid) {
+      const statusPath = `/proc/${child.pid}/status`;
+      memTimer = setInterval(() => {
+        try {
+          const text = readFileSync(statusPath, 'utf8');
+          const m = /VmRSS:\s+(\d+)\s+kB/.exec(text);
+          if (!m) return;
+          const value = Number(m[1]);
+          if (Number.isFinite(value)) memKb = Math.max(memKb || 0, value);
+          if (value > memLimitKb && !overMem) {
+            overMem = true;
+            killChildTree(child, detached);
+            finish(137, `\n内存超出限制：超过 ${memLimitKb} KB`);
+          }
+        } catch { /* 进程已退出 */ }
+      }, 25);
+      memTimer.unref?.();
+    }
 
     child.stdout.on('data', d => { out = collect(out, d.toString()); });
     child.stderr.on('data', d => { err = collect(err, d.toString()); });
@@ -425,6 +525,75 @@ async function prepareInJobRunner({ id, lang, code, dir, cleanup, timeoutMs }) {
 }
 
 /**
+ * POSIX（Linux / macOS）本机编译执行（Docker 不可用时的受控回退）。
+ *
+ * 与 Windows 作业对象对应的限制：
+ *   - 独立进程组：超时/超内存时整组 SIGKILL，子进程无法逃逸；
+ *   - 内存：Linux 用 prlimit --as 硬上限 + VmRSS 轮询采样判定 MLE；其它情况尽量用 ulimit；
+ *   - 文件大小 ulimit -f 65536（64 MiB）、进程数 prlimit --nproc=64、CPU 时间 ulimit -t；
+ *   - 输出上限与超时由 runChild 统一处理。
+ * 注意：这不是内核级命名空间隔离，与 Windows Job Object 同级，仅适用于受信任的本机/教学内网。
+ */
+async function prepareInPosix({ id, lang, code, dir, cleanup, timeoutMs }) {
+  const tc = detectLocalToolchain();
+  const compiler = tc[id];
+  if (!compiler) throw Object.assign(new Error('未找到本地编译器 gcc / g++'), { status: 503 });
+
+  const file = path.join(dir, lang.ext);
+  await writeFile(file, code, 'utf8');
+
+  const buildTimeout = Math.max(timeoutMs * 2, 8000);
+  const build = await runChild(compiler.exe, [...lang.compileArgs, lang.ext], {
+    cwd: dir,
+    timeoutMs: buildTimeout,
+    env: toolchainEnv(),
+  });
+
+  if (build.exit !== 0) {
+    const msg = String(build.err || build.out || '').trim() || '编译失败（无输出）';
+    return {
+      language: id,
+      compileError: true,
+      compileMs: build.ms,
+      source: 'rlimit',
+      compileOutput: msg.slice(0, 4000),
+      run: async () => result({ exit: build.exit, stage: 'compile', err: msg, ms: 0 }),
+      cleanup: async () => {},
+    };
+  }
+
+  return {
+    language: id,
+    compileMs: build.ms,
+    source: 'rlimit',
+    async run(stdin, opts = {}) {
+      const runTimeout = opts.timeoutMs || timeoutMs;
+      const memKb = opts.memKb || LIMITS.memKb;
+      const plan = posixLimitPlan({ platform: process.platform, prlimit: tc.prlimit, memKb, timeoutMs: runTimeout, runName: lang.runName });
+      const r = await runChild(plan.cmd, plan.args, {
+        cwd: dir,
+        stdin,
+        timeoutMs: runTimeout + 800,
+        env: toolchainEnv(),
+        detached: true,
+        sampleMemory: true,
+        memLimitKb: memKb,
+      });
+      return {
+        out: r.out,
+        err: r.err,
+        exit: r.exit,
+        ms: r.ms,
+        memKb: r.memKb,
+        overMem: r.overMem,
+        stage: 'run',
+      };
+    },
+    cleanup,
+  };
+}
+
+/**
  * 准备一次判题：写源码、必要时编译。
  * @returns {Promise<{run:(stdin:string,opts?:object)=>Promise<object>, cleanup:()=>Promise<void>}>}
  */
@@ -435,7 +604,9 @@ export async function prepare(languageId, code, { timeoutMs = LIMITS.timeoutMs, 
   if(dockerOnly && mode!=='docker')throw Object.assign(new Error('AI 验收需要 Docker 及对应镜像'),{status:503});
   if (mode === 'none') {
     throw Object.assign(
-      new Error('C/C++ 服务端判题需要 Docker 镜像，或 Windows 上的本地编译器'),
+      new Error(process.platform === 'win32'
+        ? 'C/C++ 服务端判题需要 Docker 镜像，或 Windows 上的本地编译器'
+        : 'C/C++ 服务端判题需要 Docker 镜像，或本机 gcc / g++（Linux 安装 build-essential，macOS 安装 Xcode Command Line Tools）'),
       { status: 503 }
     );
   }
@@ -456,6 +627,15 @@ export async function prepare(languageId, code, { timeoutMs = LIMITS.timeoutMs, 
   if (mode === 'jobrunner') {
     try {
       return await prepareInJobRunner({ id, lang, code, dir, cleanup, timeoutMs });
+    } catch (err) {
+      await cleanup();
+      throw err;
+    }
+  }
+
+  if (mode === 'rlimit') {
+    try {
+      return await prepareInPosix({ id, lang, code, dir, cleanup, timeoutMs });
     } catch (err) {
       await cleanup();
       throw err;

@@ -7,11 +7,13 @@
 <style>html { background: #0b1220; }</style>
 <title>暂时离线 · 程序设计判题平台</title>
 <link rel="stylesheet" href="/css/pwa.css">
+<link rel="stylesheet" href="/css/a11y.css">
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="manifest" href="/manifest.webmanifest">
 </head>
 <body class="pwa-offline">
-<main class="pwa-offline-card pwa-desk">
+<a class="skip-link" href="#offlineMain">跳到主要内容</a>
+<main id="offlineMain" class="pwa-offline-card pwa-desk" tabindex="-1">
   <header class="pwa-offline-top">
     <div class="pwa-offline-brand">
       <img src="/icons/icon-192.png" width="56" height="56" alt="">
@@ -127,6 +129,7 @@
 
   <p class="pwa-offline-note">你的账号数据保留在服务器上。离线状态下无法提交正式判题或进行考试操作；离线草稿、自测成绩、错题本、记忆卡与同步标记保存在当前设备浏览器，可在「同步」页导出备份或联网登录后同步到本人账号。</p>
 </main>
+<script type="module" src="/js/a11y.js"></script>
 <script type="module" src="/js/offline-workspace.js"></script>
 <script type="module" src="/js/offline-study.js"></script>
 <script type="module" src="/js/offline-cards.js"></script>

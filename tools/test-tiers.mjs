@@ -185,6 +185,7 @@ export const TIERS = {
     'check-exam-report-ui.js',
     'check-console-spacing.js',
     'check-auth-ui.js',
+    'check-a11y-network.js',
     'check-nickname.js',
     'check-password.js',
     'check-exam-lock.js',
@@ -275,6 +276,7 @@ export const TIERS = {
   ],
 
   env: [
+    'check-posix-runtime.js',
     'check-docs.js',
     'check-ca.js',
     'check-ca-browser.js',
