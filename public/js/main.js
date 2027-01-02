@@ -991,7 +991,6 @@ function applyUser(user) {
 
   /* 账号弹层的绑定要等 `state.user` 有值，放这里最合适 */
   bindAccountModal();
-  $('logoutBtn').hidden = false;
   const isAdmin = user.role === 'admin';
   $('adminLink').hidden = !isAdmin;
   /*

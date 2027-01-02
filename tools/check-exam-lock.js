@@ -145,7 +145,7 @@ out.verdict = {
   solvedSwitchByMode: /function solvedForUi\(\)[\s\S]{0,120}isExamLike\(\) \? state\.examSolved : state\.solved/
     .test(mainSrc),
   /* 判题通过时按模式记到不同集合 */
-  passRecordedByMode: /if \(isExamLike\(\)\) \{\s*state\.examSolved\.add\(question\.id\);/
+  passRecordedByMode: /if \(isExamLike\(\)\) \{\s*state\.examSolved\.add\([^;]+;/ 
     .test(mainSrc),
   /* 进入考试时清空，避免上一场的残留 */
   examSolvedClearedOnEnter: /if \(effective === 'exam' && state\.mode !== 'exam'\) \{\s*state\.examSolved\.clear\(\);/

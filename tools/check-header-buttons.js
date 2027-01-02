@@ -27,7 +27,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 await rm(DATA_TEST, { recursive: true, force: true });
 const child = spawn(process.execPath, ['server/index.js'], {
   cwd: ROOT,
-  env: { ...process.env, PORT: String(PORT), HTTPS: '0', HOST: '127.0.0.1', ADMIN_PASSWORD: PASS, PYEXAM_DATA_DIR: DATA_TEST },
+  env: { ...process.env, PORT: String(PORT), HTTPS: '0', HOST: '127.0.0.1', ADMIN_PASSWORD: PASS, PYEXAM_DATA_DIR: DATA_TEST, PYEXAM_TEST_MODE: '1', PYEXAM_AI_WARMUP: '0', PYEXAM_DISABLE_DOCKER: '1' },
   stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true,
 });
 let log = '';
@@ -61,13 +61,14 @@ const readHeader = page => page.evaluate(() => {
     examCenterVisible: visible(document.getElementById('myResultBtn')),
     studyVisible: visible(document.getElementById('studyBtn')),
     adminVisible: visible(document.getElementById('adminLink')),
-    logoutVisible: visible(document.getElementById('logoutBtn')),
+    logoutInHeader: !!document.querySelector('.practice-navigation #logoutBtn'),
+    logoutInModal: !!document.querySelector('#acctModal .acct-actions #logoutBtn'),
   };
 });
 
 try {
-  for (let i = 0; i < 140; i++) { await sleep(300); if (/机考训练 IDE/.test(log)) break; }
-  await sleep(900);
+  for (let i = 0; i < 140; i++) { await sleep(300); try { if ((await fetch(BASE + '/api/health')).ok) break; } catch { /* waiting */ } }
+  await sleep(500);
 
   // ---- 学生 ----
   const stu = await browser.newPage();
@@ -87,9 +88,66 @@ try {
 
   out.student = await readHeader(stu);
 
+  /* 学生端账号弹层：退出登录按钮位于弹层内，页头不再有「退出」 */
+  await stu.click('#userBadge');
+  await sleep(400);
+  out.studentAccountModal = await stu.evaluate(() => {
+    const modal = document.getElementById('acctModal');
+    const logout = document.querySelector('#acctModal .acct-actions #logoutBtn');
+    const rename = document.getElementById('acctRename');
+    const passwd = document.getElementById('acctPasswd');
+    return {
+      visible: !!modal && !modal.hidden,
+      logoutText: logout?.textContent.trim() || '',
+      logoutVisible: !!logout && getComputedStyle(logout).display !== 'none' && logout.getBoundingClientRect().width > 0,
+      actions: [...document.querySelectorAll('#acctModal .acct-actions button')].map(b => b.textContent.trim()),
+      sameRow: !!logout && !!rename && !!passwd
+        && Math.abs(logout.getBoundingClientRect().top - rename.getBoundingClientRect().top) < 4,
+    };
+  });
+
+  /* 桌面端注入脚本：模拟 Tauri 窗口 API，全屏按钮应进入页头三图标组并同样式 */
+  const chromeSource = (await import('node:fs')).readFileSync(path.join(ROOT, 'desktop', 'ui', 'desktop-chrome.js'), 'utf8');
+  out.desktopButton = await stu.evaluate(async (code) => {
+    window.__TAURI__ = { window: { getCurrentWindow: () => ({
+      isFullscreen: async () => true,
+      setFullscreen: async (next) => { window.__lastFullscreen = next; },
+    }) } };
+    // eslint-disable-next-line no-eval
+    (0, eval)(code);
+    await new Promise(r => setTimeout(r, 250));
+    const btn = document.getElementById('cj-desktop-fullscreen');
+    const theme = document.getElementById('themeBtn');
+    const meta = document.querySelector('.practice-header .hs-meta');
+    if (!btn) return { present: false };
+    const br = btn.getBoundingClientRect();
+    const tr = theme.getBoundingClientRect();
+    const before = btn.title;
+    btn.click();
+    await new Promise(r => setTimeout(r, 120));
+    return {
+      present: true,
+      inMeta: btn.parentElement === meta,
+      afterTheme: theme.nextElementSibling === btn,
+      className: btn.className,
+      sameSize: Math.abs(br.width - tr.width) < 1 && Math.abs(br.height - tr.height) < 1,
+      sameTop: Math.abs(br.top - tr.top) < 1,
+      labelBefore: before,
+      labelAfter: btn.title,
+      pressed: btn.getAttribute('aria-pressed'),
+      called: window.__lastFullscreen,
+      fixed: getComputedStyle(btn).position === 'fixed',
+      siblings: [...meta.querySelectorAll('button')].map(b => b.id),
+    };
+  }, chromeSource);
+
   // ---- 管理员 ----
   const adm = await browser.newPage();
-  await adm.evaluateOnNewDocument(()=>localStorage.setItem('pyexam:terms',JSON.stringify({version:'1.4',at:Date.now()})));
+  /* 学生页可能把「记住我」令牌写进同源 localStorage；管理员页单独清空后再进入登录闸门 */
+  await adm.evaluateOnNewDocument(()=>{
+    try { localStorage.clear(); sessionStorage.clear(); } catch {}
+    localStorage.setItem('pyexam:terms',JSON.stringify({version:'1.4',at:Date.now()}));
+  });
   await adm.setViewport({ width: 1300, height: 900 });
   adm.on('pageerror', e => errs.push(e.message.slice(0, 100)));
 

@@ -364,8 +364,10 @@ const deskTray = read('desktop/src/tray.rs');
 const deskAutostart = read('desktop/src/autostart.rs');
 const deskChrome = read('desktop/ui/desktop-chrome.js');
 const capsRemote = JSON.parse(read('desktop/capabilities/platform-remote.json'));
-check('桌面平台/离线窗口注入全屏悬浮按钮与 F11 快捷键（Shadow DOM 隔离）',
-  ['cj-desktop-fullscreen', '退出全屏', '进入全屏', 'isFullscreen', 'setFullscreen', 'F11', 'attachShadow', 'getCurrentWindow'].every(token => deskChrome.includes(token))
+check('桌面平台/离线窗口注入全屏按钮与 F11 快捷键（页头图标组同样式）',
+  ['cj-desktop-fullscreen', '退出全屏', '进入全屏', 'isFullscreen', 'setFullscreen', 'F11', 'getCurrentWindow',
+    '.practice-header .hs-meta', 'btn small btn-icon', '.pwa-offline-actions'].every(token => deskChrome.includes(token))
+  && !deskChrome.includes('position: fixed') && !deskChrome.includes('border-radius: 999px')
   && (deskMain.match(/initialization_script\(include_str!\("\.\.\/ui\/desktop-chrome\.js"\)\)/g) || []).length >= 2
   && caps.permissions.includes('core:window:allow-is-fullscreen')
   && capsRemote.windows.includes('platform')
@@ -373,10 +375,10 @@ check('桌面平台/离线窗口注入全屏悬浮按钮与 F11 快捷键（Shad
   && capsRemote.permissions.includes('core:window:allow-is-fullscreen')
   && capsRemote.remote && Array.isArray(capsRemote.remote.urls)
   && capsRemote.remote.urls.some(url => url.startsWith('https://code-judge.com')));
-check('连接器全屏按钮为紧凑图标按钮，悬浮控件为图标按钮并保留无障碍提示',
+check('连接器与平台/离线全屏按钮均为图标按钮并保留无障碍提示',
   deskHtml.includes('icon-only-btn') && deskHtml.includes('id="fullscreenToggle"') && deskJs.includes('function fullscreenIcon')
-  && deskChrome.includes('width: 38px') && deskChrome.includes('aria-label') && !deskChrome.includes('进入全屏</span>')
-  && deskHtml.includes('右下角的悬浮图标按钮') && deskHtml.includes('F11'));
+  && deskChrome.includes('cj-desktop-fs') && deskChrome.includes('aria-label') && !deskChrome.includes('进入全屏</span>')
+  && deskHtml.includes('判题平台页头的全屏图标按钮') && deskHtml.includes('F11'));
 check('连接器按钮按服务/平台状态智能禁用（启动/重启/停止/一键启动/清理缓存/连接等）',
   deskJs.includes('function setActionState') && deskJs.includes('platformOpen')
   && ['quickStart', 'start', 'restart', 'stop', 'refreshStatus', 'clearWebview', 'connect', 'clearForm'].every(id => deskJs.includes("'" + id + "'"))

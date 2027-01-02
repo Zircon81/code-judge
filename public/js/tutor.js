@@ -19,7 +19,10 @@ export function mountTutor(teacher,allowed,getEditor,jump,getContext,startPaper)
   launch.id='openTutor';
   launch.className='btn small';
   launch.textContent=teacher?'AI 备课':'AI 助教';
-  $('logoutBtn').before(launch);
+  /* 页头操作组末尾（「退出」已移入账号详情弹层） */
+  const nav=document.querySelector('.practice-navigation');
+  if(nav)nav.append(launch);
+  else $('studyBtn')?.after(launch);
   const css=document.createElement('link');
   css.rel='stylesheet';
   css.href=new URL('../css/tutor.css',import.meta.url).href;
@@ -151,13 +154,13 @@ export function mountTutor(teacher,allowed,getEditor,jump,getContext,startPaper)
   let version=0;
   let rawAnswer='';
   function sync(){
-    launch.hidden=!allowed()||$('logoutBtn').hidden;
+    launch.hidden=!allowed();
     if(launch.hidden&&box.open)box.close();
   }
   sync();
   const observer=new MutationObserver(sync);
   observer.observe(document.body,{attributes:true,attributeFilter:['class']});
-  for(const id of ['logoutBtn','aiPractice','authGate','modeBadge']){
+  for(const id of ['userBadge','aiPractice','authGate','modeBadge']){
     if($(id))observer.observe($(id),{attributes:true});
   }
   launch.onclick=()=>{sync();if(!launch.hidden){box.showModal(); import('./api.js').then(m=>m.tutorStatus()).then(info=>{updateTrace(info.access);modes.update(info.access);}).catch(()=>{updateTrace(null);modes.update(null);});syncCount();syncTutorParams();setTimeout(syncCount,0);}};
