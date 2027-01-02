@@ -11,7 +11,12 @@ use std::{
     sync::atomic::{AtomicBool, Ordering},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
+use tauri::utils::config::Color;
 use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
+
+/// 判题平台 / 离线工作台与启动器一致的深色页面底色（--bg-page #0a1018）：
+/// 新建 Webview 窗口在首帧渲染前先用它铺底，避免进入平台时闪一帧白屏。
+const PAGE_BG: Color = Color(10, 16, 24, 255);
 
 /// 以 `--minimized` 启动（开机自启）时为 true：主窗口只驻留托盘，前端据此跳过自动连接。
 static SILENT_START: AtomicBool = AtomicBool::new(false);
@@ -1249,6 +1254,7 @@ async fn connect(
             .inner_size(1280., 860.)
             .data_directory(file.parent().unwrap().join("webview").join(&pair.id))
             .fullscreen(true)
+            .background_color(PAGE_BG)
             .initialization_script(include_str!("../ui/desktop-chrome.js"))
             .additional_browser_args(&args)
             .build()
@@ -1389,6 +1395,7 @@ pub(crate) fn open_offline_window(app: &tauri::AppHandle) {
     .inner_size(1440., 900.)
     .min_inner_size(720., 600.)
     .fullscreen(true)
+    .background_color(PAGE_BG)
     .initialization_script(include_str!("../ui/desktop-chrome.js"))
     .build();
 }

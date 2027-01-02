@@ -3,6 +3,25 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="dark light">
+<!-- 首屏防白屏：在样式表之前确定主题并铺设根背景 -->
+<script>
+  (function () {
+    try {
+      var saved = localStorage.getItem('pyexam_theme');
+      var theme = (saved === 'light' || saved === 'dark')
+        ? saved
+        : (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+      document.documentElement.dataset.theme = theme;
+    } catch (e) {
+      document.documentElement.dataset.theme = 'light';
+    }
+  })();
+</script>
+<style>
+  html { background: #f2f6fb; }
+  html[data-theme="dark"] { background: #0a1018; }
+</style>
 <title>管理后台 · 程序设计判题平台</title>
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="css/base.css">
@@ -12,21 +31,6 @@
   <link rel="stylesheet" href="css/authoring.css">
   <!-- KaTeX：题目预览里的数学公式排版（本地打包，不接 CDN） -->
   <link rel="stylesheet" href="vendor/katex/katex.min.css">
-  <script>
-    /* 在 CSS 生效前就把主题定下来，否则深色用户会先看到一帧白屏。
-       不是模块，不能延后执行。 */
-    (function () {
-      try {
-        var saved = localStorage.getItem('pyexam_theme');
-        var theme = (saved === 'light' || saved === 'dark')
-          ? saved
-          : (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
-        document.documentElement.dataset.theme = theme;
-      } catch (e) {
-        document.documentElement.dataset.theme = 'light';
-      }
-    })();
-  </script>
 <link rel="stylesheet" href="css/statement.css">
 <link rel="manifest" href="/manifest.webmanifest">
 <meta name="theme-color" content="#0f172a">

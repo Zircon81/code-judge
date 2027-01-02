@@ -166,7 +166,7 @@
  * 这条必须是 !important，否则压不住那些类。 */
 [hidden] { display: none !important; }
 
-html { -webkit-text-size-adjust: 100%; }
+html { -webkit-text-size-adjust: 100%; background: var(--bg-page); }
 
 body {
   margin: 0;

@@ -78,7 +78,26 @@ for (const target of targets) {
 
 /* ---------------- 3. 桌面端 ---------------- */
 const tauri = JSON.parse(read('desktop/tauri.conf.json'));
-check('桌面端版本 0.10.12', tauri.version === '0.10.12' && read('desktop/Cargo.toml').includes('version = "0.10.12"'));
+check('桌面端版本 0.10.13', tauri.version === '0.10.13' && read('desktop/Cargo.toml').includes('version = "0.10.13"'));
+check('首屏主题与根背景在样式表前生效（避免白屏闪烁）', (() => {
+  const indexHtml = read('public/index.html');
+  const adminHtml = read('public/admin.html');
+  const offlineHtml = read('public/offline.html');
+  const baseCss = read('public/css/base.css');
+  const firstCss = html => html.indexOf('<link rel="stylesheet"');
+  const themeAt = html => html.indexOf("localStorage.getItem('pyexam_theme')");
+  return themeAt(indexHtml) > 0 && themeAt(indexHtml) < firstCss(indexHtml)
+    && indexHtml.includes('html[data-theme="dark"] { background: #0a1018; }')
+    && themeAt(adminHtml) > 0 && themeAt(adminHtml) < firstCss(adminHtml)
+    && adminHtml.includes('html[data-theme="dark"] { background: #0a1018; }')
+    && offlineHtml.includes('html { background: #0b1220; }')
+    && baseCss.includes('html { -webkit-text-size-adjust: 100%; background: var(--bg-page); }');
+})());
+check('桌面窗口统一深色底，平台/离线窗口创建前先铺底（避免进入平台白屏闪帧）',
+  tauri.app?.windows?.[0]?.backgroundColor === '#0a1018'
+  && read('desktop/src/main.rs').includes('const PAGE_BG: Color = Color(10, 16, 24, 255)')
+  && (read('desktop/src/main.rs').match(/\.background_color\(PAGE_BG\)/g) || []).length >= 2
+  && read('desktop/src/main.rs').includes('use tauri::utils::config::Color'));
 check('桌面主窗口默认全屏启动', tauri.app?.windows?.[0]?.fullscreen === true);
 {
   const footHtml = read('desktop/ui/index.html');
@@ -512,23 +531,23 @@ check('二维码内容按钮始终可点击（缺少下载端口时自动重启�
   && deskJs.includes("await restartForDownload()") && deskCss.includes('grid-template-columns: repeat(2, minmax(0, 1fr))'));
 check('桌面构建产物包含内置 CA 证书（DER）',
   existsSync(join(ROOT, 'desktop/ui/judge_ca.cer')) && size('desktop/ui/judge_ca.cer') > 64 && readBuf('desktop/ui/judge_ca.cer')[0] === 0x30);
-check('桌面客户端可执行文件存在（v0.10.12 构建产物）',
+check('桌面客户端可执行文件存在（v0.10.13 构建产物）',
   existsSync(join(ROOT, 'desktop/target/release/code-judge-desktop.exe')) && size('desktop/target/release/code-judge-desktop.exe') > 1_000_000);
-const setupRel = 'desktop/target/release/bundle/nsis/Code Judge_0.10.12_x64-setup.exe';
+const setupRel = 'desktop/target/release/bundle/nsis/Code Judge_0.10.13_x64-setup.exe';
 check('桌面可执行文件与安装包已嵌入 Authenticode 发布者签名（Zircon81 Code Judge）',
   readBuf('desktop/target/release/code-judge-desktop.exe').includes(Buffer.from('Zircon81 Code Judge', 'latin1'))
   && existsSync(join(ROOT, setupRel)) && readBuf(setupRel).includes(Buffer.from('Zircon81 Code Judge', 'latin1'))
   && existsSync(join(ROOT, 'desktop/target/release/bundle/nsis/SHA256SUMS.txt'))
   && read('desktop/target/release/bundle/nsis/SHA256SUMS.txt').includes('code-judge-desktop.exe')
-  && read('desktop/target/release/bundle/nsis/SHA256SUMS.txt').includes('Code Judge_0.10.12_x64-setup.exe')
+  && read('desktop/target/release/bundle/nsis/SHA256SUMS.txt').includes('Code Judge_0.10.13_x64-setup.exe')
   && (() => {
     const release = JSON.parse(read('desktop/target/release/bundle/nsis/RELEASE.json'));
-    return release.version === '0.10.12'
+    return release.version === '0.10.13'
       && Array.isArray(release.artifacts) && release.artifacts.length >= 2
       && release.artifacts.every(item => item.bytes > 0 && /^[0-9a-f]{64}$/.test(item.sha256) && item.authenticode === 'Valid')
       && release.branding?.header?.includes('600x228') && release.branding?.sidebar?.includes('656x1256');
   })()
-  && readBuf('快捷方式/桌面安装包.lnk').includes(Buffer.from('Code Judge_0.10.12_x64-setup.exe', 'utf16le')));
+  && readBuf('快捷方式/桌面安装包.lnk').includes(Buffer.from('Code Judge_0.10.13_x64-setup.exe', 'utf16le')));
 const desktopRelease = JSON.parse(read('desktop/target/release/bundle/nsis/RELEASE.json'));
 const setupAsset = desktopRelease.artifacts.find(item => item.name.includes('setup'));
 const shortcutScript = read('tools/create-shortcuts.py');

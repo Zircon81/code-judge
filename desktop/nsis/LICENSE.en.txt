@@ -1,7 +1,7 @@
 Code Judge Desktop Client — Software License and Terms of Use
 
 Publisher: Zircon81
-Version: 0.10.12
+Version: 0.10.13
 Platform: Windows 10 / 11 (x64)
 
 1. Acceptance of Terms
