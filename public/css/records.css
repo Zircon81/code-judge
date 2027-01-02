@@ -876,7 +876,7 @@
 .cm-stage.is-dragging { cursor: grabbing; }
 .cm-surface { position: absolute; inset: 0; will-change: transform; }
 .cm-tiles { position: absolute; inset: 0; }
-.campus-map .cm-tile {
+.cm-stage .cm-tile {
   position: absolute;
   top: 0;
   left: 0;
@@ -891,8 +891,8 @@
   user-select: none;
   -webkit-user-drag: none;
 }
-.campus-map .cm-tile.is-ready { opacity: 1; }
-.campus-map .cm-fallback {
+.cm-stage .cm-tile.is-ready { opacity: 1; }
+.cm-stage .cm-fallback {
   position: absolute;
   inset: 0;
   display: none;
@@ -903,9 +903,24 @@
   object-fit: cover;
   pointer-events: none;
 }
+.cm-stage .cm-snapshot {
+  position: absolute;
+  inset: 0;
+  display: none;
+  width: 100%;
+  height: 100%;
+  aspect-ratio: auto;
+  max-width: none;
+  object-fit: fill;
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-drag: none;
+}
+.cm-stage.has-snapshot .cm-snapshot { display: block; }
 .cm-stage.is-fallback .cm-fallback { display: block; }
-.cm-stage.is-fallback .cm-tiles,
-.cm-stage.is-fallback .cm-overlay { display: none; }
+.cm-stage.is-fallback:not(.has-snapshot) .cm-tiles,
+.cm-stage.is-fallback:not(.has-snapshot) .cm-overlay { display: none; }
+.cm-stage.has-snapshot .cm-notice { display: none; }
 .cm-overlay {
   position: absolute;
   inset: 0;

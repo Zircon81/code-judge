@@ -1483,6 +1483,33 @@ export async function adminLocationTile(z, x, y, signal) {
   }
 }
 
+/** 校区交互地图高清快照（管理员；服务端按当前视野请求 2 倍静态图并缓存，返回 Blob）。 */
+export async function adminLocationSnapshot({ lat, lng, zoom, width, height, signal }) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 15000);
+  const onAbort = () => controller.abort();
+  if (signal) {
+    if (signal.aborted) controller.abort();
+    else signal.addEventListener('abort', onAbort, { once: true });
+  }
+  try {
+    const token = getToken();
+    const query = new URLSearchParams({
+      lat: String(lat), lng: String(lng), zoom: String(zoom),
+      w: String(width), h: String(height),
+    });
+    const res = await fetch(CONFIG.apiBase + '/admin/location/snapshot?' + query.toString(), {
+      headers: token ? { Authorization: 'Bearer ' + token } : undefined,
+      signal: controller.signal,
+    });
+    if (!res.ok) throw new Error('读取地图快照失败（HTTP ' + res.status + '）');
+    return await res.blob();
+  } finally {
+    clearTimeout(timer);
+    if (signal) signal.removeEventListener('abort', onAbort);
+  }
+}
+
 /** 公开的校区位置与天气（未配置时返回 { configured: false }）。 */
 export function getCampusLocation() {
   return request('/location', { timeoutMs: 10000 });

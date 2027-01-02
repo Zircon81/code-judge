@@ -10,7 +10,7 @@
  * 瓦片由服务端 `/api/admin/location/tile/:z/:x/:y` 代理腾讯地图（标准 XYZ 坐标），
  * 前端拿 Blob 后生成本地 object URL 并做 LRU 缓存，避免把令牌暴露在图片 URL 中。
  */
-import { adminLocationTile } from './api.js';
+import { adminLocationSnapshot, adminLocationTile } from './api.js';
 
 const TILE = 256;
 const MIN_ZOOM = 4;
@@ -18,10 +18,14 @@ const MAX_ZOOM = 18;
 const MAX_TILE_ERRORS = 5;
 const TILE_URL_LIMIT = 800;
 const DRAG_THRESHOLD = 3;
+/* 视野静止后请求服务端 2 倍高清快照替换 256 瓦片（低倍率与大尺寸下更清晰） */
+const SNAPSHOT_IDLE_MS = 240;
+const SNAPSHOT_CACHE_LIMIT = 10;
 
 const NS = 'http://www.w3.org/2000/svg';
 const tileUrls = new Map(); // `${z}/${x}/${y}` -> object URL
 const tileTasks = new Map(); // key -> Promise<string|null>
+const snapshotUrls = new Map(); // 视野参数 -> object URL
 
 const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
 const num = (value, fallback = 0) => {
@@ -133,6 +137,9 @@ export function createCampusMap(container, options = {}) {
   let tileFailureShown = false;
   let wheelAccum = 0;
   let frame = 0;
+  let snapshotTimer = 0;
+  let snapshotAbort = null;
+  let snapshotSeq = 0;
 
   const pointers = new Map();
   let drag = null;
@@ -161,8 +168,13 @@ export function createCampusMap(container, options = {}) {
 
   const tilesLayer = document.createElement('div');
   tilesLayer.className = 'cm-tiles';
+  const snapshotImg = document.createElement('img');
+  snapshotImg.className = 'cm-snapshot';
+  snapshotImg.alt = '';
+  snapshotImg.draggable = false;
+  snapshotImg.setAttribute('aria-hidden', 'true');
   const overlay = svgEl('svg', { class: 'cm-overlay', 'aria-hidden': 'true' });
-  surface.append(tilesLayer, overlay);
+  surface.append(tilesLayer, snapshotImg, overlay);
 
   const toolbar = document.createElement('div');
   toolbar.className = 'cm-toolbar';
@@ -361,6 +373,64 @@ export function createCampusMap(container, options = {}) {
     }
   }
 
+  function cancelSnapshot() {
+    if (snapshotTimer) {
+      clearTimeout(snapshotTimer);
+      snapshotTimer = 0;
+    }
+    if (snapshotAbort) {
+      snapshotAbort.abort();
+      snapshotAbort = null;
+    }
+    snapshotSeq += 1;
+    stage.classList.remove('has-snapshot');
+  }
+
+  function scheduleSnapshot() {
+    cancelSnapshot();
+    const seq = snapshotSeq;
+    if (destroyed || !width || !height || !fitted) return;
+    snapshotTimer = setTimeout(async () => {
+      snapshotTimer = 0;
+      if (destroyed || seq !== snapshotSeq) return;
+      const lat = center.lat;
+      const lng = center.lng;
+      const z = zoom;
+      const w = width;
+      const h = height;
+      const key = `${lat.toFixed(5)},${lng.toFixed(5)},${z},${w}x${h}`;
+      try {
+        let url = snapshotUrls.get(key);
+        if (url) {
+          snapshotUrls.delete(key);
+          snapshotUrls.set(key, url);
+        } else {
+          const controller = new AbortController();
+          snapshotAbort = controller;
+          let blob;
+          try {
+            blob = await adminLocationSnapshot({ lat, lng, zoom: z, width: w, height: h, signal: controller.signal });
+          } finally {
+            if (snapshotAbort === controller) snapshotAbort = null;
+          }
+          if (destroyed || seq !== snapshotSeq) return;
+          url = URL.createObjectURL(blob);
+          snapshotUrls.set(key, url);
+          while (snapshotUrls.size > SNAPSHOT_CACHE_LIMIT) {
+            const oldest = snapshotUrls.keys().next().value;
+            URL.revokeObjectURL(snapshotUrls.get(oldest));
+            snapshotUrls.delete(oldest);
+          }
+        }
+        if (destroyed || seq !== snapshotSeq) return;
+        if (snapshotImg.src !== url) snapshotImg.src = url;
+        try { await snapshotImg.decode(); } catch { /* 等下面按 complete 判断 */ }
+        if (destroyed || seq !== snapshotSeq || !snapshotImg.complete || !snapshotImg.naturalWidth) return;
+        stage.classList.add('has-snapshot');
+      } catch { /* 快照不可用时继续显示瓦片 */ }
+    }, SNAPSHOT_IDLE_MS);
+  }
+
   function render() {
     if (destroyed) return;
     measure();
@@ -371,6 +441,7 @@ export function createCampusMap(container, options = {}) {
     const top = cw.y - height / 2;
     renderTiles(left, top);
     renderOverlay();
+    scheduleSnapshot();
     if (typeof options.onZoomChange === 'function') options.onZoomChange(zoom);
   }
 
@@ -469,7 +540,10 @@ export function createCampusMap(container, options = {}) {
     if (!drag || drag.id !== event.pointerId) return;
     drag.dx = event.clientX - drag.startX;
     drag.dy = event.clientY - drag.startY;
-    if (Math.abs(drag.dx) + Math.abs(drag.dy) > DRAG_THRESHOLD) drag.moved = true;
+    if (Math.abs(drag.dx) + Math.abs(drag.dy) > DRAG_THRESHOLD) {
+      if (!drag.moved) stage.classList.remove('has-snapshot');
+      drag.moved = true;
+    }
     surface.style.transform = `translate3d(${Math.round(drag.dx)}px,${Math.round(drag.dy)}px,0)`;
   });
 
@@ -485,6 +559,9 @@ export function createCampusMap(container, options = {}) {
       surface.style.transform = '';
       if (current && current.moved && !cancelled) {
         if (current.dx || current.dy) panPixels(current.dx, current.dy);
+        else scheduleSnapshot();
+      } else if (cancelled && !stage.classList.contains('has-snapshot')) {
+        scheduleSnapshot();
       }
     } else if (pointers.size === 1) {
       const [id, point] = [...pointers.entries()][0];
@@ -565,6 +642,7 @@ export function createCampusMap(container, options = {}) {
   function update(next = {}) {
     if (destroyed) return;
     let centerChanged = false;
+    let radiiChanged = false;
     if (next.lat !== undefined || next.lng !== undefined) {
       const lat = num(next.lat, data.lat);
       const lng = num(next.lng, data.lng);
@@ -572,9 +650,21 @@ export function createCampusMap(container, options = {}) {
       data.lat = lat;
       data.lng = lng;
     }
-    if (next.radiusM !== undefined) data.radiusM = Math.max(0, num(next.radiusM, 0));
-    if (next.warnM !== undefined) data.warnM = Math.max(0, num(next.warnM, 0));
-    if (next.submitM !== undefined) data.submitM = Math.max(0, num(next.submitM, 0));
+    if (next.radiusM !== undefined) {
+      const value = Math.max(0, num(next.radiusM, 0));
+      if (value !== data.radiusM) radiiChanged = true;
+      data.radiusM = value;
+    }
+    if (next.warnM !== undefined) {
+      const value = Math.max(0, num(next.warnM, 0));
+      if (value !== data.warnM) radiiChanged = true;
+      data.warnM = value;
+    }
+    if (next.submitM !== undefined) {
+      const value = Math.max(0, num(next.submitM, 0));
+      if (value !== data.submitM) radiiChanged = true;
+      data.submitM = value;
+    }
     if (next.name !== undefined) data.name = String(next.name || '校区');
     if (centerChanged) {
       center = normalizeCenter({ lat: data.lat, lng: data.lng });
@@ -585,12 +675,17 @@ export function createCampusMap(container, options = {}) {
       data.fallbackImage = typeof next.fallbackImage === 'string' ? next.fallbackImage : '';
       if (fallbackImg) fallbackImg.src = data.fallbackImage;
     }
-    if (next.fit && !fitted) fitView();
-    render();
+    if (centerChanged || next.fit) {
+      render();
+    } else if (radiiChanged) {
+      /* 仅范围圈变化：只重绘叠加层，不重置视角、不重复请求快照 */
+      if (width && height) renderOverlay();
+    }
   }
 
   function destroy() {
     if (destroyed) return;
+    cancelSnapshot();
     destroyed = true;
     observer?.disconnect();
     if (frame) cancelAnimationFrame(frame);

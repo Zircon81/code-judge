@@ -12,6 +12,31 @@ export function createAdminLocationRoutes($ctx) {
   return async function adminLocationRoutes(req, res, url, parts, route, method, action) {
     if (action !== 'location') return;
 
+    /* 交互地图高清快照：按当前视野返回 scale=2 静态图（二进制，不套 JSON 信封） */
+    if (parts[2] === 'snapshot') {
+      if (method !== 'GET') return sendJson(res, 405, { error: 'Method Not Allowed' });
+      try {
+        const mod = await import('../../tencent-map.js');
+        const shot = await mod.staticMapSnapshot({
+          lat: url.searchParams.get('lat'),
+          lng: url.searchParams.get('lng'),
+          zoom: url.searchParams.get('zoom'),
+          width: url.searchParams.get('w'),
+          height: url.searchParams.get('h'),
+        });
+        res.writeHead(200, {
+          'Content-Type': shot.contentType,
+          'Content-Length': shot.buffer.length,
+          'Cache-Control': 'private, max-age=600',
+          'X-Map-Snapshot': shot.cached ? 'hit' : 'miss',
+        });
+        res.end(shot.buffer);
+      } catch (err) {
+        return sendJson(res, err.status || 502, { error: err.message });
+      }
+      return;
+    }
+
     /* 交互地图瓦片：标准 XYZ 坐标，返回二进制图片（不套 JSON 信封） */
     if (parts[2] === 'tile') {
       if (method !== 'GET') return sendJson(res, 405, { error: 'Method Not Allowed' });

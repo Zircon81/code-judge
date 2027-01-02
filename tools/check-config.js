@@ -205,6 +205,9 @@ const overridden = readConfig({
   TENCENT_MAP_TILE_CACHE_BYTES: '1048576',
   TENCENT_MAP_TILE_TIMEOUT_MS: '3000',
   TENCENT_MAP_TILE_MAX_BYTES: '131072',
+  TENCENT_MAP_SNAPSHOT_TTL_MS: '600000',
+  TENCENT_MAP_SNAPSHOT_MAX_ENTRIES: '12',
+  TENCENT_MAP_SNAPSHOT_CACHE_BYTES: '2097152',
   PYEXAM_CLIENT_MONITOR_GEO_MAP_MS: '15000',
 });
 assert.equal(overridden.port, 5123);
@@ -234,6 +237,9 @@ assert.equal(overridden.map.tileCacheEntries, 64);
 assert.equal(overridden.map.tileCacheBytes, 1048576);
 assert.equal(overridden.map.tileTimeoutMs, 3000);
 assert.equal(overridden.map.tileMaxBytes, 131072);
+assert.equal(overridden.map.snapshotTtlMs, 600000);
+assert.equal(overridden.map.snapshotMaxEntries, 12);
+assert.equal(overridden.map.snapshotCacheBytes, 2097152);
 assert.equal(overridden.runtime.downloadPort, 9123);
 assert.equal(overridden.offline.maxSnapshotChars, 123456);
 assert.equal(overridden.files.count, 5);
@@ -290,6 +296,7 @@ const invalidCases = [
   ['PYEXAM_DOWNLOAD_PORT', '99999', '1–65535'],
   ['TENCENT_MAP_TIMEOUT_MS', '10', '500–15000'],
   ['TENCENT_MAP_TILE_MAX_ZOOM', '99', '1–20'],
+  ['TENCENT_MAP_SNAPSHOT_MAX_ENTRIES', '0', '1–1000'],
   ['PYEXAM_SESSION_TTL_MS', '0', '不小于 60000'],
   ['PYEXAM_CLIENT_SCREEN_JPEG_QUALITY', '2', '0.1–1'],
   ['PYEXAM_JUDGE_QUEUE_MAX_PENDING', '1.5', '整数'],
@@ -346,7 +353,9 @@ for (const [rel, needle] of [
   ['server/map-tiles.js', 'MAP.tileHost'],
   ['server/map-tiles.js', 'MAP.tileMaxZoom'],
   ['server/map-tiles.js', 'MAP.tileCacheBytes'],
+  ['server/tencent-map.js', 'MAP.snapshotTtlMs'],
   ['server/routes/admin/location.js', 'fetchTile'],
+  ['server/routes/admin/location.js', 'staticMapSnapshot'],
   ['server/file-input.js', 'FILE_LIMITS.zipMaxOutputBytes'],
   ['server/offline-sync.js', 'OFFLINE.maxSnapshotChars'],
   ['server/reminder.js', 'REMINDER.tickMs'],

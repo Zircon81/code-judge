@@ -59,6 +59,14 @@ state.server = http.createServer((req, res) => {
   }
   if (url.pathname === '/ws/staticmap/v2/') {
     if (key !== state.expectedKey) return sendJson(res, { status: 311, message: 'key 参数错误' });
+    state.staticParams = state.staticParams || [];
+    state.staticParams.push({
+      center: url.searchParams.get('center'),
+      zoom: url.searchParams.get('zoom'),
+      size: url.searchParams.get('size'),
+      scale: url.searchParams.get('scale'),
+      markers: url.searchParams.getAll('markers'),
+    });
     res.writeHead(200, { 'content-type': 'image/png' });
     return res.end(PNG);
   }
@@ -187,6 +195,35 @@ try {
   tiles.clearTileCache();
   assert.equal(tiles.tileCacheStats().entries, 0);
 
+  /* ②-3 高清地图快照：无标记 2 倍图、尺寸裁剪与缓存 */
+  const snapA = await map.staticMapSnapshot({ lat: 24.355716, lng: 114.109155, zoom: 10, width: 800, height: 420 });
+  assert.equal(snapA.contentType, 'image/png');
+  assert.equal(snapA.cached, false);
+  assert.ok(Buffer.isBuffer(snapA.buffer) && snapA.buffer.length > 0);
+  const snapParams = state.staticParams.at(-1);
+  assert.equal(snapParams.center, '24.355716,114.109155');
+  assert.equal(snapParams.zoom, '10');
+  assert.equal(snapParams.size, '800*420');
+  assert.equal(snapParams.scale, '2');
+  assert.equal(snapParams.markers.length, 0, '快照不带标记');
+  const snapCalls = state.staticParams.length;
+  const snapB = await map.staticMapSnapshot({ lat: 24.355716, lng: 114.109155, zoom: 10, width: 800, height: 420 });
+  assert.equal(snapB.cached, true);
+  assert.equal(state.staticParams.length, snapCalls, '相同视野快照应命中缓存');
+  await map.staticMapSnapshot({ lat: 24.355716, lng: 114.109155, zoom: 10, width: 1200, height: 700 });
+  assert.equal(state.staticParams.at(-1).size, '900*525', '超大画布按宽高比裁剪到 900 宽');
+  assert.equal(state.staticParams.at(-1).scale, '2');
+  await map.staticMapSnapshot({ lat: 24.355716, lng: 114.109155, zoom: 18, width: 640, height: 360 });
+  assert.equal(state.staticParams.at(-1).scale, '1', '18 级缩放使用 1 倍图');
+  for (const bad of [
+    { lat: 999, lng: 0, zoom: 10, width: 800, height: 420 },
+    { lat: 24, lng: 114, zoom: 'x', width: 800, height: 420 },
+    { lat: 24, lng: 114, zoom: 10, width: 10, height: 10 },
+  ]) {
+    const err = await map.staticMapSnapshot(bad).then(() => null, e => e);
+    assert.equal(err?.status, 400, '非法快照参数应返回 400');
+  }
+
   /* ③ 校区位置：保存 / 公开信息 / 天气缓存 / 清除 */
   assert.equal((await campus.campusStatus()).configured, false, '初始未配置校区位置');
   const saved = await campus.saveCampus({ name: '测试校区', region: '深圳', address: '广东省深圳市南山区南海大道3688号' });
@@ -256,7 +293,7 @@ try {
 
   console.log(JSON.stringify({
     ok: true,
-    checks: ['key-source', 'ip-location', 'geocode', 'weather', 'static-map-cache', 'tile-proxy', 'campus-save-public-clear', 'lookup-merge-map', 'no-key-fallback', 'wiring'],
+    checks: ['key-source', 'ip-location', 'geocode', 'weather', 'static-map-cache', 'tile-proxy', 'snapshot-hd', 'campus-save-public-clear', 'lookup-merge-map', 'no-key-fallback', 'wiring'],
   }));
 } finally {
   await new Promise(resolve => state.server.close(resolve));

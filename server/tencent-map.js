@@ -5,7 +5,8 @@
  *   - 环境变量 TENCENT_MAP_KEY 优先；
  *   - 否则读取 data/tencent-map.key（仅服务端可读，已被 .gitignore 忽略）。
  *
- * 提供能力：IP 定位、地址解析（地理编码）、实时天气、静态地图（返回 data URL）。
+ * 提供能力：IP 定位、地址解析（地理编码）、实时天气、静态地图（返回 data URL）
+ * 与交互地图高清快照（按视野返回 2 倍静态图二进制）。
  * 上游基地址可用 TENCENT_MAP_API_BASE 覆盖（测试或代理环境）；
  * 超时时间可用 TENCENT_MAP_TIMEOUT_MS 覆盖。
  */
@@ -310,9 +311,100 @@ export async function staticMapDataUrl({
   return dataUrl;
 }
 
-/** 清空静态地图缓存（测试与配置切换时使用）。 */
+const snapshotCache = new Map(); // key -> { buffer, contentType, at, bytes }
+let snapshotBytes = 0;
+
+function cleanSnapshotView({ lat, lng, zoom, width, height }) {
+  const latNum = finiteNumber(lat);
+  const lngNum = finiteNumber(lng);
+  if (latNum === null || lngNum === null || Math.abs(latNum) > 85 || Math.abs(lngNum) > 180) {
+    throw fail('坐标无效', 400, 'TENCENT_MAP_COORDS');
+  }
+  const zoomNum = finiteNumber(zoom);
+  if (zoomNum === null) throw fail('缩放级别无效', 400, 'TENCENT_MAP_ZOOM');
+  const z = Math.max(4, Math.min(18, Math.round(zoomNum)));
+  const wNum = finiteNumber(width);
+  const hNum = finiteNumber(height);
+  if (wNum === null || hNum === null || wNum < 200 || hNum < 120 || wNum > 1600 || hNum > 1200) {
+    throw fail('地图尺寸无效（宽 200–1600，高 120–1200）', 400, 'TENCENT_MAP_SIZE');
+  }
+  /*
+   * 静态地图 scale=2 时单边上限 900：超过时按宽高比等比缩小请求尺寸，
+   * 输出仍是 2 倍图，前端铺满容器时由浏览器高质量缩放，仍明显清晰于 256 瓦片。
+   */
+  let cssW = Math.round(wNum);
+  let cssH = Math.round(hNum);
+  if (cssW > 900) { cssH = Math.max(120, Math.round(cssH * 900 / cssW)); cssW = 900; }
+  if (cssH > 900) { cssW = Math.max(200, Math.round(cssW * 900 / cssH)); cssH = 900; }
+  return { lat: latNum, lng: lngNum, zoom: z, width: cssW, height: cssH, scale: z <= 17 ? 2 : 1 };
+}
+
+/**
+ * 高清交互地图快照：按当前视野中心 / 缩放 / 画布尺寸请求腾讯静态地图（优先 2 倍图），
+ * 由服务端缓存后返回二进制图片。用于交互地图静止时替换 256 瓦片，提升低倍率与大尺寸清晰度。
+ */
+export async function staticMapSnapshot({ lat, lng, zoom, width, height } = {}) {
+  const view = cleanSnapshotView({ lat, lng, zoom, width, height });
+  const key = `${view.lat.toFixed(5)},${view.lng.toFixed(5)},${view.zoom},${view.width}x${view.height}@${view.scale}`;
+  const now = Date.now();
+  const hit = snapshotCache.get(key);
+  if (hit && now - hit.at < MAP.snapshotTtlMs) {
+    snapshotCache.delete(key);
+    snapshotCache.set(key, hit);
+    return { buffer: hit.buffer, contentType: hit.contentType, cached: true, width: view.width, height: view.height, zoom: view.zoom, scale: view.scale };
+  }
+
+  const { key: apiKey } = readKey();
+  if (!apiKey) throw fail('未配置腾讯位置服务 Key', 503, 'TENCENT_MAP_NO_KEY');
+
+  const url = new URL(apiBase() + '/ws/staticmap/v2/');
+  url.searchParams.set('center', `${view.lat},${view.lng}`);
+  url.searchParams.set('zoom', String(view.zoom));
+  url.searchParams.set('size', `${view.width}*${view.height}`);
+  url.searchParams.set('scale', String(view.scale));
+  url.searchParams.set('key', apiKey);
+
+  let response;
+  try {
+    response = await fetch(url, { signal: AbortSignal.timeout(timeoutMs()) });
+  } catch (err) {
+    const timeout = err?.name === 'TimeoutError' || err?.name === 'AbortError';
+    throw fail(timeout ? '地图快照请求超时' : '地图快照暂时不可用', 502, 'TENCENT_MAP_NETWORK');
+  }
+  const contentType = String(response.headers.get('content-type') || '').toLowerCase();
+  if (!response.ok || !contentType.startsWith('image/')) {
+    throw fail('地图快照返回异常', 502, 'TENCENT_MAP_BAD_MAP');
+  }
+  const buffer = Buffer.from(await response.arrayBuffer());
+  if (!buffer.length || buffer.length > STATIC_MAP_MAX_BYTES) {
+    throw fail('地图快照体积异常', 502, 'TENCENT_MAP_BAD_MAP');
+  }
+  if (snapshotCache.has(key)) {
+    snapshotBytes -= snapshotCache.get(key).bytes || 0;
+    snapshotCache.delete(key);
+  }
+  snapshotCache.set(key, { buffer, contentType, at: now, bytes: buffer.length });
+  snapshotBytes += buffer.length;
+  for (const [itemKey, item] of snapshotCache) {
+    if (now - item.at > MAP.snapshotTtlMs) {
+      snapshotCache.delete(itemKey);
+      snapshotBytes -= item.bytes;
+    }
+  }
+  while (snapshotCache.size > MAP.snapshotMaxEntries || snapshotBytes > MAP.snapshotCacheBytes) {
+    const oldest = snapshotCache.keys().next().value;
+    if (oldest === undefined || oldest === key) break;
+    snapshotBytes -= snapshotCache.get(oldest).bytes;
+    snapshotCache.delete(oldest);
+  }
+  return { buffer, contentType, cached: false, width: view.width, height: view.height, zoom: view.zoom, scale: view.scale };
+}
+
+/** 清空静态地图与高清快照缓存（测试与配置切换时使用）。 */
 export function clearTencentMapCache() {
   staticMapCache.clear();
+  snapshotCache.clear();
+  snapshotBytes = 0;
 }
 
 export const LIMITS = {

@@ -343,7 +343,7 @@ try {
     return {
       status: r.status,
       type: r.headers.get('content-type') || '',
-      cache: r.headers.get('x-tile-cache') || '',
+      cache: r.headers.get('x-tile-cache') || r.headers.get('x-map-snapshot') || '',
       buffer: Buffer.from(await r.arrayBuffer()),
     };
   };
@@ -368,6 +368,31 @@ try {
     assert.equal(badTile.status, 400, `非法瓦片请求 ${badPath} 应返回 400`);
   }
 
+  /* 管理端高清快照：2 倍图、无标记、缓存与参数校验 */
+  const shotNoAuth = await callRaw(null, '/api/admin/location/snapshot?lat=24.355716&lng=114.109155&zoom=10&w=800&h=420');
+  assert.equal(shotNoAuth.status, 401, '未登录不应读取地图快照');
+  const shotOne = await callRaw(adminToken, '/api/admin/location/snapshot?lat=24.355716&lng=114.109155&zoom=10&w=800&h=420');
+  assert.equal(shotOne.status, 200, '管理员应可读取地图快照');
+  assert.equal(shotOne.type, 'image/png');
+  assert.equal(shotOne.cache, 'miss');
+  const shotCall = state.staticCalls.at(-1);
+  assert.equal(shotCall.center, '24.355716,114.109155');
+  assert.equal(shotCall.zoom, '10');
+  assert.equal(shotCall.size, '800*420');
+  assert.equal(shotCall.scale, '2', '快照应请求 2 倍高清图');
+  assert.equal(shotCall.markers.length, 0, '快照不应带标记');
+  const shotCalls = state.staticCalls.length;
+  const shotTwo = await callRaw(adminToken, '/api/admin/location/snapshot?lat=24.355716&lng=114.109155&zoom=10&w=800&h=420');
+  assert.equal(shotTwo.status, 200);
+  assert.equal(shotTwo.cache, 'hit');
+  assert.equal(state.staticCalls.length, shotCalls, '相同视野快照应命中缓存');
+  const shotClamped = await callRaw(adminToken, '/api/admin/location/snapshot?lat=24.355716&lng=114.109155&zoom=10&w=1200&h=700');
+  assert.equal(shotClamped.status, 200);
+  assert.equal(state.staticCalls.at(-1).size, '900*525', '超大画布应等比裁剪到 900 宽');
+  assert.equal(state.staticCalls.at(-1).scale, '2');
+  assert.equal((await callRaw(adminToken, '/api/admin/location/snapshot?lat=999&lng=0&zoom=10&w=800&h=420')).status, 400);
+  assert.equal((await callRaw(adminToken, '/api/admin/location/snapshot?lat=24.3&lng=114.1&zoom=10&w=10&h=10')).status, 400);
+
   /* 管理端校区接口：按 campusId 查看详情、切换主校区 */
   const adminLocLihu = await call(adminToken, '/api/admin/location?campusId=c-lihu');
   assert.equal(adminLocLihu.status, 200, '管理端校区状态接口应可用：' + JSON.stringify(adminLocLihu.data).slice(0, 160));
@@ -391,6 +416,8 @@ try {
   }
   const tileStudent = await callRaw(registered.warn.token, '/api/admin/location/tile/5/10/4');
   assert.equal(tileStudent.status, 403, '学生不应读取后台地图瓦片');
+  const shotStudent = await callRaw(registered.warn.token, '/api/admin/location/snapshot?lat=24.355716&lng=114.109155&zoom=10&w=800&h=420');
+  assert.equal(shotStudent.status, 403, '学生不应读取后台地图快照');
   const bank = JSON.parse(readFileSync(path.join(srvDir, 'questions.json'), 'utf8'));
   const list = Array.isArray(bank) ? bank : bank.questions;
   const q0 = list.find(q => q.published !== false) || list[0];
@@ -514,17 +541,21 @@ try {
   assert.ok(mapJs.includes('export function createCampusMap')
     && mapJs.includes("addEventListener('wheel'") && mapJs.includes("addEventListener('pointerdown'")
     && mapJs.includes("addEventListener('dblclick'") && mapJs.includes('adminLocationTile')
+    && mapJs.includes('adminLocationSnapshot') && mapJs.includes('cm-snapshot')
+    && mapJs.includes('scheduleSnapshot') && mapJs.includes('has-snapshot')
     && mapJs.includes('cm-circle-allow') && mapJs.includes('cm-circle-warn') && mapJs.includes('cm-circle-submit')
     && mapJs.includes('cm-toolbar') && mapJs.includes('cm-legend') && mapJs.includes('cm-scale'),
-  '交互地图应支持拖拽/滚轮/双击/缩放按钮，并绘制允许、警告、直接交卷范围圈');
+  '交互地图应支持拖拽/滚轮/双击/缩放按钮，绘制范围圈，并在静止后切换高清快照');
   const recordsCss = read('public/css/records.css');
   assert.ok(recordsCss.includes('.campus-layout') && recordsCss.includes('.campus-map-dialog')
     && recordsCss.includes('.campus-card.is-active'), '校区面板应有新版布局与高清地图样式');
   assert.ok(recordsCss.includes('.cm-stage') && recordsCss.includes('.cm-toolbar')
     && recordsCss.includes('.cm-circle-allow') && recordsCss.includes('.cm-circle-warn')
-    && recordsCss.includes('.cm-circle-submit') && recordsCss.includes('.campus-status.is-flash'),
-  '样式应覆盖交互地图控件、范围圈与状态提示条');
-  assert.ok(read('public/js/api.js').includes('export async function adminLocationTile'));
+    && recordsCss.includes('.cm-circle-submit') && recordsCss.includes('.campus-status.is-flash')
+    && recordsCss.includes('.cm-snapshot') && recordsCss.includes('has-snapshot'),
+  '样式应覆盖交互地图控件、范围圈、高清快照与状态提示条');
+  assert.ok(read('public/js/api.js').includes('export async function adminLocationTile')
+    && read('public/js/api.js').includes('export async function adminLocationSnapshot'));
   const examRoute = read('server/routes/exam.js');
   assert.ok(examRoute.includes('applyGeoEnforcement') && examRoute.includes("audit(req, 'exam.geoWarn'")
     && examRoute.includes("audit(req, 'exam.geoSubmit'"), '心跳应执行超距处置并记录审计');
@@ -548,7 +579,7 @@ try {
     ok: true,
     checks: [
       'legacy-campus', 'multi-campus-crud', 'campus-validation', 'map-hd',
-      'tile-proxy', 'tile-cache', 'nearest-campus', 'warn-distance', 'submit-distance', 'monitor-map',
+      'tile-proxy', 'tile-cache', 'snapshot-hd', 'nearest-campus', 'warn-distance', 'submit-distance', 'monitor-map',
       'server-warn', 'server-submit', 'events', 'wiring',
     ],
   }));

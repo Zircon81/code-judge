@@ -315,6 +315,10 @@ export const MAP = Object.freeze({
   tileCacheBytes: envInt('TENCENT_MAP_TILE_CACHE_BYTES', 8 * MiB, { min: 128 * KiB, max: 128 * MiB }),
   tileTimeoutMs: envInt('TENCENT_MAP_TILE_TIMEOUT_MS', 5 * SECOND, { min: 500, max: 15 * SECOND }),
   tileMaxBytes: envInt('TENCENT_MAP_TILE_MAX_BYTES', 512 * KiB, { min: 4 * KiB, max: 4 * MiB }),
+  /** 交互地图高清快照（按当前视野请求 scale=2 静态图，低倍率/大尺寸下比 256 瓦片更清晰）。 */
+  snapshotTtlMs: envInt('TENCENT_MAP_SNAPSHOT_TTL_MS', 10 * MINUTE, { min: SECOND }),
+  snapshotMaxEntries: envInt('TENCENT_MAP_SNAPSHOT_MAX_ENTRIES', 60, { min: 1, max: 1000 }),
+  snapshotCacheBytes: envInt('TENCENT_MAP_SNAPSHOT_CACHE_BYTES', 32 * MiB, { min: 1 * MiB, max: 256 * MiB }),
 });
 
 export const CAMPUS = Object.freeze({
