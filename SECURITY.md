@@ -47,6 +47,7 @@
 - 自动备份与后台导出默认整包加密；不要用 `?encrypted=0` / `?decrypted=1` 长期关闭加密。迁移或导出备份时请连同 `vault.key` 一并离线保管，避免明文备份在第三方网盘留存；升级后首次启动会自动执行历史明文迁移（也可停服后运行 `node tools/migrate-plaintext.js`），请确认 `vault.key` 已备份再升级；
 - 客户端令牌按要求保存在浏览器 `sessionStorage`，勾选「记住我」时会写入 `localStorage` —— 这是在不安全自签证书环境下仍可用的折中；请依赖 CSP、保持浏览器与扩展可信，共享设备上不要勾选记住我并主动退出登录；
 - 移动端发布包必须使用 release keystore 签名（通过 `CODEJUDGE_KEYSTORE`、`CODEJUDGE_KEYSTORE_PASSWORD`、`CODEJUDGE_KEY_ALIAS`、`CODEJUDGE_KEY_PASSWORD` 注入），不要分发 debug 签名产物；
+- 超级管理员建议在后台「安全中心」开启 TOTP 两步验证并离线保存一次性恢复码；轮换密钥请停服执行 `node tools/rotate-keys.js --vault --pepper` 并先备份 `data/` 与 `vault.key` / `pepper.key`；
 - 定期执行后台备份，并升级到最新发布版本与依赖；
 - 容器部署时挂载独立数据卷，以非 root 用户（镜像默认 `node`）运行；
 - 谨慎使用「记住我」：浏览器令牌保存在 `sessionStorage`（勾选记住我时额外写入 `localStorage`），在共享设备上使用后应主动退出登录；建议在托管环境中禁用浏览器扩展或仅使用受管浏览器。

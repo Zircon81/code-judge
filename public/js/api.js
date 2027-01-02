@@ -785,13 +785,15 @@ export function getMe() {
   return request('/auth/me', { timeoutMs: 4000 });
 }
 
-export async function login(username, password, newPassword, remember = false, challenge = null, signals = null) {
+export async function login(username, password, newPassword, remember = false, challenge = null, signals = null, totp = '') {
   const body = { username, password, newPassword };
   if (remember) body.remember = true;
   if (challenge && challenge.token) {
     body.challengeToken = challenge.token;
     body.challengeAnswer = challenge.answer == null ? '' : String(challenge.answer);
   }
+  /* 超级管理员两步验证：同一输入框可能是 6 位动态码或一次性恢复码，两者都带上由服务端判定 */
+  if (totp) { body.totpCode = String(totp); body.recoveryCode = String(totp); }
   /* 客户端环境信号：服务端用于操控检测（自动化/合成事件）与远程环境检测 */
   if (signals) body.clientSignals = signals;
   const result = await request('/auth/login', {
@@ -821,6 +823,14 @@ export async function register(username, password, nickname = '', remember = fal
   });
   if (result && result.token) setToken(result.token, remember === true);
   return result;
+}
+
+/** 超级管理员两步验证（TOTP）状态与配置 */
+export function authTotpStatus() {
+  return request('/auth/totp', { timeoutMs: 8000 });
+}
+export function authTotpAction(body) {
+  return request('/auth/totp', { method: 'POST', body, timeoutMs: 10000 });
 }
 
 /** 登录后环境遥测：上报操控/远程检测信号，命中高风险时服务端会撤销会话并返回 403。 */

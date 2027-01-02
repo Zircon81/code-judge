@@ -235,6 +235,39 @@ try {
   out.unit.rateSeparateBuckets = hsResults.slice(0, 5).every(r => r.allowed) && !hsResults[5].allowed;
   rate.resetRateLimit();
   out.unit.rateReset = rate.checkRateLimit('10.0.0.1', '/api/questions').allowed === true;
+
+  /* --- TOTP 纯算法 --- */
+  const totpMod = await import('../server/totp.js');
+  const totpSecret = totpMod.generateTotpSecret();
+  const totpCode = totpMod.totpAt(totpSecret, 1700000000000);
+  out.unit.totpSixDigits = /^\d{6}$/.test(totpCode);
+  out.unit.totpVerifyOk = totpMod.verifyTotp(totpSecret, totpCode, { at: 1700000000000 });
+  out.unit.totpVerifyWindow = totpMod.verifyTotp(totpSecret, totpMod.totpAt(totpSecret, 1700000000000 - 30000), { at: 1700000000000 });
+  out.unit.totpRejectWrong = !totpMod.verifyTotp(totpSecret, '000000', { at: 1700000000000 });
+  const recovery = totpMod.generateRecoveryCodes(8);
+  out.unit.totpRecovery = recovery.length === 8 && recovery.every(code => /^[A-F0-9]{5}-[A-F0-9]{5}$/.test(code))
+    && totpMod.hashRecoveryCode(recovery[0]) === totpMod.hashRecoveryCode(recovery[0].replace('-', ' ').toLowerCase());
+  out.unit.totpUri = String(totpMod.otpauthUri(totpSecret, 'administrator')).startsWith('otpauth://totp/');
+
+  /* --- 密钥轮换：vault 重加密 + 审计链/清单重算 + pepper keyring --- */
+  const oldDraftCipher = JSON.parse(fs.readFileSync(path.join(UNIT_DIR, 'drafts.json'), 'utf8')).u1['b01:python'].code;
+  fs.writeFileSync(path.join(UNIT_DIR, 'pepper.key'), 'cd'.repeat(32), 'utf8');
+  const oldPepper = fs.readFileSync(path.join(UNIT_DIR, 'pepper.key'), 'utf8').trim();
+  const rotation = await import('../server/key-rotation.js');
+  const rotated = await rotation.rotateVaultKey();
+  const newDraftCipher = JSON.parse(fs.readFileSync(path.join(UNIT_DIR, 'drafts.json'), 'utf8')).u1['b01:python'].code;
+  out.unit.rotateReencrypted = newDraftCipher !== oldDraftCipher && newDraftCipher.startsWith('enc:v1:')
+    && vault.openText(newDraftCipher) === 'print(1)';
+  out.unit.rotateKeyringKept = rotated?.rotation?.keyringSize >= 1
+    && JSON.parse(fs.readFileSync(path.join(UNIT_DIR, 'vault.keyring.json'), 'utf8')).keys.length >= 1;
+  const auditMod = await import('../server/audit.js');
+  out.unit.rotateAuditChain = (await auditMod.verifyChain()).ok === true;
+  const integrityMod = await import('../server/integrity.js');
+  out.unit.rotateManifest = (await integrityMod.checkIntegrity()).ok === true;
+  const pepRot = await rotation.rotatePepper();
+  const newPepper = fs.readFileSync(path.join(UNIT_DIR, 'pepper.key'), 'utf8').trim();
+  out.unit.rotatePepper = pepRot.previousCount === 1 && newPepper !== oldPepper
+    && JSON.parse(fs.readFileSync(path.join(UNIT_DIR, 'pepper.keyring.json'), 'utf8')).keys[0] === oldPepper;
 } catch (err) {
   out.unit.fatal = err.message + '\n' + (err.stack || '').split('\n').slice(0, 3).join('\n');
 }

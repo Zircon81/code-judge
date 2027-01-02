@@ -155,6 +155,16 @@
       </div>
     </div>
 
+    <!-- 超级管理员两步验证：密码通过后要求 6 位动态码或一次性恢复码 -->
+    <div id="authTotpField" class="auth-field" hidden>
+      <label for="authTotpCode">两步验证码</label>
+      <div class="auth-input-wrap">
+        <input id="authTotpCode" type="text" inputmode="text" autocomplete="one-time-code"
+               placeholder="6 位动态验证码，或 xxxxx-xxxxx 恢复码">
+      </div>
+      <span class="auth-field-note">使用身份验证器 App 中的动态码；丢失设备时填写一个一次性恢复码</span>
+    </div>
+
     <!-- 异常登录反制：中等风险时出现的一次性安全验证（算术挑战） -->
     <div id="authChallengeField" class="auth-field" hidden>
       <label for="authChallengeAnswer">安全验证</label>

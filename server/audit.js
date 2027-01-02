@@ -246,6 +246,32 @@ export async function list({ limit = 100, offset = 0, action = '', actor = '', o
   };
 }
 
+/**
+ * 密钥轮换后重算整条哈希链（使用当前 vault 派生密钥）并重新挖 PoW。
+ * 只允许在停服维护脚本中调用；会保留记录顺序与内容。
+ */
+export async function rechain() {
+  return gate.run(async () => {
+    const list = await readAll();
+    let prev = '';
+    let count = 0;
+    for (let i = list.length - 1; i >= 0; i -= 1) {
+      const e = list[i];
+      if (!e || typeof e !== 'object') continue;
+      e.prev = prev;
+      e.alg = CHAIN_ALG;
+      e.hash = chainHash(prev, e);
+      const pow = mine(e.hash, POW_BITS);
+      e.powNonce = pow.nonce;
+      e.powBits = POW_BITS;
+      prev = e.hash;
+      count += 1;
+    }
+    await writeAll(list);
+    return count;
+  });
+}
+
 /** 用过的 action 列表，给前端做筛选项。 */
 export async function actions() {
   const all = await readAll();

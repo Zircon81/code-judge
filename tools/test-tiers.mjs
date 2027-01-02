@@ -41,6 +41,7 @@ export const TIERS = {
     'check-security.js',
     'check-security-boundaries.js',
     'check-security-hardening.js',
+    'check-totp.js',
     'check-account-security.js',
     'check-tencent-map.js',
     'check-exam-geo.js',

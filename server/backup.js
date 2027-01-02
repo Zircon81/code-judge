@@ -27,7 +27,7 @@ import { exportNotesSealed } from './notes.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 import { BACKUP, DATA_DIR } from './config.js';
-import { deriveKey } from './vault.js';
+import { deriveKey, deriveKeyCandidates } from './vault.js';
 
 /** 备份加密容器格式标识（静态备份加密：AES-256-GCM，密钥由 vault 主密钥 HKDF 派生）。 */
 export const ENCRYPTED_FORMAT = 'code-judge-backup-enc-v1';
@@ -173,12 +173,16 @@ export function signSnapshot(snapshot) {
 /** 校验快照签名。返回值：true 通过 / false 不匹配 / null 无签名或缺少密钥。 */
 export function verifySnapshotSignature(snapshot) {
   const sig = snapshot?._meta?.signature;
-  const key = deriveKey('backup-sig');
-  if (!sig?.value || !key) return null;
-  const expect = createHmac('sha256', key).update(signPayload(snapshot._meta)).digest('hex');
+  const keys = deriveKeyCandidates('backup-sig');
+  if (!sig?.value || !keys.length) return null;
+  const payload = signPayload(snapshot._meta);
   const a = Buffer.from(String(sig.value), 'hex');
-  const b = Buffer.from(expect, 'hex');
-  return a.length === b.length && timingSafeEqual(a, b);
+  for (const key of keys) {
+    const expect = createHmac('sha256', key).update(payload).digest('hex');
+    const b = Buffer.from(expect, 'hex');
+    if (a.length === b.length && timingSafeEqual(a, b)) return true;
+  }
+  return false;
 }
 
 /**
@@ -219,15 +223,20 @@ export function unwrapSnapshot(value) {
   if (!value.sealed?.iv || !value.sealed?.ct) {
     throw new Error('加密备份容器缺少密文字段');
   }
-  const key = deriveKey('backup-enc');
-  if (!key) throw new Error('这是加密备份，需要与备份时一致的 vault.key 才能解开');
+  const keys = deriveKeyCandidates('backup-enc');
+  if (!keys.length) throw new Error('这是加密备份，需要与备份时一致的 vault.key 才能解开');
   const raw = Buffer.from(String(value.sealed.ct), 'base64');
   if (raw.length <= 16) throw new Error('加密备份密文长度异常');
-  const decipher = createDecipheriv('aes-256-gcm', key, Buffer.from(String(value.sealed.iv), 'base64'));
-  decipher.setAAD(Buffer.from(ENCRYPTED_FORMAT));
-  decipher.setAuthTag(raw.subarray(raw.length - 16));
-  const text = Buffer.concat([decipher.update(raw.subarray(0, raw.length - 16)), decipher.final()]).toString('utf8');
-  return JSON.parse(text);
+  for (const key of keys) {
+    try {
+      const decipher = createDecipheriv('aes-256-gcm', key, Buffer.from(String(value.sealed.iv), 'base64'));
+      decipher.setAAD(Buffer.from(ENCRYPTED_FORMAT));
+      decipher.setAuthTag(raw.subarray(raw.length - 16));
+      const text = Buffer.concat([decipher.update(raw.subarray(0, raw.length - 16)), decipher.final()]).toString('utf8');
+      return JSON.parse(text);
+    } catch { /* 尝试上一把密钥 */ }
+  }
+  throw new Error('无法解开加密备份：密钥不匹配或密文已损坏');
 }
 
 /** 密钥指纹：sha256 前 16 位。足够判断是否为同一份密钥，又不泄露密钥本身。 */

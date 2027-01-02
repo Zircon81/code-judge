@@ -3,6 +3,7 @@
  * 路由匹配顺序、错误文案、状态码与响应封装保持与拆分前一致；共享依赖经 $ctx 注入。
  */
 import { clientConfig } from '../config.js';
+import { getTotpStatus, beginTotpSetup, enableTotp, disableTotp } from '../auth.js';
 
 export function createSystemRoutes($ctx) {
   const { detectPython, limitSummary, availableLanguages, isolationInfo, loadQuestions, publicKeyPem, establishSession, dropSession, classesOfUser, register, login, revokeSession, countUsers, updateNickname, changePassword, listSessions, kickSession, sendJson, clearSessionCookie, sendText, readBody, clientIp, audit, pwaNetworkInfo, networkCors } = $ctx;
@@ -201,6 +202,9 @@ export function createSystemRoutes($ctx) {
           /* 异常登录反制：中等风险时要求提交一次性安全验证答案 */
           challengeToken: typeof body.challengeToken === 'string' ? body.challengeToken : '',
           challengeAnswer: body.challengeAnswer == null ? '' : String(body.challengeAnswer),
+          /* 超级管理员两步验证：6 位动态码或一次性恢复码 */
+          totpCode: body.totpCode == null ? '' : String(body.totpCode),
+          recoveryCode: body.recoveryCode == null ? '' : String(body.recoveryCode),
           /* 代理头检测、精确地址与客户端环境信号（操控/远程检测） */
           headers: req.headers,
           signals: body.clientSignals ?? body.signals ?? null,
@@ -289,6 +293,44 @@ export function createSystemRoutes($ctx) {
      * 上限由 auth.js 的 MAX_SESSIONS 控制，超了自动踢最旧的；
      * 这里是让用户自己管理「我现在在用哪几台」。
      */
+    if (action === 'totp' && method === 'GET') {
+      if (!req.user) return sendJson(res, 401, { error: '请先登录' });
+      try {
+        return sendJson(res, 200, await getTotpStatus(req.user.id));
+      } catch (err) {
+        return sendJson(res, err.status || 400, { error: err.message });
+      }
+    }
+
+    if (action === 'totp' && method === 'POST') {
+      if (!req.user) return sendJson(res, 401, { error: '请先登录' });
+      const body = await readBody(req);
+      const act = String(body?.action || 'setup');
+      try {
+        if (act === 'setup') {
+          const setup = await beginTotpSetup(req.user.id);
+          audit(req, 'user.totp.setup', req.user.username, '生成两步验证绑定密钥');
+          return sendJson(res, 200, setup);
+        }
+        if (act === 'enable') {
+          const enabled = await enableTotp(req.user.id, body?.code);
+          audit(req, 'user.totp.enable', req.user.username, '开启超级管理员两步验证');
+          return sendJson(res, 200, enabled);
+        }
+        if (act === 'disable') {
+          const disabled = await disableTotp(req.user.id, { code: body?.code, recoveryCode: body?.recoveryCode });
+          audit(req, 'user.totp.disable', req.user.username, '关闭超级管理员两步验证');
+          return sendJson(res, 200, disabled);
+        }
+        return sendJson(res, 400, { error: '未知的两步验证操作' });
+      } catch (err) {
+        return sendJson(res, err.status || 400, {
+          error: err.message,
+          ...(err.code ? { code: err.code } : {}),
+        });
+      }
+    }
+
     if (action === 'sessions' && method === 'GET') {
       const rows = await listSessions(req.user.id, req.sessionId);
       return sendJson(res, 200, { rows, max: 3 });

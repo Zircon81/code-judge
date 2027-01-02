@@ -29,11 +29,14 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 import { DATA_DIR, VAULT } from './config.js';
 
 const KEY_FILE = path.join(DATA_DIR, 'vault.key');
+const KEYRING_FILE = path.join(DATA_DIR, 'vault.keyring.json');
 
 /** 密文前缀。带它才走解密，否则按明文原样返回。 */
 const PREFIX = 'enc:v1:';
 
 let key = null;
+/** 轮换后保留的旧密钥（仅用于解密历史密文与旧备份；新写入一律使用当前 key） */
+let previousKeys = [];
 
 /**
  * 收紧密钥文件权限：POSIX 下 chmod 600；Windows 下用 icacls 去掉继承并只授予当前用户。
@@ -108,6 +111,28 @@ export function unwrapVaultKeyWithPassphrase(envelope, passphrase) {
   }
 }
 
+async function loadPreviousKeys() {
+  try {
+    const raw = JSON.parse(await readFile(KEYRING_FILE, 'utf8'));
+    const list = Array.isArray(raw) ? raw : (Array.isArray(raw?.keys) ? raw.keys : []);
+    previousKeys = list
+      .map(item => String(item || '').trim())
+      .filter(item => /^[0-9a-fA-F]{64}$/.test(item))
+      .map(item => Buffer.from(item, 'hex'));
+  } catch {
+    previousKeys = [];
+  }
+}
+
+async function writePreviousKeys() {
+  const payload = previousKeys.map(item => item.toString('hex'));
+  await mkdir(DATA_DIR, { recursive: true });
+  const tmp = KEYRING_FILE + '.' + randomBytes(4).toString('hex') + '.tmp';
+  await writeFile(tmp, JSON.stringify({ updatedAt: Date.now(), keys: payload }, null, 2), { encoding: 'utf8', mode: 0o600 });
+  await rename(tmp, KEYRING_FILE);
+  await restrictKeyFile(KEYRING_FILE);
+}
+
 async function writeVaultKeyFile(text) {
   await mkdir(DATA_DIR, { recursive: true });
   const tmp = KEY_FILE + '.' + randomBytes(6).toString('hex') + '.tmp';
@@ -162,6 +187,7 @@ export async function initVault() {
       return fail('vault.key 损坏或格式无效（应为 64 位十六进制），拒绝按明文降级运行');
     }
     key = Buffer.from(hex, 'hex');
+    await loadPreviousKeys();
     await restrictKeyFile(KEY_FILE);
     return { ready: true, protected: text.startsWith('{') || !!passphrase };
   }
@@ -177,10 +203,19 @@ export async function initVault() {
   }
 
   key = fresh;
+  previousKeys = [];
+  await writePreviousKeys();
   return { ready: true, created: true };
 }
 
-/** 加密一段文本。没有密钥时返回原文（仅在显式关闭严格模式时可能发生）。 */
+function decryptSealedText(value, useKey) {
+  const [ivB64, tagB64, dataB64] = value.slice(PREFIX.length).split('.');
+  const d = createDecipheriv('aes-256-gcm', useKey, Buffer.from(ivB64, 'base64'));
+  d.setAuthTag(Buffer.from(tagB64, 'base64'));
+  return Buffer.concat([d.update(Buffer.from(dataB64, 'base64')), d.final()]).toString('utf8');
+}
+
+/** 用当前密钥加密一段文本。没有密钥时返回原文（仅在显式关闭严格模式时可能发生）。 */
 export function sealText(text) {
   if (typeof text !== 'string' || !text) return text;
   if (!key) return text;
@@ -202,15 +237,12 @@ export function openText(value) {
   if (typeof value !== 'string' || !value.startsWith(PREFIX)) return value;
   if (!key) return '';
 
-  try {
-    const [ivB64, tagB64, dataB64] = value.slice(PREFIX.length).split('.');
-    const d = createDecipheriv('aes-256-gcm', key, Buffer.from(ivB64, 'base64'));
-    d.setAuthTag(Buffer.from(tagB64, 'base64'));
-    return Buffer.concat([d.update(Buffer.from(dataB64, 'base64')), d.final()]).toString('utf8');
-  } catch {
-    /* 密钥换了或密文被改：返回空而不是抛错，免得一条坏记录让整个列表 500 */
-    return '';
+  /* 先试当前密钥，再试轮换保留的旧密钥（密钥轮换后的历史数据/旧备份） */
+  for (const candidate of [key, ...previousKeys]) {
+    try { return decryptSealedText(value, candidate); } catch { /* 尝试下一把 */ }
   }
+  /* 密钥换了或密文被改：返回空而不是抛错，免得一条坏记录让整个列表 500 */
+  return '';
 }
 
 /** 这段值是否已经是密文。 */
@@ -245,6 +277,40 @@ export function deriveKey(scope) {
     '',
     32,
   );
+}
+
+/** 当前与历史密钥依次派生的候选子密钥（用于解密旧备份/旧签名）。 */
+export function deriveKeyCandidates(scope) {
+  if (!key) return [];
+  return [key, ...previousKeys].map(material => hkdfSync(
+    'sha256',
+    material,
+    Buffer.from('code-judge:' + scope, 'utf8'),
+    '',
+    32,
+  ));
+}
+
+/**
+ * 轮换当前 vault 主密钥：旧密钥进入 keyring 仅用于解密历史数据，新密钥成为唯一写入密钥。
+ * 调用方（tools/rotate-keys.js）随后必须批量重加密历史数据并重签完整性清单/审计链。
+ */
+export async function rotateVaultKeyMaterial() {
+  if (!key) throw new Error('vault 未初始化，无法轮换');
+  const oldHex = key.toString('hex');
+  if (!previousKeys.some(item => item.toString('hex') === oldHex)) {
+    previousKeys.unshift(Buffer.from(oldHex, 'hex'));
+  }
+  /* 限制 keyring 长度，避免无限增长；旧密钥仍可通过离线备份文件恢复 */
+  previousKeys = previousKeys.slice(0, 8);
+  const newHex = randomBytes(32).toString('hex');
+  const envelope = VAULT.masterPassphrase
+    ? JSON.stringify(wrapVaultKeyWithPassphrase(newHex, VAULT.masterPassphrase))
+    : newHex;
+  await writeVaultKeyFile(envelope);
+  key = Buffer.from(newHex, 'hex');
+  await writePreviousKeys();
+  return { oldKeyHex: oldHex, newKeyHex: newHex, keyringSize: previousKeys.length };
 }
 
 /** 兼容旧调用名：派生子密钥用于 HMAC / 链式校验。 */

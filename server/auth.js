@@ -20,11 +20,15 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 /** 与 store.js 一致：测试用 PYEXAM_DATA_DIR 指向临时目录，避免误删真实账号。 */
 import { AUTH, DATA_DIR, envString, VAULT } from './config.js';
-import { restrictKeyFile } from './vault.js';
+import { restrictKeyFile, sealText, openText } from './vault.js';
+import {
+  generateTotpSecret, otpauthUri, verifyTotp, generateRecoveryCodes, hashRecoveryCode, normalizeTotpCode, normalizeRecoveryCode,
+} from './totp.js';
 import { ASSIGNABLE_ROLES } from './admin-permissions.js';
 const USERS_FILE = path.join(DATA_DIR, 'users.json');
 const SECRET_FILE = path.join(DATA_DIR, 'session.key');
 const PEPPER_FILE = path.join(DATA_DIR, 'pepper.key');
+const PEPPER_KEYRING_FILE = path.join(DATA_DIR, 'pepper.keyring.json');
 
 /** 普通会话有效期与「记住我」持久会话有效期（见 config.js AUTH）。 */
 const SESSION_TTL_MS = AUTH.sessionTtlMs;
@@ -134,6 +138,7 @@ const ADMIN_PASSWORD = String(process.env.ADMIN_PASSWORD || '');
 
 let secretCache = null;
 let pepperCache = null;
+let pepperOldCache = null;
 let usersCache = null;
 
 /*
@@ -310,13 +315,28 @@ async function getPepper() {
   return pepperCache;
 }
 
+/** 读取 pepper 轮换保留的旧密钥列表（仅用于校验历史口令并在登录成功后自动重哈希）。 */
+async function loadPepperCandidates() {
+  const active = await getPepper();
+  if (pepperOldCache === null) {
+    try {
+      const raw = JSON.parse(await readFile(PEPPER_KEYRING_FILE, 'utf8'));
+      const list = Array.isArray(raw) ? raw : (Array.isArray(raw?.keys) ? raw.keys : []);
+      pepperOldCache = list.map(x => String(x || '').trim()).filter(x => /^[0-9a-fA-F]{64}$/.test(x));
+    } catch { pepperOldCache = []; }
+  }
+  return [...new Set([active, ...pepperOldCache])];
+}
+
 /** 密码先过一遍 HMAC(pepper)，再交给 scrypt 加盐拉伸。 */
 // CodeQL 的 js/insufficient-password-hash 只看到 HMAC，未识别后续的 scrypt；
 // 实际落库的是 scrypt(N=32768, r=8, p=1) 的派生结果，并非裸 HMAC。
+async function stretchWith(password, pepper) {
+  return createHmac('sha256', pepper).update(String(password), 'utf8').digest();
+}
+
 async function stretch(password) {
-  const pepper = await getPepper();
-  const salted = createHmac('sha256', pepper).update(String(password), 'utf8').digest();
-  return salted;
+  return stretchWith(password, await getPepper());
 }
 
 async function hashPassword(password) {
@@ -325,12 +345,21 @@ async function hashPassword(password) {
   return { salt, hash: derived.toString('hex'), alg: 'scrypt-32768-pepper' };
 }
 
-async function verifyPassword(password, salt, hash) {
-  const derived = await scryptAsync(await stretch(password), salt, SCRYPT_KEYLEN, SCRYPT_OPTIONS);
+/** 校验口令，同时返回命中的 pepper 序号（0=当前，>0=轮换前旧 pepper 需重哈希）。 */
+async function verifyPasswordDetail(password, salt, hash) {
   const stored = Buffer.from(String(hash || ''), 'hex');
-  // 长度不等时 timingSafeEqual 会抛错，先比长度
-  if (stored.length !== derived.length) return false;
-  return timingSafeEqual(stored, derived);
+  const peppers = await loadPepperCandidates();
+  for (let index = 0; index < peppers.length; index += 1) {
+    const derived = await scryptAsync(await stretchWith(password, peppers[index]), salt, SCRYPT_KEYLEN, SCRYPT_OPTIONS);
+    if (derived.length === stored.length && timingSafeEqual(stored, derived)) {
+      return { ok: true, index };
+    }
+  }
+  return { ok: false, index: -1 };
+}
+
+async function verifyPassword(password, salt, hash) {
+  return (await verifyPasswordDetail(password, salt, hash)).ok;
 }
 
 /* ---------------- 用户 ---------------- */
@@ -368,6 +397,8 @@ function publicUser(u) {
      */
     nickname: u.nickname || u.username,
     role: u.role,
+    /** 是否已开启 TOTP 双因子（仅超级管理员可用） */
+    totpEnabled: !!u.totp?.enabled,
     /*
      * 超级管理员。
      *
@@ -749,7 +780,7 @@ async function clearSessionsFor(uid) {
   } catch { /* 清会话失败不阻断锁定流程 */ }
 }
 
-export async function login({ username, password, newPassword, ip = '', ua = '', remember = false, challengeToken = '', challengeAnswer = '', headers = {}, signals = null, trustProxy = false }) {
+export async function login({ username, password, newPassword, ip = '', ua = '', remember = false, challengeToken = '', challengeAnswer = '', headers = {}, signals = null, trustProxy = false, totpCode = '', recoveryCode = '' }) {
   const name = String(username || '').trim();
   const pass = String(password || '');
   const key = String(ip || 'unknown') + '|' + name.toLowerCase();
@@ -781,7 +812,9 @@ export async function login({ username, password, newPassword, ip = '', ua = '',
   // 用户不存在时也走一次完整的哈希计算，避免用响应时间判断账号是否存在
   const salt = user ? user.salt : randomBytes(SALT_BYTES).toString('hex');
   const hash = user ? user.hash : '00'.repeat(SCRYPT_KEYLEN);
-  const ok = await verifyPassword(pass, salt, hash);
+  const passwordCheck = await verifyPasswordDetail(pass, salt, hash);
+  const ok = passwordCheck.ok;
+  const usedOldPepper = passwordCheck.index > 0;
 
   if (!user || !ok || (user.passwordResetByAdmin && !(user.passwordResetExpires > Date.now()))) {
     recordFail(key);
@@ -871,7 +904,41 @@ export async function login({ username, password, newPassword, ip = '', ua = '',
       || (current.passwordResetByAdmin && !(current.passwordResetExpires > Date.now()))) {
       throw Object.assign(new Error('用户名或密码不正确'), { status: 401 });
     }
-    if (credentials) applyPassword(current, credentials);
+    /*
+     * 超级管理员 TOTP 双因子：密码通过后再校验 6 位动态码或一次性恢复码。
+     * 恢复码使用后立即从列表移除，登录成功响应不返回恢复码明文。
+     */
+    if (isSuperRaw(current) && current.totp?.enabled) {
+      const secret = openText(current.totp.secret || '');
+      const codeOk = verifyTotp(secret, totpCode);
+      let recoveryOk = false;
+      if (!codeOk && normalizeRecoveryCode(recoveryCode)) {
+        const hashWant = hashRecoveryCode(recoveryCode);
+        const list = Array.isArray(current.totp.recovery) ? current.totp.recovery : [];
+        const index = list.indexOf(hashWant);
+        if (index >= 0) {
+          recoveryOk = true;
+          list.splice(index, 1);
+          current.totp.recovery = list;
+        }
+      }
+      if (!codeOk && !recoveryOk) {
+        const provided = normalizeTotpCode(totpCode) || normalizeRecoveryCode(recoveryCode);
+        throw Object.assign(
+          new Error(provided ? '两步验证码不正确或已失效' : '该账号已开启两步验证，请输入验证码或恢复码'),
+          { status: 428, code: 'TOTP_REQUIRED' },
+        );
+      }
+    }
+    if (credentials) {
+      applyPassword(current, credentials);
+    } else if (usedOldPepper) {
+      /* pepper 轮换平滑迁移：旧 pepper 校验通过后，顺手用当前 pepper 重哈希（不改动会话/密码修改时间） */
+      const refreshed = await hashPassword(pass);
+      current.salt = refreshed.salt;
+      current.hash = refreshed.hash;
+      current.alg = refreshed.alg;
+    }
     current.lastLoginAt = Date.now();
     const issued = await issueToken(current, device, remember ? REMEMBER_TTL_MS : SESSION_TTL_MS);
     await saveUsers(latest);
@@ -1253,6 +1320,101 @@ export async function verifyUserPassword(userId, password) {
   const user = list.find(u => u.id === userId);
   if (!user || !user.salt || !user.hash) return false;
   return verifyPassword(password, user.salt, user.hash);
+}
+
+/* ---------------- 超级管理员 TOTP 双因子 ---------------- */
+
+/**
+ * 查询当前账号 TOTP 状态（仅超级管理员可开启）。
+ */
+export async function getTotpStatus(userId) {
+  const list = await loadUsers();
+  const user = list.find(u => u.id === userId);
+  if (!user) throw Object.assign(new Error('用户不存在'), { status: 404 });
+  const superAdmin = isSuperRaw(user);
+  const totp = user.totp || {};
+  return {
+    superAdmin,
+    enabled: !!totp.enabled,
+    pending: !!totp.pending && !totp.enabled,
+    recoveryRemaining: Array.isArray(totp.recovery) ? totp.recovery.length : 0,
+    enabledAt: totp.enabledAt || 0,
+  };
+}
+
+/** 生成新的待绑定 TOTP 密钥（返回密钥与 otpauth 链接，供二维码/手动录入）。 */
+export async function beginTotpSetup(userId) {
+  return userWrites.run(async () => {
+    const list = structuredClone(await loadUsers());
+    const user = list.find(u => u.id === userId);
+    if (!user) throw Object.assign(new Error('用户不存在'), { status: 404 });
+    if (!isSuperRaw(user)) throw Object.assign(new Error('两步验证仅对超级管理员开放'), { status: 403 });
+    if (user.totp?.enabled) throw Object.assign(new Error('已开启两步验证，请先关闭后再重新绑定'), { status: 409 });
+    const secret = generateTotpSecret();
+    user.totp = { ...(user.totp || {}), pending: sealText(secret), pendingAt: Date.now() };
+    await saveUsers(list);
+    return {
+      secret,
+      uri: otpauthUri(secret, user.username),
+      issuer: 'Code Judge',
+      account: user.username,
+      digits: 6,
+      period: 30,
+    };
+  });
+}
+
+/** 用待绑定密钥验证一次动态码后正式启用，返回一次性恢复码明文（仅此一次）。 */
+export async function enableTotp(userId, code) {
+  return userWrites.run(async () => {
+    const list = structuredClone(await loadUsers());
+    const user = list.find(u => u.id === userId);
+    if (!user) throw Object.assign(new Error('用户不存在'), { status: 404 });
+    if (!isSuperRaw(user)) throw Object.assign(new Error('两步验证仅对超级管理员开放'), { status: 403 });
+    if (user.totp?.enabled) throw Object.assign(new Error('两步验证已开启'), { status: 409 });
+    const pending = user.totp?.pending ? openText(user.totp.pending) : '';
+    if (!pending) throw Object.assign(new Error('请先生成绑定密钥'), { status: 400 });
+    if (!verifyTotp(pending, code)) {
+      throw Object.assign(new Error('验证码不正确，请检查手机时间后重试'), { status: 400, code: 'TOTP_INVALID' });
+    }
+    const recoveryCodes = generateRecoveryCodes(8);
+    user.totp = {
+      enabled: true,
+      secret: sealText(pending),
+      recovery: recoveryCodes.map(hashRecoveryCode),
+      enabledAt: Date.now(),
+      updatedAt: Date.now(),
+    };
+    await saveUsers(list);
+    return { enabled: true, recoveryCodes, recoveryRemaining: recoveryCodes.length };
+  });
+}
+
+/** 关闭两步验证：必须提供当前动态码或一次性恢复码（允许超级管理员自助关闭）。 */
+export async function disableTotp(userId, { code = '', recoveryCode = '' } = {}) {
+  return userWrites.run(async () => {
+    const list = structuredClone(await loadUsers());
+    const user = list.find(u => u.id === userId);
+    if (!user) throw Object.assign(new Error('用户不存在'), { status: 404 });
+    if (!isSuperRaw(user)) throw Object.assign(new Error('两步验证仅对超级管理员开放'), { status: 403 });
+    if (!user.totp?.enabled) return { enabled: false };
+    const secret = openText(user.totp.secret || '');
+    let ok = verifyTotp(secret, code);
+    if (!ok && normalizeRecoveryCode(recoveryCode)) {
+      const h = hashRecoveryCode(recoveryCode);
+      const listCodes = Array.isArray(user.totp.recovery) ? user.totp.recovery : [];
+      const idx = listCodes.indexOf(h);
+      if (idx >= 0) {
+        ok = true;
+        listCodes.splice(idx, 1);
+        user.totp.recovery = listCodes;
+      }
+    }
+    if (!ok) throw Object.assign(new Error('验证码或恢复码不正确，无法关闭两步验证'), { status: 400, code: 'TOTP_INVALID' });
+    delete user.totp;
+    await saveUsers(list);
+    return { enabled: false };
+  });
 }
 
 export { SESSION_TTL_MS, REMEMBER_TTL_MS, MIN_PASSWORD };

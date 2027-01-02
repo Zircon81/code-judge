@@ -1085,9 +1085,10 @@ async function submitAuth(mode) {
       ? { token: pendingChallenge, answer: ($('authChallengeAnswer')?.value || '').trim() }
       : null;
     const signals = collectSecuritySignals();
+    const totp = ($('authTotpCode')?.value || '').trim();
     const result = mode === 'register'
       ? await api.register(username, password, nickname, remember, signals)
-      : await api.login(username, password, $('authResetField').hidden ? undefined : $('authNewPassword').value, remember, challenge, signals);
+      : await api.login(username, password, $('authResetField').hidden ? undefined : $('authNewPassword').value, remember, challenge, signals, totp);
 
     if (!result || !result.user) {
       throw new Error('服务端返回的内容里没有用户信息');
@@ -1096,6 +1097,8 @@ async function submitAuth(mode) {
     pendingChallenge = null;
     if ($('authChallengeField')) $('authChallengeField').hidden = true;
     if ($('authChallengeAnswer')) $('authChallengeAnswer').value = '';
+    if ($('authTotpField')) $('authTotpField').hidden = true;
+    if ($('authTotpCode')) $('authTotpCode').value = '';
 
     // 关键：先把界面切过去，再加载数据。
     // 之前是「等 boot() 全部跑完才算登录成功」，而 boot 里任何一步失败
@@ -1162,6 +1165,14 @@ async function submitAuth(mode) {
       step(err.message, 'warn');
       return;
     }
+    if (mode === 'login' && err?.data?.code === 'TOTP_REQUIRED') {
+      const field = $('authTotpField');
+      if (field) field.hidden = false;
+      const input = $('authTotpCode');
+      if (input) { if (err?.data?.error?.includes('不正确')) input.value = ''; input.focus(); }
+      step(err.message || '请输入两步验证码或恢复码', 'warn');
+      return;
+    }
     const prefix = mode === 'register' ? '注册失败：' : '登录失败：';
     step(prefix + (err && err.message || err), 'bad');
   } finally {
@@ -1185,6 +1196,8 @@ function bindAuth() {
     pendingChallenge = null;
     if ($('authChallengeField')) $('authChallengeField').hidden = true;
     if ($('authChallengeAnswer')) $('authChallengeAnswer').value = '';
+    if ($('authTotpField')) $('authTotpField').hidden = true;
+    if ($('authTotpCode')) $('authTotpCode').value = '';
     $('authResetField').hidden = true;
     $('authNewPassword').required = false;
     $('authNewPassword').value = '';
