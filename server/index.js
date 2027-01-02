@@ -23,6 +23,9 @@ import { startScheduler } from './exam-scheduler.js';
 import { recordAdminEvent } from './admin-events.js';
 import { internalId, questionCode } from '../public/js/question-codes.js';
 import { registerInstance } from './windows-instance.js';
+import { applySecurityHeaders } from './security-headers.js';
+import { checkRateLimit } from './rate-limit.js';
+import { redactText } from './redact.js';
 import { ensureCertificate, PFX_PASSPHRASE } from './cert.js';
 import { createDownloadHandler, startDownloadServer, resolveDownloadPort } from './client-download.js';
 import {networkIdentity,startDiscovery,startLocalDns} from './pwa-network.js';
@@ -39,7 +42,7 @@ import { getNote, listNotes, saveNote, initializeNotesStorage } from './notes.js
 import { listFavorites, toggleFavorite } from './favorites.js';
 import { buildLeaderboard } from './leaderboard.js';
 import {
-  BODY_LIMITS, DATA_DIR, HOST_IP, HTTPS, IS_LAN, JUDGE, PORT, RUNTIME, TRUST_PROXY, clientConfig,
+  BODY_LIMITS, DATA_DIR, HOST_IP, HTTPS, IS_LAN, JUDGE, PORT, RUNTIME, TLS, TRUST_PROXY, clientConfig,
 } from './config.js';
 
 /**
@@ -123,7 +126,7 @@ import {
 import { handleUpgrade, pushToUser, broadcastQuotaChange, onlineCount, closeAll } from './ws.js';
 import {
   initSeal, publicKeyPem, establishSession, dropSession, sessionCount,
-  openRequest, sealResponse, hasSession,
+  openRequest, sealResponse, hasSession, sealStrict,
 } from './seal.js';
 import { initVault, vaultReady } from './vault.js';
 import { getPref as getNotifyPref, savePref as saveNotifyPref } from './notify-pref.js';
@@ -435,8 +438,23 @@ function parseBody(req) {
           if (outer && typeof outer === 'object' && outer.seal) {
             const opened = openRequest(req, outer);
             if (opened) return resolve(opened);
+            if (sealStrict()) {
+              return reject(Object.assign(new Error('加密信封校验失败，请刷新页面后重试'), { status: 400, code: 'SEAL_INVALID' }));
+            }
           }
-        } catch { /* 不是 JSON 或没有信封，按下面的普通路径走 */ }
+        } catch (err) {
+          if (err?.code === 'SEAL_INVALID') return reject(err);
+          /* 不是 JSON 或没有信封，按下面的普通路径走 */
+        }
+      }
+      /*
+       * 严格信封模式：/api 下带请求体的业务接口必须使用握手后的会话信封，
+       * 明文请求直接拒绝（引导端点、SSE 流与离线同步通道例外）。
+       */
+      const strictPath = String(req.url || '').split('?')[0];
+      if (sealStrict() && raw && !(strictPath.startsWith('/api/crypto/')
+        || ['/api/chat-stream', '/api/tutor', '/api/offline-sync'].includes(strictPath))) {
+        return reject(Object.assign(new Error('当前要求使用加密通道提交请求，请刷新页面后重试'), { status: 400, code: 'SEAL_REQUIRED' }));
       }
       try { resolve(JSON.parse(raw)); }
       catch { reject(Object.assign(new Error('请求体不是合法 JSON'), { status: 400 })); }
@@ -897,12 +915,28 @@ async function onRequest(req, res) {
    * 每个请求一个 res 对象，挂在这儿不会串。
    */
   res.__sealReq = req;
+  /* 统一安全响应头：静态页、API 与错误响应都会带上（含 CSP / HSTS / 防嗅探）。 */
+  applySecurityHeaders(req, res, { https: HTTPS });
 
   let url;
   try {
     url = new URL(req.url || '/', 'http://localhost');
   } catch {
     url = new URL('/', 'http://localhost');
+  }
+
+  /* 全局限流：按 IP + 接口分组（握手 / 登录 / 普通 API），超限返回 429。 */
+  if (url.pathname.startsWith('/api/')) {
+    const rl = checkRateLimit(clientIp(req), url.pathname);
+    if (!rl.allowed) {
+      res.setHeader('Retry-After', String(Math.max(1, Math.ceil(rl.retryAfterMs / 1000))));
+      sendJson(res, 429, {
+        error: '请求过于频繁，请稍后再试',
+        code: 'RATE_LIMITED',
+        retryAfterMs: rl.retryAfterMs,
+      });
+      return;
+    }
   }
 
   /*
@@ -959,6 +993,22 @@ async function onRequest(req, res) {
     if (!res.headersSent) {
       sendJson(res, 503, { error: '正在恢复数据，请几秒后重试', retryAfterMs: 3000 });
     }
+    return;
+  }
+
+  /* 严格信封豁免：引导端点、SSE 流式响应（不属于 JSON 信封语义）与离线同步批量通道 */
+  const sealStrictExempt = pathname => pathname.startsWith('/api/crypto/')
+    || ['/api/chat-stream', '/api/tutor', '/api/offline-sync'].includes(pathname);
+
+  /*
+   * 严格信封模式：带请求体的 /api 写请求必须在入口就携带握手会话标识
+   * （由 parseBody 再做逐请求的 AAD/nonce/时间戳校验）。
+   * 放在路由之前，避免像登出这类不读请求体的接口绕过检查直接执行。
+   */
+  const hasRequestBody = Number(req.headers['content-length'] || 0) > 0 || !!req.headers['transfer-encoding'];
+  if (sealStrict() && mutating && hasRequestBody && url.pathname.startsWith('/api/')
+    && !sealStrictExempt(url.pathname) && !req.headers['x-seal-id']) {
+    sendJson(res, 400, { error: '当前要求使用加密通道提交请求，请刷新页面后重试', code: 'SEAL_REQUIRED' });
     return;
   }
 
@@ -1026,12 +1076,13 @@ async function onRequest(req, res) {
   } catch (err) {
     if (res.destroyed) return;
     const status = err.status || 500;
-    if (status >= 500) console.error('[error]', err);
+    if (status >= 500) console.error('[error]', redactText(String(err.stack || err.message || err)));
     if (!res.headersSent) {
       sendJson(res, status, {
         error: status === 500 ? '服务器内部错误' : err.message,
-        ...(['PASSWORD_RESET_REQUIRED', 'JUDGE_QUEUE_TIMEOUT', 'ADMIN_CONFIRM_REQUIRED', 'ADMIN_CONFIRM_INVALID', 'ADMIN_FORBIDDEN', 'CONFLICT'].includes(err.code)
+        ...(['PASSWORD_RESET_REQUIRED', 'JUDGE_QUEUE_TIMEOUT', 'ADMIN_CONFIRM_REQUIRED', 'ADMIN_CONFIRM_INVALID', 'ADMIN_CONFIRM_LOCKED', 'ADMIN_FORBIDDEN', 'CONFLICT', 'SEAL_REQUIRED', 'SEAL_INVALID', 'RATE_LIMITED'].includes(err.code)
           ? { code: err.code } : {}),
+        ...(err.retryAfterMs ? { retryAfterMs: err.retryAfterMs } : {}),
         ...(err.danger ? { danger: err.danger } : {}),
       });
     } else res.end();
@@ -1082,7 +1133,16 @@ if (USE_HTTPS) {
     console.error('');
     process.exit(1);
   }
-  server = https.createServer({ pfx: certInfo.pfx, passphrase: PFX_PASSPHRASE }, onRequest);
+  server = https.createServer({
+    pfx: certInfo.pfx,
+    passphrase: PFX_PASSPHRASE,
+    /* TLS 参数显式加固：最低 1.2、仅 AEAD 套件、优先服务端顺序、限制曲线。 */
+    minVersion: TLS.minVersion,
+    maxVersion: TLS.maxVersion,
+    ciphers: TLS.ciphers,
+    honorCipherOrder: true,
+    ecdhCurve: 'X25519:P-256:P-384',
+  }, onRequest);
 } else {
   server = http.createServer(onRequest);
 }
@@ -1120,13 +1180,18 @@ server.on('upgrade', (req, socket) => {
  * 那时还没有密钥对的话客户端会拿到空公钥。
  */
 await initSeal().catch(err => {
-  console.error('  [加密] 密钥对初始化失败，将退回明文传输：' + err.message);
+  console.error('  [加密] 信封密钥对初始化失败，拒绝以不安全的明文模式启动：' + err.message);
+  process.exit(1);
 });
 
-/* 静态存储的密钥（加密磁盘上的源码）。失败时按明文读写，不阻断服务。 */
-await initVault().catch(err => {
-  console.error('  [加密] 存储密钥初始化失败，源码将以明文落盘：' + err.message);
+/* 静态存储密钥（加密磁盘上的源码与派生签名/备份密钥）。严格模式下失败即拒绝启动。 */
+const vaultState = await initVault().catch(err => {
+  console.error('  [加密] 存储密钥初始化失败（拒绝降级为明文）：' + err.message);
+  process.exit(1);
 });
+if (!vaultState?.ready) {
+  console.error('  [加密] 存储密钥不可用，当前为明文降级运行（PYEXAM_VAULT_STRICT=0 显式开启）');
+}
 try {
   notesFormat=await initializeNotesStorage();
 } catch(error) {

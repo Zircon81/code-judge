@@ -34,15 +34,29 @@ export function createSystemRoutes($ctx) {
     // 前端用隔离方式区分容器、作业对象与 Python 进程内沙箱。
     const iso = await isolationInfo();
 
-    return sendJson(res, 200, {
+    /*
+     * 健康检查公开面最小化：只保留登录页/编辑器启动判断所必需的
+     * 「是否可用 Python、客户端限制、隔离方式标签」。
+     * 版本号、解释器路径、题目数量等指纹信息仅对已登录管理员返回，
+     * 避免未认证访问者借此枚举服务器环境。
+     */
+    const base = {
       ok: true,
+      python: py ? true : null,
       limits: limitSummary(),
-      python: py ? py.version : null,
-      pythonCmd: py ? py.cmd : null,
-      questions: (await loadQuestions()).length,
-      node: process.version,
-      isolation: iso,
-    });
+      isolation: { kind: iso.kind, label: iso.label },
+    };
+    if (req.user?.role === 'admin') {
+      return sendJson(res, 200, {
+        ...base,
+        pythonVersion: py ? py.version : null,
+        pythonCmd: py ? py.cmd : null,
+        questions: (await loadQuestions()).length,
+        node: process.version,
+        isolation: iso,
+      });
+    }
+    return sendJson(res, 200, base);
   }
 
 

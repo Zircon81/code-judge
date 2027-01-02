@@ -31,8 +31,14 @@ import { DATA_DIR } from './config.js';
 
 const MANIFEST_FILE = path.join(DATA_DIR, 'manifest.json');
 
-/** 被跟踪的文件（相对 data 目录）。 */
-const TRACKED = ['questions.json'];
+/**
+ * 被跟踪的文件（相对 data 目录）。
+ *
+ * questions.json 与 solutions.json 都是低频变更、防篡改价值最高的基准数据：
+ * 前者决定判题，后者是参考答案。写入点各自同步刷新清单（store.writeQuestions /
+ * store.saveSolution / deleteSolution），否则正常改动会被误报为篡改。
+ */
+const TRACKED = ['questions.json', 'solutions.json'];
 
 /** 签名用的 scope，和审计链的子密钥隔离。 */
 const SCOPE = 'integrity';
@@ -117,9 +123,12 @@ export async function checkIntegrity() {
   const files = [];
   let sigValid = true;
 
-  /* 有密钥才验签名；vault 降级时签名本来就不存在，不误报 */
-  if (manifest.sig && deriveMacKey(SCOPE)) {
-    sigValid = sign(manifest.files) === manifest.sig;
+  /*
+   * 有密钥时签名必须存在且匹配：清单被替换成一份不带 sig 的假清单，
+   * 同样属于篡改，不能因为 sig 字段为空就跳过校验。
+   */
+  if (deriveMacKey(SCOPE)) {
+    sigValid = !!manifest.sig && sign(manifest.files) === manifest.sig;
   }
 
   for (const name of TRACKED) {
@@ -131,7 +140,8 @@ export async function checkIntegrity() {
       current = createHash('sha256').update(await readFile(full)).digest('hex');
     } catch { current = ''; }
 
-    const status = !current ? 'missing'
+    const status = !current
+      ? (rec.sha256 ? 'missing' : 'absent')
       : current === rec.sha256 ? 'ok'
         : 'changed';
 

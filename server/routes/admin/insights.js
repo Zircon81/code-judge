@@ -55,6 +55,20 @@ export function createAdminInsightsRoutes($ctx) {
       if (!file) return sendJson(res, 400, { error: '备份文件名不合法' });
       try {
         const buf = await readFile(file);
+        /*
+         * 自动备份静态落盘为加密容器；后台下载默认还原为明文快照（便于校验/恢复工具使用，
+         * 传输仍受 HTTPS 与信封加密保护）。加 ?raw=1 可下载原始密文容器。
+         */
+        if (url.searchParams.get('raw') !== '1') {
+          try {
+            const parsed = JSON.parse(buf.toString('utf8'));
+            if (parsed?._meta?.format === 'code-judge-backup-enc-v1') {
+              const { unwrapSnapshot } = await import('../../backup.js');
+              const plain = JSON.stringify(unwrapSnapshot(parsed), null, 2);
+              return sendDownload(res, name, Buffer.from(plain, 'utf8'), 'application/json; charset=utf-8');
+            }
+          } catch { /* 非加密容器或解密失败：按原始内容返回，由调用方处理 */ }
+        }
         return sendDownload(res, name, buf, 'application/json; charset=utf-8');
       } catch {
         return sendJson(res, 404, { error: '备份文件不存在' });

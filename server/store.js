@@ -1307,7 +1307,15 @@ export async function saveSolution(id, { code, complexity, idea } = {}, language
 
   all[id] = byLang;
   await writeFile(SOLUTIONS_FILE, JSON.stringify(all, null, 2), 'utf8');
+  refreshIntegrity();
   return byLang[lang];
+}
+
+/** 参考解写盘后刷新完整性清单（动态 import 避免模块初始化循环依赖）。 */
+function refreshIntegrity() {
+  import('./integrity.js')
+    .then(m => m.updateManifest().catch(() => null))
+    .catch(() => null);
 }
 
 /** 删除某道题某个语言的参考答案。 */
@@ -1322,6 +1330,7 @@ export async function deleteSolution(id, language) {
   else delete all[id];
 
   await writeFile(SOLUTIONS_FILE, JSON.stringify(all, null, 2), 'utf8');
+  refreshIntegrity();
   return true;
 }
 

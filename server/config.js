@@ -156,6 +156,67 @@ export const SEAL = Object.freeze({
   sessionTtlMs: envInt('PYEXAM_SEAL_SESSION_TTL_MS', 4 * HOUR, { min: MINUTE }),
   maxSessions: envInt('PYEXAM_SEAL_MAX_SESSIONS', 2000, { min: 1, max: 1000000 }),
   replayWindowMs: envInt('PYEXAM_SEAL_REPLAY_WINDOW_MS', 5 * MINUTE, { min: SECOND }),
+  /** 严格模式：写请求必须带有效信封（含 AAD、时间戳、随机 nonce），禁止明文降级。 */
+  strict: envBool('PYEXAM_SEAL_STRICT', false),
+  /** 已用 nonce 的去重保留时长，应不小于重放窗口。 */
+  nonceTtlMs: envInt('PYEXAM_SEAL_NONCE_TTL_MS', 10 * MINUTE, { min: MINUTE }),
+});
+
+/* ---------------- 安全响应头、限流与 TLS ---------------- */
+
+const DEFAULT_CSP = "default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; "
+  + "form-action 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval' blob:; "
+  + "worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; "
+  + "font-src 'self' data:; media-src 'self' blob: data:; connect-src 'self' ws: wss: blob: data:; "
+  + "frame-src 'self' blob:";
+
+export const SECURITY_HEADERS = Object.freeze({
+  enabled: envBool('PYEXAM_SECURITY_HEADERS', true),
+  /** enforce：直接阻断不合规资源；report-only：只上报不拦截；off：不下发 CSP。 */
+  cspMode: envEnum('PYEXAM_CSP_MODE', 'enforce', ['enforce', 'report-only', 'off']),
+  csp: envString('PYEXAM_CSP', DEFAULT_CSP),
+  hstsMaxAge: envInt('PYEXAM_HSTS_MAX_AGE', 15552000, { min: 0, max: 63072000 }),
+});
+
+export const RATE_LIMIT = Object.freeze({
+  enabled: envBool('PYEXAM_RATE_LIMIT_ENABLED', true),
+  windowMs: envInt('PYEXAM_RATE_LIMIT_WINDOW_MS', MINUTE, { min: SECOND, max: HOUR }),
+  /** 普通 API 每 IP 每窗口上限；登录/注册接口与握手接口单独收紧。 */
+  apiMax: envInt('PYEXAM_RATE_LIMIT_API_MAX', 3000, { min: 10, max: 1000000 }),
+  authMax: envInt('PYEXAM_RATE_LIMIT_AUTH_MAX', 120, { min: 5, max: 100000 }),
+  handshakeMax: envInt('PYEXAM_RATE_LIMIT_HANDSHAKE_MAX', 120, { min: 5, max: 100000 }),
+  maxEntries: envInt('PYEXAM_RATE_LIMIT_MAX_ENTRIES', 20000, { min: 100, max: 2000000 }),
+});
+
+export const ADMIN_GUARD = Object.freeze({
+  /** 危险操作的管理员密码二次确认：连续输错次数上限与锁定时间。 */
+  passwordMaxFails: envInt('PYEXAM_ADMIN_CONFIRM_MAX_FAILS', 5, { min: 1, max: 100 }),
+  passwordLockMs: envInt('PYEXAM_ADMIN_CONFIRM_LOCK_MS', 15 * MINUTE, { min: SECOND, max: DAY }),
+});
+
+export const TLS = Object.freeze({
+  minVersion: envEnum('PYEXAM_TLS_MIN_VERSION', 'TLSv1.2', ['TLSv1.2', 'TLSv1.3']),
+  maxVersion: envEnum('PYEXAM_TLS_MAX_VERSION', 'TLSv1.3', ['TLSv1.2', 'TLSv1.3']),
+  ciphers: envString(
+    'PYEXAM_TLS_CIPHERS',
+    'TLS_AES_256_GCM_SHA384:TLS_CHACHA20_POLY1305_SHA256:TLS_AES_128_GCM_SHA256:'
+    + 'ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES256-GCM-SHA384:'
+    + 'ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256',
+  ),
+});
+
+export const VAULT = Object.freeze({
+  /** 严格模式：密钥缺失/损坏/写入失败时拒绝启动，不再静默降级明文。 */
+  strict: envBool('PYEXAM_VAULT_STRICT', true),
+  /** 显式允许在缺失 pepper 时重建（会令所有既有密码失效，仅限运维知情操作）。 */
+  allowPepperReset: envBool('PYEXAM_ALLOW_PEPPER_RESET', false),
+});
+
+export const BACKUP = Object.freeze({
+  /** 自动备份落盘加密（密钥由 vault 主密钥派生，丢失 vault.key 将无法恢复）。 */
+  encryptAuto: envBool('PYEXAM_BACKUP_ENCRYPT', true),
+  /** 后台导出下载默认是否加密（?encrypted=1 可单独开启）。 */
+  encryptDownload: envBool('PYEXAM_BACKUP_ENCRYPT_DOWNLOAD', false),
 });
 
 export const RECOVERY = Object.freeze({

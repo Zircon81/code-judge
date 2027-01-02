@@ -19,7 +19,8 @@ const scryptAsync = promisify(scrypt);
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 /** 与 store.js 一致：测试用 PYEXAM_DATA_DIR 指向临时目录，避免误删真实账号。 */
-import { AUTH, DATA_DIR, envString } from './config.js';
+import { AUTH, DATA_DIR, envString, VAULT } from './config.js';
+import { restrictKeyFile } from './vault.js';
 import { ASSIGNABLE_ROLES } from './admin-permissions.js';
 const USERS_FILE = path.join(DATA_DIR, 'users.json');
 const SECRET_FILE = path.join(DATA_DIR, 'session.key');
@@ -232,34 +233,80 @@ async function writeJson(file, value) {
   }
 }
 
-/** 会话密钥：首次启动生成并落盘，之后一直复用。 */
+/**
+ * 会话密钥：首次启动生成并落盘，之后一直复用。
+ * 严格模式下文件损坏或写入失败直接抛错，避免进程内临时密钥导致重启后全部会话/令牌不可验。
+ */
 async function getSecret() {
   if (secretCache) return secretCache;
   try {
-    secretCache = await readFile(SECRET_FILE, 'utf8');
-  } catch {
-    secretCache = randomBytes(32).toString('hex');
+    const text = (await readFile(SECRET_FILE, 'utf8')).trim();
+    if (!/^[0-9a-fA-F]{64}$/.test(text)) {
+      if (VAULT.strict) throw new Error('session.key 格式无效，拒绝继续使用不安全的签名密钥');
+    } else {
+      secretCache = text;
+      await restrictKeyFile(SECRET_FILE);
+      return secretCache;
+    }
+  } catch (err) {
+    if (err.code !== 'ENOENT' && VAULT.strict) throw err;
+  }
+  secretCache = randomBytes(32).toString('hex');
+  try {
     await mkdir(DATA_DIR, { recursive: true });
-    await writeFile(SECRET_FILE, secretCache, 'utf8');
+    await writeFile(SECRET_FILE, secretCache, { encoding: 'utf8', mode: 0o600 });
+    await restrictKeyFile(SECRET_FILE);
+  } catch (err) {
+    if (VAULT.strict) throw new Error('无法写入 session.key：' + err.message);
   }
   return secretCache;
 }
 
 /* ---------------- 密码 ---------------- */
 
-/** pepper：与 users.json 分开存放的服务端密钥，首次启动生成。 */
+/**
+ * pepper：与 users.json 分开存放的服务端密钥，首次启动生成。
+ *
+ * 失败闭合（fail-closed）：文件存在但损坏、或已有账号却缺失 pepper 时拒绝
+ * 静默生成新值 —— 新 pepper 会让所有既有口令校验失败，而旧的离线暴力破解
+ * 保护也随之失效。确需重置必须显式设置 PYEXAM_ALLOW_PEPPER_RESET=1。
+ */
 async function getPepper() {
   if (pepperCache) return pepperCache;
+  let problem = '';
   try {
-    pepperCache = (await readFile(PEPPER_FILE, 'utf8')).trim();
-  } catch {
-    pepperCache = randomBytes(32).toString('hex');
+    const text = (await readFile(PEPPER_FILE, 'utf8')).trim();
+    if (/^[0-9a-fA-F]{64}$/.test(text)) {
+      pepperCache = text;
+      await restrictKeyFile(PEPPER_FILE);
+      return pepperCache;
+    }
+    problem = 'pepper.key 格式无效';
+  } catch (err) {
+    if (err.code !== 'ENOENT') problem = '无法读取 pepper.key：' + err.message;
   }
-  if (!pepperCache) pepperCache = randomBytes(32).toString('hex');
+
+  if (problem) {
+    if (VAULT.strict) throw new Error(problem + '，拒绝重建（避免既有账号口令全部失效）');
+  } else {
+    let hasAccounts = false;
+    try {
+      const raw = JSON.parse(await readFile(USERS_FILE, 'utf8'));
+      hasAccounts = Array.isArray(raw) && raw.some(u => u?.password?.hash || u?.hash);
+    } catch { hasAccounts = false; }
+    if (hasAccounts && !VAULT.allowPepperReset) {
+      throw new Error('pepper.key 缺失但已有账号口令依赖它，拒绝重建（确需重置请设置 PYEXAM_ALLOW_PEPPER_RESET=1）');
+    }
+  }
+
+  pepperCache = randomBytes(32).toString('hex');
   try {
     await mkdir(DATA_DIR, { recursive: true });
-    await writeFile(PEPPER_FILE, pepperCache, 'utf8');
-  } catch { /* 只读环境：本次进程内仍然可用 */ }
+    await writeFile(PEPPER_FILE, pepperCache, { encoding: 'utf8', mode: 0o600 });
+    await restrictKeyFile(PEPPER_FILE);
+  } catch (err) {
+    if (VAULT.strict) throw new Error('无法写入 pepper.key：' + err.message);
+  }
   return pepperCache;
 }
 

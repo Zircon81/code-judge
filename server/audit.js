@@ -18,6 +18,7 @@ import { fileURLToPath } from 'node:url';
 import { createGate } from './gate.js';
 import { chainHash } from './seal.js';
 import { mine, verifyPow, POW_BITS } from './pow.js';
+import { redactText } from './redact.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.join(__dirname, '..');
@@ -100,8 +101,8 @@ export async function record({
     actorId: String(actor.id || ''),
     actorName: String(actor.name || ''),
     action,
-    target: String(target || '').slice(0, 120),
-    detail: String(detail || '').slice(0, MAX_DETAIL),
+    target: redactText(String(target || '')).slice(0, 120),
+    detail: redactText(String(detail || '')).slice(0, MAX_DETAIL),
     ok: ok !== false,
     ip: String(ip || '').slice(0, 60),
   };

@@ -2,7 +2,8 @@
  * 由 server/index.js 的 handleApi 按领域拆分而来。
  * 路由匹配顺序、错误文案、状态码与响应封装保持与拆分前一致；共享依赖经 $ctx 注入。
  */
-import { DATA_DIR } from '../../config.js';
+import { BACKUP, DATA_DIR } from '../../config.js';
+import { encryptSnapshot } from '../../backup.js';
 import { requireDanger } from '../../admin-guard.js';
 
 export function createAdminSystemRoutes($ctx) {
@@ -213,6 +214,10 @@ export function createAdminSystemRoutes($ctx) {
         `${Object.keys(snapshot.files).length} 个文件`,
         mode === 'full' ? '整站快照' : '日常导出');
 
+      /* ?encrypted=1 或配置强制时整包加密导出（vault 密钥派生）；解密恢复对两种格式都透明 */
+      const encrypted = url.searchParams.get('encrypted') === '1' || BACKUP.encryptDownload;
+      const exported = encrypted ? encryptSnapshot(snapshot) : snapshot;
+
       /*
        * 文件名规则：pyexam-<种类>-<yyyymmdd>-<HHmm>.json
        *
@@ -232,12 +237,12 @@ export function createAdminSystemRoutes($ctx) {
       const p2 = n => String(n).padStart(2, '0');
       const stamp = `${d.getFullYear()}${p2(d.getMonth() + 1)}${p2(d.getDate())}`
         + `-${p2(d.getHours())}${p2(d.getMinutes())}`;
-      const name = mode === 'full'
-        ? `code-judge-snapshot-${stamp}.json`
-        : `code-judge-daily-${stamp}.json`;
+      const name = (mode === 'full'
+        ? `code-judge-snapshot-${stamp}`
+        : `code-judge-daily-${stamp}`) + (encrypted ? '-enc' : '') + '.json';
 
       return sendDownload(res, name,
-        Buffer.from(JSON.stringify(snapshot, null, 2), 'utf8'),
+        Buffer.from(JSON.stringify(exported, null, 2), 'utf8'),
         'application/json; charset=utf-8');
     }
 

@@ -18,13 +18,19 @@
 import {
   readFile, writeFile, mkdir, rename, readdir, stat, copyFile, rm,
 } from 'node:fs/promises';
-import { createHash } from 'node:crypto';
+import {
+  createHash, createHmac, createCipheriv, createDecipheriv, randomBytes, timingSafeEqual,
+} from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { exportNotesSealed } from './notes.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-import { DATA_DIR } from './config.js';
+import { BACKUP, DATA_DIR } from './config.js';
+import { deriveKey } from './vault.js';
+
+/** 备份加密容器格式标识（静态备份加密：AES-256-GCM，密钥由 vault 主密钥 HKDF 派生）。 */
+export const ENCRYPTED_FORMAT = 'code-judge-backup-enc-v1';
 
 /**
  * 格式标识。
@@ -138,6 +144,92 @@ function sha256(buf) {
   return createHash('sha256').update(buf).digest('hex');
 }
 
+/* ---------------- 备份签名与静态加密 ---------------- */
+
+/** 签名覆盖的规范内容：格式、模式、导出时间、逐文件校验和与密钥指纹。 */
+function signPayload(meta = {}) {
+  const pairs = obj => Object.keys(obj || {}).sort().map(k => [k, obj[k]]);
+  return JSON.stringify({
+    format: meta.format || '',
+    mode: meta.mode || '',
+    exportedAt: meta.exportedAt || 0,
+    checksums: pairs(meta.checksums),
+    keyFingerprints: pairs(meta.keyFingerprints),
+  });
+}
+
+/** 用 vault 派生的备份签名密钥给快照加 HMAC-SHA256（幂等：重复调用会重算）。 */
+export function signSnapshot(snapshot) {
+  const key = deriveKey('backup-sig');
+  if (!key || !snapshot?._meta) return snapshot;
+  snapshot._meta.signature = {
+    alg: 'HMAC-SHA256',
+    scope: 'backup-sig',
+    value: createHmac('sha256', key).update(signPayload(snapshot._meta)).digest('hex'),
+  };
+  return snapshot;
+}
+
+/** 校验快照签名。返回值：true 通过 / false 不匹配 / null 无签名或缺少密钥。 */
+export function verifySnapshotSignature(snapshot) {
+  const sig = snapshot?._meta?.signature;
+  const key = deriveKey('backup-sig');
+  if (!sig?.value || !key) return null;
+  const expect = createHmac('sha256', key).update(signPayload(snapshot._meta)).digest('hex');
+  const a = Buffer.from(String(sig.value), 'hex');
+  const b = Buffer.from(expect, 'hex');
+  return a.length === b.length && timingSafeEqual(a, b);
+}
+
+/**
+ * 把快照整体加密成可落盘/传输的容器。
+ *
+ * 明文备份里包含全部用户数据、提交与考试答案，落到磁盘或云盘就等于裸奔。
+ * 这里用 AES-256-GCM 整包加密，密钥由 vault.key 经 HKDF 派生（scope 隔离），
+ * 丢失 vault.key 将无法解密 —— 与源码加密同一套密钥托管边界。
+ * 缺少 vault 密钥时原样返回（仅非严格降级模式）。
+ */
+export function encryptSnapshot(snapshot) {
+  const key = deriveKey('backup-enc');
+  if (!key) return snapshot;
+  const iv = randomBytes(12);
+  const cipher = createCipheriv('aes-256-gcm', key, iv);
+  cipher.setAAD(Buffer.from(ENCRYPTED_FORMAT));
+  const ct = Buffer.concat([cipher.update(Buffer.from(JSON.stringify(snapshot), 'utf8')), cipher.final()]);
+  const tag = cipher.getAuthTag();
+  return {
+    _meta: {
+      format: ENCRYPTED_FORMAT,
+      alg: 'AES-256-GCM',
+      kdf: 'HKDF-SHA256',
+      encryptedAt: Date.now(),
+      note: '整包加密的备份，恢复时需本机 data/vault.key 与备份时一致。',
+    },
+    sealed: {
+      iv: iv.toString('base64'),
+      ct: Buffer.concat([ct, tag]).toString('base64'),
+    },
+  };
+}
+
+/** 解开加密备份容器；传入普通快照则原样返回。密钥缺失/不匹配时抛错。 */
+export function unwrapSnapshot(value) {
+  if (!value || typeof value !== 'object') return value;
+  if (value._meta?.format !== ENCRYPTED_FORMAT) return value;
+  if (!value.sealed?.iv || !value.sealed?.ct) {
+    throw new Error('加密备份容器缺少密文字段');
+  }
+  const key = deriveKey('backup-enc');
+  if (!key) throw new Error('这是加密备份，需要与备份时一致的 vault.key 才能解开');
+  const raw = Buffer.from(String(value.sealed.ct), 'base64');
+  if (raw.length <= 16) throw new Error('加密备份密文长度异常');
+  const decipher = createDecipheriv('aes-256-gcm', key, Buffer.from(String(value.sealed.iv), 'base64'));
+  decipher.setAAD(Buffer.from(ENCRYPTED_FORMAT));
+  decipher.setAuthTag(raw.subarray(raw.length - 16));
+  const text = Buffer.concat([decipher.update(raw.subarray(0, raw.length - 16)), decipher.final()]).toString('utf8');
+  return JSON.parse(text);
+}
+
 /** 密钥指纹：sha256 前 16 位。足够判断是否为同一份密钥，又不泄露密钥本身。 */
 function fingerprint(buf) {
   return createHash('sha256').update(buf).digest('hex').slice(0, 16);
@@ -232,7 +324,7 @@ export async function buildSnapshot(mode = 'daily', deps = {}, opts = {}) {
     keyPresent[s.file] = !!fp;
   }
 
-  return {
+  return signSnapshot({
     _meta: {
       format,
       mode: full ? 'full' : 'daily',
@@ -265,7 +357,7 @@ export async function buildSnapshot(mode = 'daily', deps = {}, opts = {}) {
       base: base ? { exportedAt: base._meta?.exportedAt, format: base._meta?.format } : null,
     },
     files,
-  };
+  });
 }
 
 /**
@@ -281,7 +373,17 @@ export async function buildSnapshot(mode = 'daily', deps = {}, opts = {}) {
  * @param {object} snapshot
  * @returns {Promise<object>} 逐项检查结果
  */
-export async function verifySnapshot(snapshot) {
+export async function verifySnapshot(input) {
+  let snapshot = input;
+  try {
+    snapshot = unwrapSnapshot(input);
+  } catch (err) {
+    return {
+      ok: false, format: ENCRYPTED_FORMAT, formatOk: false, mode: 'encrypted', exportedAt: 0,
+      fileCount: 0, counts: {}, fileChecks: [], keyChecks: [], missing: [],
+      problems: [err.message], warnings: [], signature: { present: false, valid: false },
+    };
+  }
   const meta = snapshot?._meta || {};
   const files = snapshot?.files || {};
 
@@ -355,6 +457,17 @@ export async function verifySnapshot(snapshot) {
     keyChecks.push({ file: s.file, label: s.label, required: s.required, status, expected: expectFp, actual: actualFp });
   }
 
+  /* 4. 备份签名（HMAC-SHA256，防文件清单被改后重算校验和） */
+  const sigPresent = !!meta.signature?.value;
+  const sigCheck = sigPresent ? verifySnapshotSignature(snapshot) : null;
+  if (sigPresent && sigCheck === false) {
+    problems.push('备份签名无效：文件清单或校验和可能被改动，或签名密钥（vault.key）与备份不匹配');
+  } else if (!sigPresent) {
+    warnings.push('备份未携带 HMAC 签名（旧版或手工生成），已仅按文件 sha256 校验');
+  } else if (sigCheck === null) {
+    warnings.push('当前环境缺少 vault 密钥，无法验证备份签名');
+  }
+
   return {
     ok: problems.length === 0,
     format,
@@ -368,6 +481,7 @@ export async function verifySnapshot(snapshot) {
     missing,
     problems,
     warnings,
+    signature: { present: sigPresent, valid: sigCheck === true },
   };
 }
 
@@ -385,6 +499,9 @@ export async function verifySnapshot(snapshot) {
  * @returns {Promise<object>}
  */
 export async function restoreSnapshot(snapshot, opts = {}, base = null) {
+  try { snapshot = unwrapSnapshot(snapshot); } catch (err) {
+    return { ok: false, restored: false, problems: [err.message], reason: err.message };
+  }
   const report = await verifySnapshot(snapshot);
 
   if (!report.ok && !opts.force) {
@@ -483,6 +600,9 @@ export async function restoreSnapshot(snapshot, opts = {}, base = null) {
  * @returns {Promise<object>} 校验报告 + `{ restored, written, archiveDir }`
  */
 export async function restoreSnapshotOnline(snapshot, opts = {}) {
+  try { snapshot = unwrapSnapshot(snapshot); } catch (err) {
+    return { ok: false, restored: false, problems: [err.message], reason: err.message };
+  }
   const report = await verifySnapshot(snapshot);
 
   if (!report.ok && !opts.force) {

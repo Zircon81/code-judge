@@ -201,25 +201,39 @@ export function onlineCount() {
  */
 export async function handleUpgrade(req, socket, verify) {
   /*
-   * 校验 Origin 之外的凭据。
+   * 凭据来源：
+   *   1. Sec-WebSocket-Protocol: auth.<token> —— 浏览器 WebSocket 构造函数支持
+   *      子协议列表，令牌放在这里不会进入 URL / 访问日志（前端默认使用）；
+   *   2. query string —— 旧客户端兼容（浏览器不能给 WebSocket 加自定义头时
+   *      的历史做法），/ws 这条不记访问日志；
+   *   3. Cookie —— 同源握手自动携带，兼容旧页面。
    *
-   * token 走 query string 而不是 header —— 浏览器的 WebSocket
-   * 构造函数不支持自定义 header，这是唯一可行的位置。
-   * 代价是 token 可能进服务端访问日志，所以 /ws 这条不记日志。
+   * Origin 校验：浏览器发起的握手必须与 Host 同源，防止任意网站借用户
+   * 浏览器建立已登录的 WebSocket 连接（跨站 WebSocket 劫持）。
+   * 没有 Origin 头的非浏览器客户端（脚本/测试）按凭据本身校验。
    */
   let userId = '';
   let userRole = '';
+  let selectedProtocol = '';
   try {
-    const url = new URL(req.url, 'http://localhost');
+    const origin = String(req.headers.origin || '').trim();
+    if (origin) {
+      let originHost = '';
+      try { originHost = new URL(origin).host; } catch { originHost = ''; }
+      if (!originHost || originHost !== String(req.headers.host || '')) {
+        socket.write('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
+        socket.destroy();
+        return;
+      }
+    }
 
-    /*
-     * token 有两个来源：
-     *   · query string —— 前端显式传（浏览器不能给 WebSocket 加 header）
-     *   · Cookie —— 握手是同源请求，浏览器会自动带上
-     *
-     * 两个都试：只认 query 的话，走 cookie 登录的用户永远连不上；
-     * 只认 cookie 的话，某些跨域场景（前端在别的端口调试）会被挡。
-     */
+    const url = new URL(req.url, 'http://localhost');
+    const protocols = String(req.headers['sec-websocket-protocol'] || '')
+      .split(',').map(item => item.trim()).filter(Boolean);
+    const authProto = protocols.find(item => item.startsWith('auth.'));
+    const fromProtocol = authProto ? authProto.slice('auth.'.length) : '';
+    if (protocols.includes('codejudge')) selectedProtocol = 'codejudge';
+
     const fromQuery = url.searchParams.get('token') || '';
     const fromCookie = (() => {
       const raw = String(req.headers.cookie || '');
@@ -229,7 +243,7 @@ export async function handleUpgrade(req, socket, verify) {
     })();
 
     let user = null;
-    for (const t of [fromQuery, fromCookie]) {
+    for (const t of [fromProtocol, fromQuery, fromCookie]) {
       if (!t) continue;
       /* eslint-disable no-await-in-loop */
       user = await verify(t).catch(() => null);
@@ -260,6 +274,7 @@ export async function handleUpgrade(req, socket, verify) {
     'Upgrade: websocket',
     'Connection: Upgrade',
     `Sec-WebSocket-Accept: ${accept}`,
+    ...(selectedProtocol ? [`Sec-WebSocket-Protocol: ${selectedProtocol}`] : []),
     '', '',
   ].join('\r\n'));
 

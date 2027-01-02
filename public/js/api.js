@@ -336,9 +336,11 @@ async function request(pathname, { method = 'GET', body, headers, signal, timeou
     const sid = sealSessionId();
     let payload = hasBody && typeof body === 'object' ? JSON.stringify(body) : body;
 
+    /* AAD 与服务器同规则：方向 + 方法 + 实际请求路径（含前缀与查询串） + 会话 id */
+    const sealAad = kind => `${kind}:${String(method || 'GET').toUpperCase()}:${CONFIG.apiBase + pathname}:${sid}`;
     if (hasBody && sid && typeof body === 'object') {
       try {
-        const env = await sealBody(body);
+        const env = await sealBody(body, sealAad('req'));
         if (env) payload = JSON.stringify({ seal: env });
       } catch { /* 用上面那份明文 */ }
     }
@@ -391,7 +393,7 @@ async function request(pathname, { method = 'GET', body, headers, signal, timeou
       let envelope = null;
       try { envelope = text ? JSON.parse(text)?.sealed : null; } catch { envelope = null; }
 
-      const opened = envelope ? await unsealBody(envelope) : null;
+      const opened = envelope ? await unsealBody(envelope, sealAad('res')) : null;
       if (!opened) {
         throw Object.assign(new Error('响应解密失败，请刷新页面'), { status: 0, data: null });
       }

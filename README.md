@@ -44,7 +44,7 @@ Code Judge 采用「浏览器前端 + Node.js 服务端 + 本地存储」的单�
 | 考试 | 限时考试、考试模板、定时发布与定时收卷、成绩统计、考后报告与重判 |
 | 监考 | 全屏与切屏检测、在线状态心跳、多端同时进入检测、实时界面投屏、设备高精度定位与多校区多形状地理边界（按定位误差保守判定，超距警告 / 自动交卷）、多端异地检测、代码相似度与异常复核 |
 | 管理后台 | 概览、数据大屏、事件中心、排行榜、提交检索、考试管理、异常复核、定时任务、题库与质量分析、用户、班级、安全中心、审计、水印反查、系统状态 |
-| 安全 | 信封加密、存储加密、审计哈希链、工作量证明、提交签名、完整性校验、权限分级与危险操作二次确认 |
+| 安全 | 信封加密（AAD + nonce + 严格模式）、安全响应头与 CSP、全局限流、存储加密、审计哈希链（脱敏）、工作量证明、提交签名、完整性校验、密钥严格模式、备份签名与加密、权限分级与危险操作二次确认（密码校验限速） |
 | AI 助教 | 多轮对话、流式响应、深度思考、联网检索、附件摘要、OCR 与语音识别、知识库问答、AI 学情分析 |
 | 离线建筑库 | 全国 OSM 建筑轮廓离线索引（z=12 gzip 瓦片、GCJ-02、LRU 缓存）与离线区县对应表（34 省 / 392 市 / 3641 区县），建筑物边界自动标记优先本地命中，无需网络与 Key |
 | 离线工作台 | 代码草稿、速查手册、离线自测、记忆卡与账号云同步 |
@@ -469,6 +469,13 @@ stop.bat --all               停止所有匹配实例（需确认）
 | `PYEXAM_CHALLENGE_SCORE` / `PYEXAM_LOCK_SCORE` | `45` / `75` | 中风险挑战阈值与高风险锁定阈值 |
 | `PYEXAM_CHALLENGE_TTL_MS` / `PYEXAM_CHALLENGE_MAX_TRIES` | `180000` / `5` | 安全验证有效期与最大尝试次数 |
 | `PYEXAM_SEAL_SESSION_TTL_MS` / `PYEXAM_SEAL_MAX_SESSIONS` / `PYEXAM_SEAL_REPLAY_WINDOW_MS` | `14400000` / `2000` / `300000` | 信封会话有效期、最大会话数与防重放窗口（毫秒） |
+| `PYEXAM_SEAL_STRICT` / `PYEXAM_SEAL_NONCE_TTL_MS` | `0` / `600000` | 严格信封模式（写请求必须带 AAD + 时间戳 + 随机 nonce，拒绝明文降级）与 nonce 去重保留时长 |
+| `PYEXAM_SECURITY_HEADERS` / `PYEXAM_CSP_MODE` / `PYEXAM_HSTS_MAX_AGE` | `1` / `enforce` / `15552000` | 安全响应头总开关、CSP 模式（`enforce` / `report-only` / `off`）与 HSTS 有效期（秒） |
+| `PYEXAM_RATE_LIMIT_ENABLED` / `PYEXAM_RATE_LIMIT_WINDOW_MS` / `PYEXAM_RATE_LIMIT_API_MAX` / `PYEXAM_RATE_LIMIT_AUTH_MAX` / `PYEXAM_RATE_LIMIT_HANDSHAKE_MAX` | `1` / `60000` / `3000` / `120` / `120` | 全局限流：窗口、普通 API / 账号接口 / 握手接口每 IP 每窗口上限 |
+| `PYEXAM_ADMIN_CONFIRM_MAX_FAILS` / `PYEXAM_ADMIN_CONFIRM_LOCK_MS` | `5` / `900000` | 危险操作管理员密码连续输错上限与锁定时间 |
+| `PYEXAM_TLS_MIN_VERSION` / `PYEXAM_TLS_MAX_VERSION` / `PYEXAM_TLS_CIPHERS` | `TLSv1.2` / `TLSv1.3` / AEAD 套件列表 | 内置 HTTPS 服务的最低/最高 TLS 版本与套件顺序（服务端优先） |
+| `PYEXAM_VAULT_STRICT` / `PYEXAM_ALLOW_PEPPER_RESET` | `1` / `0` | 密钥严格模式（密钥损坏/无法写入时拒绝启动，不降级明文）与显式允许重建 pepper |
+| `PYEXAM_BACKUP_ENCRYPT` / `PYEXAM_BACKUP_ENCRYPT_DOWNLOAD` | `1` / `0` | 自动备份整包加密落盘（AES-256-GCM，vault 派生密钥）与后台导出默认加密 |
 | `PYEXAM_NICKNAME_COOLDOWN_MS` | `2592000000` | 昵称修改冷却时间（毫秒） |
 | `SECURITY_GEO_LOOKUP` | 未设置 | 设为 `0` 关闭在线 IP 地理查询；测试模式下设为 `1` 才启用 |
 
@@ -661,28 +668,33 @@ stop.bat --all               停止所有匹配实例（需确认）
 
 ### 7.3 账号与会话安全
 
-- 口令经 `HMAC-SHA256(pepper)` 与 `scrypt`（N=32768, r=8, p=1）哈希存储，salt 随机；`data/pepper.key` 需与 `users.json` 一并迁移。
-- 会话令牌使用 HMAC-SHA256 签名，普通会话与「记住我」会话使用独立有效期；退出登录、改密或重置密码会撤销对应旧会话。
+- 口令经 `HMAC-SHA256(pepper)` 与 `scrypt`（N=32768, r=8, p=1）哈希存储，salt 随机；`data/pepper.key` 需与 `users.json` 一并迁移。密钥文件严格模式：`vault.key` / `pepper.key` / `session.key` / `seal-key.json` 损坏或无法写入时拒绝启动，不静默按明文运行；文件权限收紧为仅当前用户可读写（POSIX `600`，Windows `icacls` 去掉继承）。
+- 会话令牌使用 HMAC-SHA256 签名，普通会话与「记住我」会话使用独立有效期；退出登录、改密或重置密码会撤销对应旧会话。WebSocket 握手优先从 `Sec-WebSocket-Protocol` 子协议携带令牌（不进入 URL 与访问日志），并校验 `Origin` 与 `Host` 同源；旧 query / Cookie 方式仅作兼容保留。
 - 同一账号最多 3 个在线会话，超出时淘汰最早会话并在登录响应中告知；修改口令会同步会话设备信息。
 - 登录风控包括：同 IP + 用户名连续失败锁定、IP 维度失败封禁、多账号异常检测、异地 + 新设备挑战、自动化 UA / 无头环境识别、代理转发头解析、精确地址与网络类型判定、远程 / 虚拟环境评分、会话网络漂移检测与环境遥测。
 - 安全策略支持「宽松 / 标准 / 严格 / 自定义」四档，可配置挑战阈值、锁定阈值、权重系数、IP 与账号失败阈值、注册上限及远程环境处置方式。
+- 危险操作的管理员密码二次确认按管理员计失败次数，连续输错达到 `PYEXAM_ADMIN_CONFIRM_MAX_FAILS` 后在锁定期内直接返回 `429 ADMIN_CONFIRM_LOCKED`，成功后清零。
+- 全局限流按 IP 分组统计 `/api/*` 请求（握手、账号、普通接口三档阈值），超限返回 `429 RATE_LIMITED` 与 `Retry-After`。
 
 ### 7.4 传输与存储安全
 
-- **信封加密**：浏览器与服务端协商临时会话密钥，请求与响应以 AES-256-GCM 加密；会话带时间窗与防重放校验。静态资源使用 ETag / gzip 缓存。
+- **信封加密**：浏览器与服务端协商临时会话密钥，请求与响应以 AES-256-GCM 加密。信封携带 AAD（方向 + 方法 + 原始 URL + 会话 id）与每次随机 nonce：密文被改路径/方法/方向或重放同一份密文都会被拒；时间戳窗口防过期重放。严格模式（`PYEXAM_SEAL_STRICT=1`）下带请求体的 `/api` 写请求必须使用有效信封，禁止明文降级。
+- **安全响应头**：所有响应统一附加 CSP（`PYEXAM_CSP_MODE` 可切 `report-only`/`off`）、`X-Frame-Options: DENY`、`X-Content-Type-Options: nosniff`、`Referrer-Policy: no-referrer`、COOP/CORP 与 `Permissions-Policy`；HTTPS 下附加 HSTS。内置 HTTPS 服务显式限定 TLS 1.2–1.3 与 AEAD 套件并优先服务端顺序。
 - **存储加密**：提交源码、个人 API Key 等敏感字段以 `enc:v1:` 前缀存储，由 `server/vault.js` 统一解密；备份导出保留密文形态。
-- **完整性清单**：`data/manifest.json` 记录受保护文件的 SHA-256 与 HMAC 签名，服务端定期或按需校验，后台可重签（需二次确认）。
+- **完整性清单**：`data/manifest.json` 记录受保护文件（`questions.json`、`solutions.json`）的 SHA-256 与 HMAC 签名，服务端定期或按需校验，后台可重签（需二次确认）；有密钥时缺失签名同样判定为无效。
 - **提交签名**：判题记录使用 ECDSA P-256 签名，支持结果核验与防篡改。
+- **健康检查最小化**：`GET /api/health` 公开面仅返回可用性、前端限制与隔离方式标签；版本号、解释器路径、题量等环境指纹仅对已登录管理员返回。
+- **敏感信息脱敏**：服务端错误日志与审计详情在落盘前对 Bearer 令牌、PEM 私钥、query 中的 `token`/`password`/`secret`/`wrapped` 等敏感字段打码。
 - **位置数据**：地理监测仅使用来源 IP 与考生在考试期间经浏览器定位主动上报的设备坐标；设备定位仅在考试期间采集并随心跳上报，服务端仅在内存保留最近判定状态，不保存精确坐标历史，审计、管理事件与备份不包含原始坐标。
 - **第三方位置查询**：建筑物边界自动标记优先在本地全国离线建筑库完成，不发送任何坐标；仅在离线库未命中、未构建或手动查看候选时，才将查询坐标发送至腾讯位置服务；回退 OpenStreetMap 时发送至配置的 Overpass 镜像，普通浏览与考试过程不访问这些服务。离线库与区县边界来源于 OpenStreetMap（ODbL）与高德行政区划 / DataV GeoAtlas（GCJ-02），仅在构建阶段下载。
 - **水印溯源**：题面与提示文本嵌入零宽字符水印，后台可按内容或截图反查访问者。
 
 ### 7.5 审计、备份与恢复
 
-- **审计哈希链**：每条审计记录携带前序哈希，支持整链校验与断点定位；审计保留最近 2000 条，失败操作同样记录。
-- **手动与自动备份**：备份为整站快照，包含题库、用户、提交、考试、作业、班级、配置、审计与密钥指纹；不包含明文密钥。
-- **自动备份轮转**：按 `PYEXAM_AUTO_BACKUP_INTERVAL_MS` 周期生成，保存在 `data/backups/auto/`，保留最近 `PYEXAM_AUTO_BACKUP_KEEP` 份。
-- **恢复流程**：先校验快照结构与完整性，再确认应用；恢复会替换数据文件并关闭相关连接，操作要求管理员密码与确认词。
+- **审计哈希链**：每条审计记录携带前序哈希，支持整链校验与断点定位；审计保留最近 2000 条，失败操作同样记录，详情落盘前经敏感信息脱敏。
+- **手动与自动备份**：备份为整站快照，包含题库、用户、提交、考试、作业、班级、配置、审计与密钥指纹；不包含明文密钥。快照附带 HMAC-SHA256 签名（由 vault 派生密钥），篡改文件清单或校验和会导致签名校验失败。
+- **自动备份轮转**：按 `PYEXAM_AUTO_BACKUP_INTERVAL_MS` 周期生成，自动备份默认整包 AES-256-GCM 加密落盘（密钥由 vault 派生，丢失 `vault.key` 无法恢复），保存在 `data/backups/auto/`，保留最近 `PYEXAM_AUTO_BACKUP_KEEP` 份；后台下载默认还原为明文快照（`?raw=1` 下载密文容器），后台导出支持 `?encrypted=1` 加密。
+- **恢复流程**：先校验快照结构与完整性（自动识别并解密加密容器），再确认应用；恢复会替换数据文件并关闭相关连接，操作要求管理员密码与确认词。移动端发布支持经环境变量注入 release keystore 签名（`CODEJUDGE_KEYSTORE` 等），不再依赖调试签名。
 
 ---
 
@@ -744,16 +756,16 @@ stop.bat --all               停止所有匹配实例（需确认）
 
 ### 9.1 测试分级
 
-`tools/` 下共 273 个 `check-*.js`，覆盖服务端模块、接口契约、无头浏览器界面、环境与诊断。按改动影响面分为四级，登记表位于 `tools/test-tiers.mjs`：
+`tools/` 下共 274 个 `check-*.js`，覆盖服务端模块、接口契约、无头浏览器界面、环境与诊断。按改动影响面分为四级，登记表位于 `tools/test-tiers.mjs`：
 
 | 级别 | 数量 | 说明 |
 |:--|:--|:--|
-| core | 101 | 服务端模块、路由契约、数据一致性、权限与安全、题库与判题、AI 与离线 |
+| core | 102 | 服务端模块、路由契约、数据一致性、权限与安全、题库与判题、AI 与离线 |
 | ui | 142 | 无头浏览器端到端交互与回归（学生端、管理后台、客户端页面） |
 | env | 16 | 环境、依赖、容器、证书与客户端构建产物检查 |
 | diag | 14 | 诊断与辅助检查脚本 |
 
-四个级别条目合计 273 个。默认执行 core、ui、env 三级，共 259 个用例。每个脚本自带隔离数据目录或独立服务实例，互不干扰。
+四个级别条目合计 274 个。默认执行 core、ui、env 三级，共 260 个用例。每个脚本自带隔离数据目录或独立服务实例，互不干扰。
 
 ### 9.2 运行测试
 

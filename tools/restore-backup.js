@@ -77,6 +77,26 @@ async function main() {
     process.exit(2);
   }
 
+  /* 备份若为加密容器（或需要验证 HMAC 签名），必须先加载目标目录已有的 vault.key（只读，不新建） */
+  if (fs.existsSync(path.join(DATA_DIR, 'vault.key'))) {
+    try {
+      const { initVault } = await import('../server/vault.js');
+      await initVault();
+    } catch (err) {
+      console.error('  无法加载 vault.key：' + err.message);
+      process.exit(2);
+    }
+  }
+  if (/^code-judge-backup-enc-/.test(String(snapshot?._meta?.format || ''))) {
+    try {
+      const { unwrapSnapshot } = await import('../server/backup.js');
+      snapshot = unwrapSnapshot(snapshot);
+    } catch (err) {
+      console.error('  无法解密备份：' + err.message);
+      process.exit(2);
+    }
+  }
+
   const meta = snapshot?._meta || {};
   line('  备份格式  ' + (meta.format || '(无)'));
   line('  导出时间  ' + (meta.exportedAtText || '(无)'));

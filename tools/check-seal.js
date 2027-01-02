@@ -95,6 +95,8 @@ try {
   const openLocal = (env) => {
     const raw = Buffer.from(env.ct, 'base64');
     const d = crypto.createDecipheriv('aes-256-gcm', sessionKey, Buffer.from(env.iv, 'base64'));
+    /* 响应信封带 AAD（方向+方法+路径+会话 id），GCM 验证必须带上 */
+    if (env.aad) d.setAAD(Buffer.from(String(env.aad), 'utf8'));
     d.setAuthTag(raw.subarray(raw.length - 16));
     return JSON.parse(Buffer.concat([
       d.update(raw.subarray(0, raw.length - 16)), d.final(),

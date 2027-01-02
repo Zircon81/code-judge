@@ -13,6 +13,41 @@
  * 前端 api 层捕获后弹出统一确认框，补上请求头自动重试一次。
  */
 import { verifyUserPassword } from './auth.js';
+import { ADMIN_GUARD } from './config.js';
+
+/**
+ * 危险操作密码二次确认的失败限速。
+ *
+ * 每次危险操作路由都需要管理员重输密码，若不限速，拿到一个有效管理员
+ * 会话的人可以在这里无限次试密码（绕过登录入口的失败锁定）。这里按
+ * 管理员 id 统计连续失败次数，达到上限后在冷却期内直接拒绝，成功即清零。
+ */
+const passwordFails = new Map(); // userId → { fails, lockedUntil }
+
+function lockState(userId, now = Date.now()) {
+  const item = passwordFails.get(String(userId || ''));
+  if (!item) return { fails: 0, lockedUntil: 0 };
+  if (item.lockedUntil && item.lockedUntil <= now) {
+    passwordFails.delete(String(userId || ''));
+    return { fails: 0, lockedUntil: 0 };
+  }
+  return item;
+}
+
+function notePasswordFail(userId) {
+  const key = String(userId || '');
+  const now = Date.now();
+  const item = lockState(key, now);
+  item.fails += 1;
+  if (item.fails >= ADMIN_GUARD.passwordMaxFails) {
+    item.lockedUntil = now + ADMIN_GUARD.passwordLockMs;
+  }
+  passwordFails.set(key, item);
+}
+
+function clearPasswordFails(userId) {
+  passwordFails.delete(String(userId || ''));
+}
 
 export const DANGER_POLICIES = Object.freeze({
   'users.delete': Object.freeze({ label: '删除用户', word: 'DELETE', reason: true, password: true }),
@@ -76,11 +111,21 @@ export async function requireDanger(req, kind) {
   }
   if (policy.password) {
     if (!password) throw fail(policy, kind, `「${policy.label}」需要验证当前管理员密码`);
+    const locked = lockState(req.user?.id);
+    if (locked.lockedUntil && locked.lockedUntil > Date.now()) {
+      const retryAfterMs = locked.lockedUntil - Date.now();
+      throw Object.assign(
+        new Error(`管理员密码连续校验失败次数过多，请 ${Math.max(1, Math.ceil(retryAfterMs / 60000))} 分钟后再试`),
+        { status: 429, code: 'ADMIN_CONFIRM_LOCKED', retryAfterMs },
+      );
+    }
     let ok = false;
     try { ok = await verifyUserPassword(req.user?.id, password); } catch { ok = false; }
     if (!ok) {
+      notePasswordFail(req.user?.id);
       throw fail(policy, kind, '管理员密码不正确，请重新输入', 'ADMIN_CONFIRM_INVALID', 403);
     }
+    clearPasswordFails(req.user?.id);
   }
 
   /* 路由里的审计可以顺手带上原因（audit(req, ..., req.adminReason)） */

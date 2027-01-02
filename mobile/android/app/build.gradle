@@ -1,4 +1,6 @@
 plugins { id 'com.android.application' }
+/* 发布签名：通过环境变量提供 keystore，避免使用 debug keystore 或提交密钥到仓库 */
+def releaseKeystore = System.getenv('CODEJUDGE_KEYSTORE')
 android {
     namespace 'com.codejudge.mobile'
     compileSdk 35
@@ -8,6 +10,21 @@ android {
         targetSdk 35
         versionCode 1
         versionName '0.1.0'
+    }
+    signingConfigs {
+        release {
+            if (releaseKeystore) {
+                storeFile file(releaseKeystore)
+                storePassword System.getenv('CODEJUDGE_KEYSTORE_PASSWORD')
+                keyAlias System.getenv('CODEJUDGE_KEY_ALIAS')
+                keyPassword System.getenv('CODEJUDGE_KEY_PASSWORD')
+            }
+        }
+    }
+    buildTypes {
+        release {
+            if (releaseKeystore) signingConfig signingConfigs.release
+        }
     }
     sourceSets.main.res.srcDir(layout.buildDirectory.dir('generated/ca'))
     compileOptions {

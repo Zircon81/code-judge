@@ -124,13 +124,23 @@ export function sessionId() {
   return state?.id || '';
 }
 
+function nonceB64() {
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  let bin = '';
+  for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+  return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
 /**
- * 加密一个对象 → `{ iv, ct }`；没有会话返回 null。
+ * 加密一个对象 → `{ iv, ct, aad? }`；没有会话返回 null。
  *
- * 加密前埋一个 `__seal_ts` 时间戳 —— 服务端据此拒绝重放/过期请求。
- * 用 `__` 前缀的字段名，避免和业务字段撞名。
+ * 加密前埋一个 `__seal_ts` 时间戳与 `__seal_nonce` 随机数 ——
+ * 服务端据此拒绝重放/过期请求。用 `__` 前缀的字段名，避免和业务字段撞名。
+ *
+ * `aad` 为附加认证数据（方向 + 方法 + 路径 + 会话 id），由调用方传入；
+ * 服务端会用同样的规则重建并比对，截获的密文无法被改路径或跨接口重放。
  */
-export async function seal(payload) {
+export async function seal(payload, aad = '') {
   const s = state;
   if (!s) return null;
 
@@ -142,24 +152,35 @@ export async function seal(payload) {
    * 包成 __seal_array，服务端按同样的约定还原。
    */
   const stamped = Array.isArray(payload)
-    ? { __seal_array: payload, __seal_ts: Date.now() }
-    : { ...payload, __seal_ts: Date.now() };
+    ? { __seal_array: payload, __seal_ts: Date.now(), __seal_nonce: nonceB64() }
+    : { ...payload, __seal_ts: Date.now(), __seal_nonce: nonceB64() };
   const iv = crypto.getRandomValues(new Uint8Array(12));
   const data = new TextEncoder().encode(JSON.stringify(stamped));
-  const ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, s.key, data);
+  const params = { name: 'AES-GCM', iv };
+  if (aad) params.additionalData = new TextEncoder().encode(String(aad));
+  const ct = await crypto.subtle.encrypt(params, s.key, data);
 
-  return { iv: bytesToB64(iv), ct: bytesToB64(ct) };
+  return {
+    iv: bytesToB64(iv),
+    ct: bytesToB64(ct),
+    ...(aad ? { aad: String(aad) } : {}),
+  };
 }
 
-/** 解开 `{ iv, ct }`；失败返回 null。 */
-export async function unseal(envelope) {
+/** 解开 `{ iv, ct, aad? }`；失败返回 null。 */
+export async function unseal(envelope, aad = '') {
   const s = state;
   if (!s || !envelope?.iv || !envelope?.ct) return null;
+
+  const carried = typeof envelope.aad === 'string' ? envelope.aad : '';
+  if (aad && carried && carried !== aad) return null;
 
   try {
     const iv = b64ToBytes(envelope.iv);
     const ct = b64ToBytes(envelope.ct);
-    const plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv }, s.key, ct);
+    const params = { name: 'AES-GCM', iv };
+    if (carried) params.additionalData = new TextEncoder().encode(carried);
+    const plain = await crypto.subtle.decrypt(params, s.key, ct);
     return JSON.parse(new TextDecoder().decode(plain));
   } catch {
     return null;

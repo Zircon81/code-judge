@@ -7,8 +7,8 @@
  */
 import { mkdir, readdir, stat, writeFile, rename, unlink } from 'node:fs/promises';
 import path from 'node:path';
-import { ADMIN_ALERTS, DATA_DIR } from './config.js';
-import { buildSnapshot } from './backup.js';
+import { ADMIN_ALERTS, BACKUP, DATA_DIR } from './config.js';
+import { buildSnapshot, encryptSnapshot } from './backup.js';
 import { exportSubmissionsSealed } from './store.js';
 import { recordAdminEvent } from './admin-events.js';
 
@@ -72,6 +72,8 @@ export async function runAutoBackup(reason = 'manual') {
   if (running) return running;
   running = (async () => {
     const snapshot = await buildSnapshot('full', { exportSubmissions: exportSubmissionsSealed });
+    /* 自动备份默认整包加密落盘（密钥由 vault.key 派生），避免磁盘/云盘泄露直接暴露全部数据 */
+    const payload = BACKUP.encryptAuto ? encryptSnapshot(snapshot) : snapshot;
     await mkdir(BACKUP_DIR, { recursive: true });
     const d = new Date();
     const p = n => String(n).padStart(2, '0');
@@ -80,8 +82,8 @@ export async function runAutoBackup(reason = 'manual') {
     const name = PREFIX + stamp + '.json';
     const target = path.join(BACKUP_DIR, name);
     const tmp = target + '.tmp';
-    const body = JSON.stringify(snapshot);
-    await writeFile(tmp, body, 'utf8');
+    const body = JSON.stringify(payload);
+    await writeFile(tmp, body, { encoding: 'utf8', mode: 0o600 });
     await rename(tmp, target);
     const pruned = await pruneAutoBackups();
     let at = Date.now();

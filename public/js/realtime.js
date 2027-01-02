@@ -22,9 +22,13 @@ let stopped = false;
 /** 手动关掉（退出登录）时不重连 */
 let token = '';
 
-function wsUrl(tokenValue) {
+/**
+ * 令牌走 Sec-WebSocket-Protocol 子协议而不是 query string：
+ * 避免令牌出现在 URL、代理日志与浏览器历史里（服务端同时兼容旧 query 方式）。
+ */
+function wsUrl() {
   const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
-  return `${proto}//${location.host}/ws?token=${encodeURIComponent(tokenValue)}`;
+  return `${proto}//${location.host}/ws`;
 }
 
 /**
@@ -85,7 +89,7 @@ function connect() {
 
   let ws;
   try {
-    ws = new WebSocket(wsUrl(token));
+    ws = new WebSocket(wsUrl(), ['codejudge', 'auth.' + token]);
   } catch {
     scheduleRetry();
     return;

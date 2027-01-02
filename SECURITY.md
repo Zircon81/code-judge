@@ -40,11 +40,15 @@
 ## 部署安全建议
 
 - 首次启动时通过 `ADMIN_PASSWORD` 设置强口令，不要沿用自动生成口令的明文记录；
-- 面向局域网启用 HTTPS（默认开启），不要把服务直接暴露到公网；
+- 面向局域网启用 HTTPS（默认开启，TLS 1.2–1.3），不要把服务直接暴露到公网；建议在反向代理上另行配置 HSTS（如代理终止 TLS）；
+- 生产环境保持 `PYEXAM_SEAL_STRICT=1`、`PYEXAM_VAULT_STRICT=1` 与默认安全响应头；不要关闭 CSP 或安全头；
 - 仅在可信反向代理之后设置 `TRUST_PROXY=1`，否则保持默认直连取地址；
-- 不要提交 `data/` 下的运行时数据、证书、`vault.key`、`pepper.key`、`.env*`；
+- 不要提交 `data/` 下的运行时数据、证书、`vault.key`、`pepper.key`、`.env*`；`vault.key` 与 `pepper.key` 需离线单独保管，丢失 `vault.key` 将无法解密已加密提交、备份与完整性清单；
+- 自动备份默认整包加密；导出或迁移备份时请连同密钥一并妥善保管，避免明文备份在第三方网盘长期留存；
+- 移动端发布包必须使用 release keystore 签名（通过 `CODEJUDGE_KEYSTORE`、`CODEJUDGE_KEYSTORE_PASSWORD`、`CODEJUDGE_KEY_ALIAS`、`CODEJUDGE_KEY_PASSWORD` 注入），不要分发 debug 签名产物；
 - 定期执行后台备份，并升级到最新发布版本与依赖；
-- 容器部署时挂载独立数据卷，以非 root 用户（镜像默认 `node`）运行。
+- 容器部署时挂载独立数据卷，以非 root 用户（镜像默认 `node`）运行；
+- 谨慎使用「记住我」：浏览器令牌保存在 `sessionStorage`（勾选记住我时额外写入 `localStorage`），在共享设备上使用后应主动退出登录；建议在托管环境中禁用浏览器扩展或仅使用受管浏览器。
 
 ## 供应链与仓库防护
 
