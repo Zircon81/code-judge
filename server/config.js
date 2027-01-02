@@ -73,6 +73,15 @@ export function envString(name, fallback = '') {
   return String(raw).trim();
 }
 
+/** 读取枚举型环境变量：未设置取默认值，不在允许集合内时启动报错。 */
+export function envEnum(name, fallback, allowed) {
+  const value = envString(name, fallback);
+  if (!allowed.includes(value)) {
+    throw new Error(`环境变量 ${name} 配置无效（当前值 ${JSON.stringify(value)}），应为 ${allowed.join(' / ')} 之一`);
+  }
+  return value;
+}
+
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 export const PUBLIC_DIR = path.join(ROOT, 'public');
 /** 数据目录：测试用 PYEXAM_DATA_DIR 指向临时目录，避免读写真实数据。 */
@@ -355,6 +364,23 @@ export const CERT = Object.freeze({
   renewBeforeDays: envInt('PYEXAM_SERVER_CERT_RENEW_BEFORE_DAYS', 7, { min: 0, max: 365 }),
   maxSanHosts: envInt('PYEXAM_MAX_SAN_HOSTS', 40, { min: 1, max: 200 }),
   commandTimeoutMs: envInt('PYEXAM_CERT_COMMAND_TIMEOUT_MS', 30 * SECOND, { min: SECOND }),
+});
+
+/* ---------------- 后台告警与自动备份 ---------------- */
+
+export const ADMIN_ALERTS = Object.freeze({
+  /** 管理端事件 Webhook 地址；留空只记录到事件中心，不发外部请求。 */
+  webhookUrl: envString('PYEXAM_ADMIN_WEBHOOK_URL', ''),
+  /** 请求体格式：json（通用）/ wecom / feishu / dingtalk（机器人文本消息）。 */
+  webhookFormat: envEnum('PYEXAM_ADMIN_WEBHOOK_FORMAT', 'json', ['json', 'wecom', 'feishu', 'dingtalk']),
+  /** 达到该级别才推送 Webhook：info / warn / critical。 */
+  webhookMinLevel: envEnum('PYEXAM_ADMIN_WEBHOOK_MIN_LEVEL', 'warn', ['info', 'warn', 'critical']),
+  webhookTimeoutMs: envInt('PYEXAM_ADMIN_WEBHOOK_TIMEOUT_MS', 4 * SECOND, { min: 500, max: 30 * SECOND }),
+  /** 事件中心保留条数（内存与落盘同为这个上限）。 */
+  maxEvents: envInt('PYEXAM_ADMIN_EVENT_KEEP', 500, { min: 20, max: 5000 }),
+  /** 定时备份间隔与保留份数（自动备份到 data/backups/auto/）。 */
+  autoBackupIntervalMs: envInt('PYEXAM_AUTO_BACKUP_INTERVAL_MS', DAY, { min: HOUR }),
+  autoBackupKeep: envInt('PYEXAM_AUTO_BACKUP_KEEP', 7, { min: 1, max: 60 }),
 });
 
 /* ---------------- 前端运行时参数 ---------------- */

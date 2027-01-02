@@ -37,6 +37,12 @@ async function call(pathname, { method = 'GET', body, token } = {}) {
   const headers = {};
   if (token) headers.Authorization = 'Bearer ' + token;
   if (body !== undefined) headers['Content-Type'] = 'application/json';
+  /* 危险操作二次确认（set-policy）：确认词 + 原因 + 管理员密码 */
+  if (method === 'POST' && pathname === '/api/admin/security' && String(body?.action || '') === 'set-policy') {
+    headers['X-Admin-Confirm'] = 'POLICY';
+    headers['X-Admin-Reason'] = encodeURIComponent('routes regression test');
+    headers['X-Admin-Password'] = PASS;
+  }
   const res = await fetch(BASE + pathname, {
     method, headers, body: body === undefined ? undefined : JSON.stringify(body),
     signal: AbortSignal.timeout(20000),

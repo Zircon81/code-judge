@@ -51,6 +51,19 @@ function onMessage(ev) {
 
   if(msg.type==='ai.quota.changed'){document.dispatchEvent(new Event('ai-usage-change'));return;}
 
+  if (msg.type === 'admin.event') {
+    /* 管理端事件：通知中心提示 + 广播给后台页面（用于刷新当前视图与事件角标） */
+    const event = msg.event || {};
+    notify('admin.event', {
+      title: event.title || '管理事件',
+      body: event.detail || '',
+      key: 'admin-' + (event.id || event.at || Date.now()),
+      tone: event.level === 'warn' || event.level === 'critical' ? 'alarm' : 'ok',
+    });
+    document.dispatchEvent(new CustomEvent('admin-event', { detail: event }));
+    return;
+  }
+
   if (msg.type === 'assignment.due') {
     notify('assignment.due', {
       title: `${msg.title} ${msg.stage === '1h' ? '还剩不到 1 小时' : '还剩不到 1 天'}`,

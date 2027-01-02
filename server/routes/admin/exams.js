@@ -3,6 +3,7 @@
  * 路由匹配顺序、错误文案、状态码与响应封装保持与拆分前一致；共享依赖经 $ctx 注入。
  */
 import { buildExamGeoMap } from '../../exam-geo.js';
+import { requireDanger } from '../../admin-guard.js';
 
 export function createAdminExamRoutes($ctx) {
   const { loadQuestions, stats, abort, listExams, reviewConduct, buildSummary, resultsForExam, toCsv, removeExam, updateExam, getExamDetail, comparison, setPolicy, setKnownStudents, findSimilar, listUsers, sendJson, sendCsv, sendText, readBody, audit, getScreen } = $ctx;
@@ -44,6 +45,8 @@ export function createAdminExamRoutes($ctx) {
 
     // 删除一场考试：/api/admin/exams/:id
     if (action === 'exams' && parts[2] && !parts[3] && method === 'DELETE') {
+      /* 不可逆：要求确认词与原因（教师及以上可删，但必须说明原因） */
+      await requireDanger(req, 'exams.delete');
       /*
        * 删考试是不可逆的：成绩、作答、违规记录一起没。
        * 先取名字，删完就查不到了。
@@ -52,7 +55,7 @@ export function createAdminExamRoutes($ctx) {
       const info = await getExamDetail(parts[2], all).catch(() => null);
       await removeExam(parts[2]);
       audit(req, 'exam.delete', info?.exam?.title || parts[2],
-        info ? `${(info.rows || []).length} 人作答` : '');
+        (info ? `${(info.rows || []).length} 人作答` : '') + (req.adminReason ? ` · 原因：${req.adminReason}` : ''));
       return sendJson(res, 200, { ok: true, id: parts[2] });
     }
 
@@ -111,7 +114,7 @@ export function createAdminExamRoutes($ctx) {
     if (action === 'exams' && parts[2] === 'export' && method === 'GET') {
       const list = await listExams();
       const users = await listUsers();
-      const studentTotal = users.filter(u => u.role !== 'admin').length;
+      const studentTotal = users.filter(u => u.role === 'student').length;
 
       const header = [
         '考试名称', '状态', '开始时间', '结束时间', '时长(分钟)',
@@ -177,7 +180,7 @@ export function createAdminExamRoutes($ctx) {
     if (action === 'exams' && parts[2] && parts[3] === 'geo-map' && method === 'GET') {
       const all = await loadQuestions();
       const users = await listUsers();
-      setKnownStudents(users.filter(u => u.role !== 'admin').map(u => u.id));
+      setKnownStudents(users.filter(u => u.role === 'student').map(u => u.id));
       const nameOf = new Map(users.map(u => [u.id, u.nickname || u.username]));
       const data = await resultsForExam(parts[2], all, nameOf);
       if (!data) return sendJson(res, 404, { error: '考试不存在' });
@@ -189,7 +192,7 @@ export function createAdminExamRoutes($ctx) {
     if (action === 'exams' && parts[2] && ['results', 'learning-report'].includes(parts[3]) && method === 'GET') {
       const all = await loadQuestions();
       const users = await listUsers();
-      setKnownStudents(users.filter(u => u.role !== 'admin').map(u => u.id));
+      setKnownStudents(users.filter(u => u.role === 'student').map(u => u.id));
       /* 成绩单显示昵称；listUsers 已经做了「缺昵称回退用户名」 */
       const nameOf = new Map(users.map(u => [u.id, u.nickname || u.username]));
       const data = await resultsForExam(parts[2], all, nameOf);

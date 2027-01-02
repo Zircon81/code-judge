@@ -925,6 +925,15 @@ pepper 丢失将导致全部口令无法验证。迁移环境时 `data/pepper.ke
 - **历史考试列表缺少 `questionIds` 空值保护（`server/exam.js`）**：旧数据缺 `questionIds` 时 `historyForUser` 直接读 `.length` 会抛错，导致「我的考试」列表 500。改为空值兜底。
 - **回归**：`check-draft-sync` 增加 stdin 跨地址恢复断言；`check-realtime` 验证送达才落标记与 `marksForUser`/`markReminded`；`check-assignment` 增加 PATCH classIds 收窄名单与拒绝失效名单；`check-assignment-remind` 增加前端回写服务端标记断言；`check-session-fixes` 增加上述接线断言；`check-csv-encoding`、`check-class-rate`、`check-admin-records`、`check-exam-admin`、`check-docs`、`check-harness` 通过；测试规模保持 259 个（core 87 / ui 142 / env 16 / diag 14），默认 245。
 
+**后台升级：权限分级、危险操作保护、界面重设计、事件中心与数据洞察（2027-01-02）**
+
+- **角色与权限（2.70）**：新增 `server/admin-permissions.js`：admin 全权；teacher（题库/考试/班级/AI 写、用户只读）、assistant（题库/用户只读、考试/班级写）、proctor（工作台只读 + 仅监考动作）按域分级。`server/routes/admin/index.js` 统一 `canAdmin` 校验，越权返回 403 并记 `admin.forbidden` 审计；新增 `GET /api/admin/permissions` 下发视图与 scope 级别，前端按权限隐藏导航与写按钮。`auth.js` 角色扩展为 student / admin / teacher / assistant / proctor（`setRole` 校验 `ASSIGNABLE_ROLES`），学生集合判定统一为 `role === 'student'`；`/api/exam/list` 对后台员工开放，`/api/exam/end` 按考试写权限放行（监考员不可）。
+- **危险操作保护**：新增 `server/admin-guard.js`。删除用户 / 批量删除 / 改角色 / 重置密码 / 改安全策略 / 恢复备份 / 重签清单 / 删除考试与班级 / 清空事件中心必须带请求头 `X-Admin-Confirm`（确认词）、`X-Admin-Reason`（原因）与 `X-Admin-Password`（当前管理员密码，按操作分级）；缺少或错误返回 403 + `ADMIN_CONFIRM_REQUIRED` / `ADMIN_CONFIRM_INVALID`（附 `danger` 描述）；`server/index.js` 统一透传错误 code/danger。前端新增 `public/js/admin-guard.js`，`api.js` 捕获后弹层收集确认信息并自动重试一次。
+- **界面重设计**：新增 `public/css/admin.css`（吸顶毛玻璃顶栏、带分组分隔线的侧栏与胶囊激活态、页面头 `view-head`、卡片进入动效、筛选条与指标卡、暗色兼容、1180 / 900 / 640 响应式与触屏点击目标）。`admin.html` 导航重组为「工作台 / 教学 / 题库 / 成员 / 安全 / 系统」，新增「数据大屏」「事件中心」「题库质量」视图；用户视图支持教师/助教/监考员（行内角色下拉、批量按钮与筛选）。
+- **实时事件中心**：新增 `server/admin-events.js`（落盘 `data/admin-events.json`，上限 `PYEXAM_ADMIN_EVENT_KEEP`；`pushToStaff` 按权限域推送；可选 Webhook `PYEXAM_ADMIN_WEBHOOK_URL`，`PYEXAM_ADMIN_WEBHOOK_FORMAT` 支持 json / wecom / feishu / dingtalk，`PYEXAM_ADMIN_WEBHOOK_MIN_LEVEL` 控制最低级别）。`server/ws.js` 记录在线用户角色并新增 `pushToStaff`；考试发布、提前收卷、学生交卷、地理位置异常、多端同时进入与安全处置均写入事件；新增 `GET /api/admin/events`、`POST /api/admin/events/read`、`POST /api/admin/events/clear`（清空需管理员确认）。前端 `realtime.js` 处理 `admin.event`，顶栏事件入口带未读角标，事件中心支持级别筛选、只看未读、全部已读与实时刷新。
+- **题库质量、数据大屏与自动备份**：新增 `server/question-quality.js`（每题的提交/通过次数、通过率、作答与通过人数、通过者平均尝试、偏难/偏易/无人作答标记）与 `GET /api/admin/quality`（支持专题/状态/关键词筛选、排序、分页、CSV 导出）；`server/admin-dashboard.js` 与 `GET /api/admin/dashboard?days=`（按日提交、通过率、活跃、新增用户、考试场次与区间对比）；`server/auto-backup.js` 定时生成整站快照到 `data/backups/auto/`（保留 `PYEXAM_AUTO_BACKUP_KEEP` 份，`PYEXAM_AUTO_BACKUP_INTERVAL_MS` 控制间隔），新增 `GET /api/admin/backups`、`POST /api/admin/backups/run`、`GET /api/admin/backups/file`，系统状态页新增自动备份面板（立即备份 / 列表 / 下载）；配置新增 `ADMIN_ALERTS` 与 `envEnum` 枚举校验。
+- **回归**：新增 `tools/check-admin-console.js`（core：角色权限矩阵、越权审计、危险操作确认头、事件中心、题库质量、数据大屏、自动备份、WebSocket 推送与接线）；既有测试同步补齐危险操作确认头（`check-super-admin`、`check-bulk-ops`、`check-user-filters`、`check-audit`、`check-audit-trend`、`check-classes`、`check-online-restore`、`check-password`、`check-routes`、`check-auth`、`check-vault-chain`、`check-class-device`、`check-super-unique`），`check-account-security` 的 TRUST_PROXY 断言改为检查集中配置；测试 266 个（core 94 / ui 142 / env 16 / diag 14），默认 252。
+
 **2028 七大进阶专题：高精度、概率期望、矩阵、解析器、字符串匹配、线段树、网络流（2027-01-02）**
 
 - **新增专题（7 个，各 30 题，共 210 题 / 1260 测试点）**：`bigint` 高精度计算（`BIG-`：加减乘除、比较、阶乘幂、进制转换、数字操作）；`probability` 概率与期望（`PROB-`：古典概型、数学期望、期望 DP、条件概率贝叶斯、二项分布与随机过程，模 1e9+7 分数）；`matrix` 矩阵与线性代数（`MAT-`：基础运算、乘法快速幂、行列式求秩逆元、统计变换、递推计数）；`parsers` 解析器与小型解释器（`PARSE-`：词法切分、表达式求值/RPN、括号匹配、栈式虚拟机、CSV/INI/日志/区间解析）；`string-matching` 字符串匹配与自动机（`SMAT-`：子串匹配、前缀/Z 函数、回文、多模式匹配、哈希与滑动窗口）；`segment-tree` 树状数组与线段树（`SEG-`：Fenwick、单点/区间修改查询、离散化扫描线、最大子段和与最长连续 1）；`flow-matching` 网络流与二分图匹配（`FLOW-`：匈牙利匹配与覆盖、染色、最大流最小割、网络流建模、匹配状压 DP）。
@@ -2713,18 +2722,18 @@ PYEXAM_DISABLE_DOCKER=1 npm start
 
 ### 16.1 用例分级
 
-`tools/` 下共 265 个 `check-*.js`，每个自带服务实例与无头浏览器，互不干扰。按改动影响面分为四级，登记表位于 `tools/test-tiers.mjs`：
+`tools/` 下共 266 个 `check-*.js`，每个自带服务实例与无头浏览器，互不干扰。按改动影响面分为四级，登记表位于 `tools/test-tiers.mjs`：
 
 | 级别 | 数量 | 适用场景 |
 |:--|--:|:--|
-| core | 93 | 判题、认证、沙箱、题库、组卷、考试状态、作业、班级、加密、编辑器接入、降级链、护栏自检、SQLite 后端、题版、班级学情、提交归档、增量备份、AI 工作台、外部 API 与个人 Key、智能检索与深度思考、路由契约、账号安全中心（IP 封禁/异常登录/会话漂移）、腾讯位置服务接入（IP 定位/地理编码/天气/静态地图/校区位置）、教学资料组织、评测批次归档、附件摘要、离线工作台静态数据、记住我会话与三端权限清单、客户端资源本地化与内置、面向对象建模检测（封装/继承/多态识别与建模要求核对）、文件操作专题（读写/定位/二进制/三语言答案）、考试在线监控（心跳/多端检测/接口鉴权）、会话与监考面板修复（名单 CSV/文件解析/接线断言）、统一配置（环境变量覆盖/非法值报错/前端注入/数据目录去重）、考试地理监控（IP 位置解析/校区偏离/跨城突变/位置分布地图）、2027 扩容专题（指针/结构体/链表/分治/异常生成器/字典树/正则文本）、编码与校验专题（进制/Base64/URL/校验码/游程与变长/UTF-8/莫斯/BCD）、2028 七大进阶专题（高精度/概率期望/矩阵/解析器/字符串匹配/树状数组线段树/网络流匹配）。后端改动必执行 |
+| core | 94 | 判题、认证、沙箱、题库、组卷、考试状态、作业、班级、加密、编辑器接入、降级链、护栏自检、SQLite 后端、题版、班级学情、提交归档、增量备份、AI 工作台、外部 API 与个人 Key、智能检索与深度思考、路由契约、账号安全中心（IP 封禁/异常登录/会话漂移）、腾讯位置服务接入（IP 定位/地理编码/天气/静态地图/校区位置）、教学资料组织、评测批次归档、附件摘要、离线工作台静态数据、记住我会话与三端权限清单、客户端资源本地化与内置、面向对象建模检测（封装/继承/多态识别与建模要求核对）、文件操作专题（读写/定位/二进制/三语言答案）、考试在线监控（心跳/多端检测/接口鉴权）、会话与监考面板修复（名单 CSV/文件解析/接线断言）、统一配置（环境变量覆盖/非法值报错/前端注入/数据目录去重）、考试地理监控（IP 位置解析/校区偏离/跨城突变/位置分布地图）、2027 扩容专题（指针/结构体/链表/分治/异常生成器/字典树/正则文本）、编码与校验专题（进制/Base64/URL/校验码/游程与变长/UTF-8/莫斯/BCD）、2028 七大进阶专题（高精度/概率期望/矩阵/解析器/字符串匹配/树状数组线段树/网络流匹配）、后台权限与危险操作保护、管理事件中心、题库质量分析、数据大屏与自动备份。后端改动必执行 |
 | ui | 142 | 布局、配色、文案、页头页脚、历史面板、分栏拖动、编辑器高度、后台知识库视图、AI 看板 2.0、附件摘要界面、离线工作台、离线云同步、题库扩容端到端、专题分层导航与题库领域分组、监考实时面板（在线状态/多端提示/自动刷新）。前端改动必执行 |
 | env | 16 | 证书、启动脚本、Docker、语言探测、文档数字核对。更换机器或调整部署时执行 |
 | diag | 14 | 特定缺陷的一次性复现。默认跳过 |
 
-四个级别的条目合计 265（另有 verify-scenario-py / check-new-questions / audit-bank / check-bank-expansion 四个 .mjs 沿用同一分级，不计入 check-*.js 口径），与磁盘文件数一致，无跨级重复、无未登记脚本。`check-harness.js` 会静态检查两件事：core 脚本必须带机读结论（退出码、`node:assert` 或 FAIL 标记），以及每个脚本都登记在分级表里。
+四个级别的条目合计 266（另有 verify-scenario-py / check-new-questions / audit-bank / check-bank-expansion 四个 .mjs 沿用同一分级，不计入 check-*.js 口径），与磁盘文件数一致，无跨级重复、无未登记脚本。`check-harness.js` 会静态检查两件事：core 脚本必须带机读结论（退出码、`node:assert` 或 FAIL 标记），以及每个脚本都登记在分级表里。
 
-默认执行 core、ui、env 三级，共 251 个用例。全量执行约 50 至 60 分钟，默认三级约 25 分钟。
+默认执行 core、ui、env 三级，共 252 个用例。全量执行约 50 至 60 分钟，默认三级约 25 分钟。
 
 ### 16.2 运行方式
 
@@ -2891,6 +2900,13 @@ spanOffset 与 cbOffset 相差 1000px        位置错误
 | `PYEXAM_GEO_IP_CACHE_TTL_MS` / `PYEXAM_GEO_IP_FAIL_TTL_MS` | `21600000` / `600000` | IP 定位成功/失败缓存时间（毫秒） |
 | `PYEXAM_GEO_IP_CACHE_ENTRIES` | `500` | IP 定位缓存条目上限 |
 | `PYEXAM_GEO_MAX_MARKERS` / `PYEXAM_GEO_MAP_SIZE` | `30` / `640*360` | 监考位置地图最多标注人数与静态图尺寸 |
+| `PYEXAM_ADMIN_WEBHOOK_URL` | 未设置 | 管理事件 Webhook 地址；留空时只记录到事件中心，不发送外部请求 |
+| `PYEXAM_ADMIN_WEBHOOK_FORMAT` | `json` | Webhook 请求体格式：`json` / `wecom` / `feishu` / `dingtalk` |
+| `PYEXAM_ADMIN_WEBHOOK_MIN_LEVEL` | `warn` | 达到该级别才推送 Webhook：`info` / `warn` / `critical` |
+| `PYEXAM_ADMIN_WEBHOOK_TIMEOUT_MS` | `4000` | Webhook 请求超时（毫秒，500–30000） |
+| `PYEXAM_ADMIN_EVENT_KEEP` | `500` | 管理事件中心保留条数（20–5000） |
+| `PYEXAM_AUTO_BACKUP_INTERVAL_MS` | `86400000` | 自动备份检查间隔（毫秒，默认每天，最小 1 小时） |
+| `PYEXAM_AUTO_BACKUP_KEEP` | `7` | 自动备份保留份数（1–60） |
 | `PYEXAM_CLIENT_RUN_TIMEOUT_MS` / `PYEXAM_CLIENT_AUTOSAVE_MS` | `4000` / `600` | 浏览器内执行时限、草稿自动保存间隔（毫秒） |
 | `PYEXAM_CAMPUS_WEATHER_TTL_MS` | `600000` | 校区天气缓存时间（毫秒） |
 | `PYEXAM_FILE_COUNT` / `PYEXAM_FILE_BYTES` / `PYEXAM_FILE_BASE64_BYTES` | `3` / `6291456` / `8388608` | 对话附件数量与大小限制 |

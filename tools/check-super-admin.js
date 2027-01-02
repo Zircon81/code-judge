@@ -44,10 +44,16 @@ const child = spawn(process.execPath, ['server/index.js'], {
 });
 
 const out = {};
-const api = async (token, p, body, method) => {
+/* 危险操作二次确认头：确认词 + 原因 + 当前管理员密码（见 server/admin-guard.js） */
+const dangerHeaders = (word, password, reason = 'super-admin regression test') => ({
+  'X-Admin-Confirm': word,
+  'X-Admin-Reason': encodeURIComponent(reason),
+  'X-Admin-Password': password,
+});
+const api = async (token, p, body, method, extraHeaders = {}) => {
   const res = await fetch(BASE + p, {
     method: method || (body ? 'POST' : 'GET'),
-    headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: 'Bearer ' + token } : {}) },
+    headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: 'Bearer ' + token } : {}), ...extraHeaders },
     ...(body ? { body: JSON.stringify(body) } : {}),
   });
   let data = null;
@@ -69,7 +75,7 @@ try {
     username: 'second_adm_' + Math.random().toString(36).slice(2, 5), password: 'pass1234',
   });
   const otherToken = other.data?.token;
-  await api(token, `/api/admin/users/${other.data?.user?.id}/role`, { role: 'admin' }, 'POST');
+  await api(token, `/api/admin/users/${other.data?.user?.id}/role`, { role: 'admin' }, 'POST', dangerHeaders('ROLE', ADMIN_PASS));
 
   const users = await api(token, '/api/admin/users');
   const list = Array.isArray(users.data) ? users.data : [];
@@ -81,14 +87,14 @@ try {
 
   out.demoteByOther = (await api(otherToken, `/api/admin/users/${superUser.id}/role`, {
     role: 'student',
-  }, 'POST')).status;
-  out.deleteByOther = (await api(otherToken, `/api/admin/users/${superUser.id}`, null, 'DELETE')).status;
-  out.resetByOther = (await api(otherToken, `/api/admin/users/${superUser.id}/password`, {}, 'POST')).status;
+  }, 'POST', dangerHeaders('ROLE', 'pass1234'))).status;
+  out.deleteByOther = (await api(otherToken, `/api/admin/users/${superUser.id}`, null, 'DELETE', dangerHeaders('DELETE', 'pass1234'))).status;
+  out.resetByOther = (await api(otherToken, `/api/admin/users/${superUser.id}/password`, {}, 'POST', dangerHeaders('RESET', 'pass1234'))).status;
 
   /* 自己也不能降自己 */
   out.demoteBySelf = (await api(token, `/api/admin/users/${superUser.id}/role`, {
     role: 'student',
-  }, 'POST')).status;
+  }, 'POST', dangerHeaders('ROLE', ADMIN_PASS))).status;
 
   /* ---------- 批量 ---------- */
 
@@ -98,11 +104,11 @@ try {
    */
   const bulk = await api(otherToken, '/api/admin/users/bulk', {
     ids: [superUser.id], role: 'student',
-  });
+  }, 'POST', dangerHeaders('ROLE', 'pass1234'));
   out.bulkStatus = bulk.status;
   out.bulkFailedReason = bulk.data?.failed?.[0]?.error || '';
 
-  const bulkDel = await api(otherToken, '/api/admin/users/bulk-delete', { ids: [superUser.id] });
+  const bulkDel = await api(otherToken, '/api/admin/users/bulk-delete', { ids: [superUser.id] }, 'POST', dangerHeaders('DELETE', 'pass1234'));
   out.bulkDelStatus = bulkDel.status;
   out.bulkDelReason = bulkDel.data?.failed?.[0]?.error || '';
 

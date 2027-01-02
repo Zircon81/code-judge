@@ -2,6 +2,8 @@
  * 由 server/index.js 的 handleApi 按领域拆分而来。
  * 路由匹配顺序、错误文案、状态码与响应封装保持与拆分前一致；共享依赖经 $ctx 注入。
  */
+import { requireDanger } from '../../admin-guard.js';
+
 export function createAdminOperationsRoutes($ctx) {
   const { sourceMatches, auditLabel, internalId, loadQuestions, listSubmissions, getSubmission, stats, auditList, auditActions, auditVerify, checkIntegrity, updateManifest, verifyCode, fingerprint, inspectWatermark, resolveWatermark, traceList, traceViewers, listAssignments, assigneesOf, listClasses, getActiveExam, toCsv, listUsers, findUserById, sendJson, sendCsv, readBody, auditFilters, submissionFilters, classMemberMap, audit } = $ctx;
   return async function adminOperationsRoutes(req, res, url, parts, route, method, action) {
@@ -118,9 +120,10 @@ export function createAdminOperationsRoutes($ctx) {
 
 
     if (action === 'integrity' && parts[2] === 'resign' && method === 'POST') {
+      await requireDanger(req, 'integrity.resign');
       const manifest = await updateManifest();
       audit(req, 'integrity.resign', '',
-        `重新签名 ${Object.keys(manifest.files || {}).length} 个文件`);
+        `重新签名 ${Object.keys(manifest.files || {}).length} 个文件` + (req.adminReason ? ` · 原因：${req.adminReason}` : ''));
       return sendJson(res, 200, { ok: true, manifest });
     }
 
@@ -247,7 +250,7 @@ export function createAdminOperationsRoutes($ctx) {
           /* 不指定应考人时，「应考」就是全体学生 —— 和状态判定口径保持一致 */
           const expected = Array.isArray(active.participants) && active.participants.length
             ? active.participants.length
-            : users.filter(u => u.role !== 'admin').length;
+            : users.filter(u => u.role === 'student').length;
           exam = {
             id: active.id,
             title: active.title,
@@ -280,7 +283,7 @@ export function createAdminOperationsRoutes($ctx) {
        */
       let classStats = [];
       try {
-        const students = users.filter(u => u.role !== 'admin');
+        const students = users.filter(u => u.role === 'student');
         const cls = await listClasses();
         const cm = await classMemberMap();
         const asgs = await listAssignments({ userId: '', role: 'admin', students });
@@ -333,7 +336,7 @@ export function createAdminOperationsRoutes($ctx) {
       return sendJson(res, 200, {
         userCount: users.length,
         adminCount: users.filter(u => u.role === 'admin').length,
-        studentCount: users.filter(u => u.role !== 'admin').length,
+        studentCount: users.filter(u => u.role === 'student').length,
         questionCount: questions.length,
         topicCount: topicSet.size,
         testPointCount,

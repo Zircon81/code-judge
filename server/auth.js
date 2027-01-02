@@ -20,6 +20,7 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 /** 与 store.js 一致：测试用 PYEXAM_DATA_DIR 指向临时目录，避免误删真实账号。 */
 import { AUTH, DATA_DIR, envString } from './config.js';
+import { ASSIGNABLE_ROLES } from './admin-permissions.js';
 const USERS_FILE = path.join(DATA_DIR, 'users.json');
 const SECRET_FILE = path.join(DATA_DIR, 'session.key');
 const PEPPER_FILE = path.join(DATA_DIR, 'pepper.key');
@@ -957,8 +958,8 @@ async function changePasswordUnlocked({ userId, sessionId, oldPassword, newPassw
 }
 
 async function setRoleUnlocked(userId, role) {
-  if (!['admin', 'student'].includes(role)) {
-    throw Object.assign(new Error('角色只能是 admin 或 student'), { status: 400 });
+  if (!ASSIGNABLE_ROLES.includes(role)) {
+    throw Object.assign(new Error('角色只能是 ' + ASSIGNABLE_ROLES.join(' / ')), { status: 400 });
   }
   const list = structuredClone(await loadUsers());
   const user = list.find(u => u.id === userId);
@@ -1191,6 +1192,20 @@ export function tokenFromHeader(header) {
   if (sep < 0 || text.slice(0, sep).toLowerCase() !== 'bearer') return null;
   const token = text.slice(sep).trim();
   return token || null;
+}
+
+/**
+ * 校验指定用户的登录密码。
+ *
+ * 管理后台的危险操作（删用户、改安全策略、恢复备份等）要求管理员重输密码，
+ * 这里复用登录时的 scrypt 校验；找不到用户、未设密码或密码为空都返回 false。
+ */
+export async function verifyUserPassword(userId, password) {
+  if (typeof password !== 'string' || !password) return false;
+  const list = await loadUsers();
+  const user = list.find(u => u.id === userId);
+  if (!user || !user.salt || !user.hash) return false;
+  return verifyPassword(password, user.salt, user.hash);
 }
 
 export { SESSION_TTL_MS, REMEMBER_TTL_MS, MIN_PASSWORD };

@@ -18,6 +18,7 @@ import * as api from './api.js';
 import { bindTheme } from './theme.js';
 import { notify, syncPref as syncNotifyPref } from './notify.js';
 import { mountNotifyCenter } from './notify-ui.js';
+import { mountAdminGuard } from './admin-guard.js';
 import { syncSettings } from './settings.js';
 import { state as appState } from './state.js';
 import { learningReport } from './learning-report.js';
@@ -30,6 +31,7 @@ import { renderTutorMarkdown } from './tutor-markdown.js';
 // 主题按钮与首屏主题在这里接管（<head> 内联脚本已先设好初值）
 bindTheme();
 mountSiteInfo();
+mountAdminGuard();
 
 /*
  * 通知中心。和前台同一套 —— 铃铛、下拉面板、分级强度都复用，
@@ -48,12 +50,47 @@ const knowledgeView = mountAdminKnowledge();
  *
  * 地址栏用 hash 记录当前区块：刷新、分享、前进后退都能回到同一处。
  */
-const VIEWS = ['overview', 'ranking', 'import', 'knowledge', 'classes', 'users', 'submissions', 'questions', 'edit', 'publish', 'exams', 'assignments', 'system', 'audit', 'security', 'watermark'];
+const VIEWS = ['overview', 'dashboard', 'events', 'ranking', 'submissions', 'publish', 'exams', 'assignments', 'classes', 'questions', 'quality', 'edit', 'import', 'knowledge', 'users', 'security', 'audit', 'watermark', 'system'];
 
 let navigationReady = false;
 const loadedViews = new Set();
 const inFlight = new Map();
 let liveExam = false;
+
+/* ---------------- 权限（服务端下发，只用于隐藏入口；真正的拦截在服务端） ---------------- */
+let adminPerms = null;
+const ROLE_NAMES = { admin: '管理员', teacher: '教师', assistant: '助教', proctor: '监考员', student: '学生' };
+
+function canWrite(scope) { return !adminPerms || adminPerms.scopes?.[scope] === 'write'; }
+function canView(view) { return !adminPerms || adminPerms.views?.includes(view); }
+function roleName(role) { return adminPerms?.roleLabel && role === adminPerms.role ? adminPerms.roleLabel : (ROLE_NAMES[role] || role || '—'); }
+
+function firstAllowedView() {
+  if (!adminPerms) return 'overview';
+  return adminPerms.views.find(view => VIEWS.includes(view)) || 'overview';
+}
+
+/**
+ * 按权限隐藏导航项与空分组。
+ * 分组标题是 .nav-group，后面紧跟属于它的 .nav-item，直到下一个分组标题。
+ */
+function applyAdminPermissions() {
+  if (!adminPerms) return;
+  const views = new Set(adminPerms.views || []);
+  for (const btn of document.querySelectorAll('.nav-item')) {
+    btn.hidden = !views.has(btn.dataset.view);
+  }
+  for (const title of document.querySelectorAll('.nav-group')) {
+    let any = false;
+    for (let node = title.nextElementSibling; node && !node.classList.contains('nav-group'); node = node.nextElementSibling) {
+      if (node.classList.contains('nav-item') && !node.hidden) { any = true; break; }
+    }
+    title.hidden = !any;
+  }
+  document.body.dataset.adminRole = adminPerms.role || 'admin';
+  /* 只读角色没有批量权限：清空残留选择 */
+  if (!canWrite('users') && typeof bulkState !== 'undefined') bulkState.user.clear();
+}
 
 function currentView() {
   const key = location.hash.replace(/^#/, '');
@@ -61,7 +98,14 @@ function currentView() {
 }
 
 function showView(key, { scroll = true } = {}) {
-  const target = VIEWS.includes(key) ? key : 'overview';
+  let target = VIEWS.includes(key) ? key : 'overview';
+  if (!canView(target)) {
+    /* 直接改 hash 进无权限视图时，退回第一个可用视图并说明原因 */
+    const fallback = firstAllowedView();
+    if (target === fallback) return;
+    say('当前角色无权访问该模块，已返回可用页面', 'bad');
+    target = fallback;
+  }
 
   for (const section of document.querySelectorAll('#adminMain > .card[data-view]')) {
     section.hidden = section.dataset.view !== target;
@@ -78,10 +122,23 @@ function showView(key, { scroll = true } = {}) {
     history.replaceState(null, '', '#' + target);
   }
 
+  paintViewHead(target);
   closeNav();
   if (scroll) window.scrollTo({ top: 0, behavior: 'smooth' });
 
   if (navigationReady) refresh({ entering: true });
+}
+
+/** 更新页面头部（分组、标题、说明）与浏览器标题。 */
+function paintViewHead(view) {
+  const meta = VIEW_META[view] || ['', view, ''];
+  const groupEl = $('adminViewGroup');
+  const titleEl = $('adminViewTitle');
+  const descEl = $('adminViewDesc');
+  if (groupEl) groupEl.textContent = meta[0];
+  if (titleEl) titleEl.textContent = meta[1];
+  if (descEl) descEl.textContent = meta[2];
+  document.title = (meta[1] ? meta[1] + ' · ' : '') + '管理后台 · 程序设计判题平台';
 }
 
 function openNav() {
@@ -170,6 +227,32 @@ const navIcons = {
   audit:'M12 2L3 6v6q1 7 9 10 8-3 9-10V6z M8 12l3 3 5-6',
   security:'M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z M9 12l2 2 4-5',
   watermark:'M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0 M15 15l6 6 M7 10h6 M10 7v6',
+  dashboard:'M3 21h18 M6 17V9 M11 17V4 M16 17v-6 M21 17V7',
+  events:'M13 2L4 14h7l-1 8 9-12h-7z',
+  quality:'M4 20V4 M4 20h16 M8 16l3-5 3 3 5-7',
+};
+
+/* 视图元信息：[分组, 标题, 说明] —— 用于页面头部的面包屑、标题与描述 */
+const VIEW_META = {
+  overview: ['工作台', '概览', '平台今日概况、进行中的考试与待处理事项'],
+  dashboard: ['工作台', '数据大屏', '提交、通过率、活跃用户与考试场次趋势'],
+  events: ['工作台', '事件中心', '交卷、异常行为、安全处置与运维告警的时间线'],
+  ranking: ['工作台', '排行榜', '学生、班级与账号的积分和通过统计'],
+  submissions: ['工作台', '最近提交', '按考生、题目、结果与日期检索全站提交'],
+  publish: ['教学', '发布考试', '组卷、应考范围、时间与监考规则配置'],
+  exams: ['教学', '考试记录', '考试结果、监考面板、看板与导出'],
+  assignments: ['教学', '作业', '布置作业、检查完成度与结算'],
+  classes: ['教学', '班级', '班级成员、学情分析与名单导入'],
+  questions: ['题库', '题库', '题目上下架、专题分布与单题统计'],
+  quality: ['题库', '题库质量', '通过率、尝试次数与偏难 / 偏易题识别'],
+  edit: ['题库', '编辑题目', '题面、标程、参考解与题面证明'],
+  import: ['题库', '批量导入', 'JSON 导入、模板与示例'],
+  knowledge: ['题库', '知识库', '检索与维护平台知识条目'],
+  users: ['成员', '用户', '账号、角色、班级与登录情况'],
+  security: ['安全', '安全中心', '封禁、白名单、失败处置与策略'],
+  audit: ['安全', '操作审计', '审计日志检索、导出与哈希链校验'],
+  watermark: ['安全', '水印反查', '截图与文本溯源'],
+  system: ['系统', '系统状态', '运行指标、存储、备份与恢复'],
 };
 for (const btn of document.querySelectorAll('.nav-item')) {
   const svg = document.createElementNS('http://www.w3.org/2000/svg','svg');
@@ -266,6 +349,8 @@ const bulkState = {
 
 /** 行首的勾选框。 */
 function bulkCell(key, id) {
+  /* 用户表只有管理员（users 写权限）能勾选；教师/助教只读 */
+  if (key === 'user' && !canWrite('users')) return document.createElement('span');
   const box = document.createElement('input');
   box.type = 'checkbox';
   box.className = 'bulk-check';
@@ -298,6 +383,7 @@ function bulkCell(key, id) {
  * 传数组的话它永远只知道第一次渲染时的那批 id。
  */
 function bulkHeader(key, getIds) {
+  if (key === 'user' && !canWrite('users')) return document.createElement('span');
   const box = document.createElement('input');
   box.type = 'checkbox';
   box.className = 'bulk-check';
@@ -330,7 +416,7 @@ function refreshBulkBar(key) {
   const count = $(key + 'BulkCount');
   const n = bulkState[key].size;
 
-  if (bar) bar.hidden = n === 0;
+  if (bar) bar.hidden = (key === 'user' && !canWrite('users')) || n === 0;
   if (count) count.textContent = `已选 ${n} 项`;
   if (key === 'q') syncBankChecks();
   else {
@@ -2483,7 +2569,7 @@ async function loadRanking() {
     headers:() => ['名次','考生','总分','做题 / 打卡 / 考试','通过','提交','最近提交'],
     row:r => [
       badge('#'+r.rank,r.rank <= 3 ? 'time' : 'ended'),
-      tinyBtn((r.nickname || r.username)+(r.role === 'admin' ? '（管理员）' : ''),() => openSubmissions(r),'rec-link'),
+      tinyBtn((r.nickname || r.username)+(r.role !== 'student' ? '（'+roleName(r.role)+'）' : ''),() => openSubmissions(r),'rec-link'),
       r.total,[r.practiceScore,r.activeScore,r.examScore].join(' / '),
       r.solved+' / '+data.questionTotal, r.submissions,fmtTime(r.lastAt),
     ],
@@ -2953,8 +3039,8 @@ async function loadUsers() {
       role.title = '超级管理员：保留账号，不可降级、不可删除';
       role.textContent = '超级管理员';
     } else {
-      role.className = u.role === 'admin' ? 'tag tag-admin' : 'tag';
-      role.textContent = u.role === 'admin' ? '管理员' : '学生';
+      role.className = u.role === 'admin' ? 'tag tag-admin' : u.role === 'student' ? 'tag' : 'tag tag-staff';
+      role.textContent = roleName(u.role);
     }
 
     const actions = document.createElement('span');
@@ -2966,26 +3052,44 @@ async function loadUsers() {
      * 服务端对超管的三类操作（改角色/重置密码/删除）都会 403，
      * 但把按钮摆在那、点了才报错，等于告诉人「这里有功能但被禁了」——
      * 不如根本不给入口。见 return 前的 isSuperU 判断。
+     *
+     * 受限角色（教师/助教）对 users 只有查看权限：同样不渲染写操作按钮，
+     * 批量勾选也被隐藏；服务端仍会做最终拦截。
      */
     const isSuperU = !!u.super;
     const isSelf = me && me.id === u.id;
+    const canManage = canWrite('users');
 
     actions.append(tinyBtn('提交', () => openSubmissions(u),'tiny rec-primary'));
-    if (!isSuperU && !isSelf) actions.append(tinyBtn(u.role === 'admin' ? '降为学生' : '设为管理员', async () => {
-      if (!confirm('确认将 '+u.username+' 的角色改为'+(u.role === 'admin' ? '学生' : '管理员')+'？')) return;
-      try {
-        await api.adminSetRole(u.id, u.role === 'admin' ? 'student' : 'admin');
-        say(`已更新 ${u.username} 的角色`, 'ok');
-        await refresh();
-      } catch (err) {
-        say(err.message || '操作失败', 'bad');
+
+    if (canManage && !isSuperU && !isSelf) {
+      /* 角色切换：教师/助教/监考员/管理员/学生，统一一个下拉 */
+      const pick = document.createElement('select');
+      pick.className = 'role-select';
+      pick.setAttribute('aria-label', `修改 ${u.username} 的角色`);
+      for (const [value, label] of [['student', '学生'], ['teacher', '教师'], ['assistant', '助教'], ['proctor', '监考员'], ['admin', '管理员']]) {
+        const opt = document.createElement('option');
+        opt.value = value;
+        opt.textContent = label;
+        if (u.role === value) opt.selected = true;
+        pick.append(opt);
       }
-    }));
+      pick.addEventListener('change', async () => {
+        const next = pick.value;
+        try {
+          await api.adminSetRole(u.id, next);
+          say(`已把 ${u.username} 的角色改为${roleName(next)}`, 'ok');
+          await refresh();
+        } catch (err) {
+          say(err.message || '操作失败', 'bad');
+          pick.value = u.role;
+        }
+      });
+      actions.append(pick);
+    }
 
-    if (!isSelf && !isSuperU) {
+    if (canManage && !isSelf && !isSuperU) {
       actions.append(tinyBtn('重置密码', async () => {
-        if (!window.confirm(`为 ${u.username} 签发一次性临时口令？此操作会使该账号的现有会话失效。`)) return;
-
         try {
           const result = await api.adminResetPassword(u.id);
           window.prompt('请将此口令交给用户。15 分钟内可用，用户登录时须设置新密码。', result.temporaryPassword);
@@ -2996,9 +3100,8 @@ async function loadUsers() {
       }));
     }
 
-    if (!isSelf && !isSuperU) {
+    if (canManage && !isSelf && !isSuperU) {
       actions.append(tinyBtn('删除', async () => {
-        if (!window.confirm(`删除用户 ${u.username}？其提交记录会保留但归属显示为"已删除"。`)) return;
         try {
           await api.adminDeleteUser(u.id);
           say(`已删除 ${u.username}`, 'ok');
@@ -3070,11 +3173,11 @@ async function loadUsers() {
   directories.user({
     data:users, row, filename:'用户清单.csv',
     fields:['昵称','用户名','角色','班级','注册时间','最近登录'],
-    values:u => [u.nickname || u.username,u.username,u.super ? '超级管理员' : u.role === 'admin' ? '管理员' : '学生',
+    values:u => [u.nickname || u.username,u.username,u.super ? '超级管理员' : roleName(u.role),
       u.classes.map(c => c.name).join('、'),fmtTime(u.createdAt),fmtTime(u.lastLoginAt)],
     headers:page => [bulkHeader('user',() => page.filter(eligible).map(u => u.id)),
       '昵称','用户名','角色','班级','注册时间','最近登录','操作'],
-    search:u => [u.nickname,u.username,u.role === 'admin' ? '管理员' : '学生',...u.classes.map(c => c.name)].join(' '),
+    search:u => [u.nickname,u.username,roleName(u.role),...u.classes.map(c => c.name)].join(' '),
     match:u => {
       const role = $('userRole').value, active = $('userActive').value, cls = $('userClass').value;
       if (role && role !== u.role) return false;
@@ -5043,6 +5146,429 @@ async function loadExams() {
   examCatalog(['名称','状态','题数','时长','开始时间','已交卷','操作'],rows);
 }
 
+/* ================= 后台洞察：事件中心 / 数据大屏 / 题库质量 / 自动备份 ================= */
+
+/* ---------------- 事件中心 ---------------- */
+let adminEventsState = { items: [], unread: 0, total: 0, webhook: null };
+let evUnreadOnly = false;
+let dashDays = 14;
+let qualityState = null;
+let qualityPage = 0;
+const QUALITY_PAGE_SIZE = 50;
+let realtimeRefreshTimer = null;
+
+function levelLabel(level) { return level === 'critical' ? '严重' : level === 'warn' ? '提醒' : '信息'; }
+
+function paintEventBadge() {
+  const btn = $('adminEventBtn');
+  if (btn) btn.dataset.unread = String(adminEventsState.unread || 0);
+}
+
+function renderEvents() {
+  const box = $('evList');
+  if (!box) return;
+  const level = $('evLevel')?.value || '';
+  const items = adminEventsState.items.filter(e => (!level || e.level === level) && (!evUnreadOnly || !e.read));
+  const unreadBtn = $('evUnread');
+  if (unreadBtn) {
+    unreadBtn.setAttribute('aria-pressed', String(evUnreadOnly));
+    unreadBtn.classList.toggle('is-active', evUnreadOnly);
+  }
+  const status = $('evStatus');
+  if (status) {
+    const hook = adminEventsState.webhook;
+    status.textContent = `${adminEventsState.total} 条事件 · ${adminEventsState.unread} 条未读`
+      + (hook?.enabled ? ` · Webhook 已启用（${hook.format}，≥${hook.minLevel}）` : ' · 未配置 Webhook（PYEXAM_ADMIN_WEBHOOK_URL）');
+  }
+  if (!items.length) {
+    const empty = document.createElement('p');
+    empty.className = 'ev-empty';
+    empty.textContent = evUnreadOnly ? '没有未读事件' : '暂无事件';
+    box.replaceChildren(empty);
+    return;
+  }
+  box.replaceChildren(...items.map(event => {
+    const card = document.createElement('article');
+    card.className = 'ev-item is-' + event.level + (event.read ? ' is-read' : '');
+    card.dataset.id = event.id;
+    const dot = document.createElement('span');
+    dot.className = 'ev-dot';
+    dot.setAttribute('aria-hidden', 'true');
+    const main = document.createElement('div');
+    main.className = 'ev-main';
+    const top = document.createElement('div');
+    top.className = 'ev-top';
+    const title = document.createElement('strong');
+    title.className = 'ev-title';
+    title.textContent = event.title || '事件';
+    const tag = document.createElement('span');
+    tag.className = 'ev-level';
+    tag.textContent = levelLabel(event.level);
+    const time = document.createElement('time');
+    time.className = 'ev-time';
+    time.textContent = fmtTime(event.at);
+    time.dateTime = new Date(event.at).toISOString();
+    top.append(title, tag, time);
+    main.append(top);
+    if (event.detail) {
+      const detail = document.createElement('p');
+      detail.className = 'ev-detail';
+      detail.textContent = event.detail;
+      main.append(detail);
+    }
+    const meta = document.createElement('p');
+    meta.className = 'ev-meta';
+    meta.textContent = [event.type, event.scope ? '模块 ' + event.scope : ''].filter(Boolean).join(' · ');
+    main.append(meta);
+    card.append(dot, main);
+    if (event.view && canView(event.view)) {
+      const go = document.createElement('button');
+      go.type = 'button';
+      go.className = 'btn small ev-go';
+      go.textContent = '查看';
+      go.addEventListener('click', () => {
+        if (!event.read) markEventRead(event.id);
+        showView(event.view);
+      });
+      card.append(go);
+    }
+    if (!event.read) card.append(tinyBtn('标记已读', () => markEventRead(event.id), 'tiny ev-read'));
+    return card;
+  }));
+}
+
+async function markEventRead(id) {
+  try {
+    await api.adminEventsRead([id]);
+    const hit = adminEventsState.items.find(e => e.id === id);
+    if (hit && !hit.read) {
+      hit.read = true;
+      adminEventsState.unread = Math.max(0, adminEventsState.unread - 1);
+    }
+    paintEventBadge();
+    renderEvents();
+  } catch (err) {
+    say(err.message || '标记失败', 'bad');
+  }
+}
+
+async function loadEvents() {
+  const data = await api.adminEvents({ limit: 100 });
+  adminEventsState = {
+    items: data.items || [],
+    unread: data.unread || 0,
+    total: data.total || 0,
+    webhook: data.webhook || null,
+  };
+  paintEventBadge();
+  renderEvents();
+}
+
+/* ---------------- 数据大屏 ---------------- */
+async function loadDashboard() {
+  const data = await api.adminDashboard(dashDays);
+  const t = data.totals || {};
+  metrics('dash', [
+    ['区间提交', t.submissions ?? 0, 'all'],
+    ['通过率', (t.passRate ?? 0) + '%', 'ok'],
+    ['活跃用户', t.activeUsers ?? 0, 'active'],
+    ['新增用户', t.newUsers ?? 0, 'time'],
+    ['考试场次', t.exams ?? 0, 'time'],
+  ]);
+  const note = $('dashNote');
+  if (note) note.textContent = `近 ${data.days} 天：提交 ${t.submissions ?? 0} 次，通过率 ${t.passRate ?? 0}%，活跃用户 ${t.activeUsers ?? 0} 人`;
+  const rows = data.rows || [];
+  const chart = $('dashChart');
+  if (chart) {
+    const maxSub = Math.max(1, ...rows.map(r => r.submissions));
+    const maxActive = Math.max(1, ...rows.map(r => r.activeUsers));
+    chart.replaceChildren(...rows.map(r => {
+      const col = document.createElement('div');
+      col.className = 'dash-col';
+      col.title = `${r.date}：提交 ${r.submissions} · 通过 ${r.accepted} · 活跃 ${r.activeUsers}`;
+      const bar = document.createElement('div');
+      bar.className = 'dash-bar';
+      const sub = document.createElement('i');
+      sub.className = 'dash-sub';
+      sub.style.height = Math.max(r.submissions ? 3 : 0, (r.submissions / maxSub) * 100) + '%';
+      const ok = document.createElement('i');
+      ok.className = 'dash-ok';
+      ok.style.height = (r.accepted / maxSub) * 100 + '%';
+      const active = document.createElement('i');
+      active.className = 'dash-active';
+      active.style.bottom = (r.activeUsers / maxActive) * 100 + '%';
+      bar.append(sub, ok, active);
+      const label = document.createElement('span');
+      label.textContent = r.date.slice(5);
+      col.append(bar, label);
+      return col;
+    }));
+  }
+  const table = $('dashTable');
+  if (table) {
+    table.replaceChildren();
+    renderTable(table, ['日期', '提交', '通过', '通过率', '活跃用户', '新增用户', '考试'], [...rows].reverse().map(r => [
+      r.date, r.submissions, r.accepted, r.passRate + '%', r.activeUsers, r.newUsers, r.exams,
+    ]));
+  }
+}
+
+/* ---------------- 题库质量 ---------------- */
+async function loadQuality() {
+  qualityState = await api.adminQuality();
+  const s = qualityState.summary || {};
+  const topicSel = $('qualityTopic');
+  if (topicSel) {
+    const current = topicSel.value;
+    const topics = [...new Set(qualityState.rows.map(r => r.topic).filter(Boolean))].sort();
+    topicSel.replaceChildren(new Option('全部专题', ''), ...topics.map(t => new Option(t, t)));
+    if (topics.includes(current)) topicSel.value = current;
+  }
+  metrics('quality', [
+    ['题库总题数', s.total ?? 0, 'all'],
+    ['已作答', s.attempted ?? 0, 'active'],
+    ['偏难题', s.hard ?? 0, 'fail'],
+    ['偏易题', s.easy ?? 0, 'ok'],
+    ['无人作答', s.unattempted ?? 0, 'time'],
+  ]);
+  qualityPage = 0;
+  renderQuality();
+}
+
+function qualityFiltered() {
+  if (!qualityState) return [];
+  const key = ($('qualityFilter')?.value || '').trim().toLowerCase();
+  const topic = $('qualityTopic')?.value || '';
+  const status = $('qualityStatus')?.value || '';
+  const sort = $('qualitySort')?.value || 'attempts';
+  const rows = qualityState.rows.filter(r => (
+    (!topic || r.topic === topic)
+    && (!status || r.status === status)
+    && (!key || (r.code + ' ' + r.title).toLowerCase().includes(key))
+  ));
+  const sorters = {
+    attempts: (a, b) => b.attempts - a.attempts || b.accepted - a.accepted,
+    passAsc: (a, b) => a.passRate - b.passRate || b.attempts - a.attempts,
+    passDesc: (a, b) => b.passRate - a.passRate || b.attempts - a.attempts,
+    code: (a, b) => a.code.localeCompare(b.code),
+  };
+  return [...rows].sort(sorters[sort] || sorters.attempts);
+}
+
+function renderQuality() {
+  const box = $('qualityTable');
+  if (!box) return;
+  const rows = qualityFiltered();
+  const total = rows.length;
+  const pages = Math.max(1, Math.ceil(total / QUALITY_PAGE_SIZE));
+  if (qualityPage >= pages) qualityPage = pages - 1;
+  const pageRows = rows.slice(qualityPage * QUALITY_PAGE_SIZE, (qualityPage + 1) * QUALITY_PAGE_SIZE);
+  const count = $('qualityCount');
+  if (count) count.textContent = `显示 ${total} / ${qualityState?.rows.length || 0} 题`;
+  const statusLabels = { hard: '偏难', easy: '偏易', unattempted: '无人作答', normal: '正常' };
+
+  const cells = pageRows.map(r => {
+    const title = document.createElement('div');
+    title.className = 'qcell';
+    const code = document.createElement('span');
+    code.className = 'qcode';
+    code.textContent = r.code;
+    const name = document.createElement('span');
+    name.className = 'qname';
+    name.textContent = r.title;
+    title.append(code, name);
+
+    const rate = document.createElement('div');
+    rate.className = 'rate';
+    const track = document.createElement('span');
+    track.className = 'rate-track';
+    const fill = document.createElement('i');
+    fill.style.width = Math.round(r.passRate * 100) + '%';
+    track.append(fill);
+    const value = document.createElement('b');
+    value.textContent = Math.round(r.passRate * 100) + '%';
+    rate.append(track, value);
+
+    const tag = document.createElement('span');
+    tag.className = 'qstatus is-' + r.status;
+    tag.textContent = statusLabels[r.status] || r.status;
+    return [
+      title, r.topic || '—', r.level || '—',
+      r.attempts, `${r.solvedUsers} / ${r.learners}`, rate,
+      r.avgAttempts ? String(r.avgAttempts) : '—', tag,
+    ];
+  });
+
+  box.replaceChildren();
+  renderTable(box, ['题目', '专题', '难度', '提交', '通过 / 作答人数', '通过率', '通过者平均尝试', '状态'], cells);
+
+  const pagerEl = document.createElement('div');
+  pagerEl.className = 'rec-pages';
+  const prev = document.createElement('button');
+  prev.type = 'button';
+  prev.className = 'btn small';
+  prev.textContent = '上一页';
+  prev.disabled = qualityPage <= 0;
+  prev.addEventListener('click', () => { qualityPage -= 1; renderQuality(); });
+  const next = document.createElement('button');
+  next.type = 'button';
+  next.className = 'btn small';
+  next.textContent = '下一页';
+  next.disabled = qualityPage >= pages - 1;
+  next.addEventListener('click', () => { qualityPage += 1; renderQuality(); });
+  const label = document.createElement('span');
+  label.textContent = `第 ${qualityPage + 1} / ${pages} 页`;
+  pagerEl.append(prev, label, next);
+  box.append(pagerEl);
+}
+
+function exportQualityCsv() {
+  if (!qualityState) return;
+  const rows = qualityFiltered();
+  const esc = v => {
+    const s = String(v ?? '');
+    return /[",\r\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+  };
+  /* 公式注入防护：题面/标题以 = + - @ 开头时前面补单引号 */
+  const safe = v => {
+    const s = String(v ?? '');
+    return /^[=+\-@]/.test(s) ? "'" + s : s;
+  };
+  const lines = [['题号', '标题', '专题', '难度', '已发布', '提交次数', '通过次数', '通过率%', '作答人数', '通过人数', '通过者平均尝试', '最近提交', '状态']];
+  for (const r of rows) {
+    lines.push([
+      r.code, r.title, r.topic, r.level, r.published ? '是' : '否',
+      r.attempts, r.accepted, Math.round(r.passRate * 100),
+      r.learners, r.solvedUsers, r.avgAttempts,
+      r.lastAt ? fmtTime(r.lastAt) : '', r.status,
+    ]);
+  }
+  const csv = '\ufeff' + lines.map(row => row.map(cell => esc(safe(cell))).join(',')).join('\r\n');
+  const stamp = new Date().toLocaleDateString('sv-SE');
+  downloadText(`题库质量-${stamp}.csv`, csv, 'text/csv;charset=utf-8');
+}
+
+/* ---------------- 自动备份 ---------------- */
+function fmtDuration(ms) {
+  if (!ms) return '—';
+  if (ms % 3600000 === 0) return ms / 3600000 + ' 小时';
+  if (ms % 60000 === 0) return ms / 60000 + ' 分钟';
+  return Math.round(ms / 1000) + ' 秒';
+}
+
+async function loadAutoBackups() {
+  const list = $('autoBackupList');
+  if (!list) return;
+  const data = await api.adminBackups();
+  const note = $('autoBackupNote');
+  if (note) note.textContent = `每 ${fmtDuration(data.intervalMs)} 检查一次 · 保留最近 ${data.keep} 份 · 当前 ${data.items.length} 份`;
+  const rows = (data.items || []).map(item => {
+    const dl = document.createElement('button');
+    dl.type = 'button';
+    dl.className = 'tiny';
+    dl.textContent = '下载';
+    dl.addEventListener('click', () => api.adminDownloadBackup(item.name).catch(err => say(err.message || '下载失败', 'bad')));
+    return [item.name, fmtTime(item.at), fmtBytes(item.size), dl];
+  });
+  list.replaceChildren();
+  if (!rows.length) {
+    const empty = document.createElement('p');
+    empty.className = 'note';
+    empty.textContent = '还没有自动备份，可点击「立即备份」生成第一份。';
+    list.append(empty);
+    return;
+  }
+  renderTable(list, ['文件', '生成时间', '大小', '操作'], rows);
+}
+
+/* ---------------- 实时事件与绑定 ---------------- */
+function scheduleRealtimeRefresh() {
+  if (!navigationReady) return;
+  if (['edit', 'import', 'publish', 'knowledge'].includes(currentView())) return;
+  clearTimeout(realtimeRefreshTimer);
+  realtimeRefreshTimer = setTimeout(() => {
+    if (!document.hidden) refresh({ automatic: true }).catch(() => null);
+  }, 2500);
+}
+
+function bindInsights() {
+  $('adminEventBtn')?.addEventListener('click', () => showView('events'));
+
+  $('evLevel')?.addEventListener('change', renderEvents);
+  $('evUnread')?.addEventListener('click', () => { evUnreadOnly = !evUnreadOnly; renderEvents(); });
+  $('evReadAll')?.addEventListener('click', async () => {
+    try {
+      await api.adminEventsRead();
+      adminEventsState.items.forEach(e => { e.read = true; });
+      adminEventsState.unread = 0;
+      paintEventBadge();
+      renderEvents();
+      say('已全部标记已读', 'ok');
+    } catch (err) {
+      say(err.message || '操作失败', 'bad');
+    }
+  });
+  $('evRefresh')?.addEventListener('click', () => {
+    loadEvents().then(() => say('事件已刷新', 'ok')).catch(err => say(err.message || '刷新失败', 'bad'));
+  });
+
+  for (const btn of document.querySelectorAll('[data-dash-days]')) {
+    btn.addEventListener('click', () => {
+      dashDays = Number(btn.dataset.dashDays) || 14;
+      for (const b of document.querySelectorAll('[data-dash-days]')) {
+        const on = b === btn;
+        b.classList.toggle('is-active', on);
+        b.setAttribute('aria-pressed', String(on));
+      }
+      loadDashboard().catch(err => say(err.message || '加载失败', 'bad'));
+    });
+  }
+
+  for (const id of ['qualityFilter', 'qualityStatus', 'qualitySort']) {
+    $(id)?.addEventListener(id === 'qualityFilter' ? 'input' : 'change', () => { qualityPage = 0; renderQuality(); });
+  }
+  $('qualityTopic')?.addEventListener('change', () => { qualityPage = 0; renderQuality(); });
+  $('qualityReset')?.addEventListener('click', () => {
+    if ($('qualityFilter')) $('qualityFilter').value = '';
+    if ($('qualityTopic')) $('qualityTopic').value = '';
+    if ($('qualityStatus')) $('qualityStatus').value = '';
+    if ($('qualitySort')) $('qualitySort').value = 'attempts';
+    qualityPage = 0;
+    renderQuality();
+  });
+  $('qualityExport')?.addEventListener('click', exportQualityCsv);
+
+  $('autoBackupRun')?.addEventListener('click', async () => {
+    const btn = $('autoBackupRun');
+    if (!btn || btn.disabled) return;
+    const label = btn.textContent;
+    btn.disabled = true;
+    btn.textContent = '备份中…';
+    try {
+      const r = await api.adminRunBackup();
+      say('已生成自动备份：' + (r.result?.name || ''), 'ok');
+      await loadAutoBackups();
+    } catch (err) {
+      say(err.message || '备份失败', 'bad');
+    } finally {
+      btn.disabled = false;
+      btn.textContent = label;
+    }
+  });
+
+  document.addEventListener('admin-event', evt => {
+    const event = evt?.detail;
+    if (!event) return;
+    adminEventsState.items.unshift(event);
+    if (adminEventsState.items.length > 200) adminEventsState.items.length = 200;
+    adminEventsState.total = Math.max(adminEventsState.total || 0, adminEventsState.items.length);
+    adminEventsState.unread = (adminEventsState.unread || 0) + 1;
+    paintEventBadge();
+    if (currentView() === 'events') renderEvents();
+    scheduleRealtimeRefresh();
+  });
+}
+
 const lastUpdate = new Map();
 function paintSyncStatus() {
   const view = currentView();
@@ -5063,7 +5589,9 @@ async function refresh({ entering = false, automatic = false } = {}) {
     submissions: loadSubmissions, questions: loadQuestions, exams: loadExams,
     assignments: loadAssignments, classes: loadClasses, audit: loadAudit,
     security: loadSecurity,
-    system: loadSystem, knowledge: () => knowledgeView.load(),
+    dashboard: loadDashboard, events: loadEvents, quality: loadQuality,
+    system: async () => { await loadSystem(); await loadAutoBackups().catch(() => null); },
+    knowledge: () => knowledgeView.load(),
     edit: loadedViews.has('edit') ? null : initEditor,
     publish: entering || !loadedViews.has('publish') ? syncPublishScope : null,
   };
@@ -5126,7 +5654,15 @@ async function main() {
   /* 页头显示昵称，和学生端一致；用户名只在用户表里出现 */
   const shownName = me.nickname || me.username;
 
-  if (me.role !== 'admin') {
+  /*
+   * 权限：受限角色（教师/助教/监考员）能进入后台，但只能看到被授权的模块。
+   * 没拿到权限描述时只放行管理员（沿用旧行为）；学生永远进不来。
+   */
+  let perms = null;
+  try { perms = await api.adminPermissions(); } catch { perms = null; }
+  if (perms) adminPerms = perms;
+
+  if (!(me.role === 'admin' || (perms && perms.staff))) {
     $('userBadge').textContent = shownName;
     say('需要管理员权限，正在返回主页…', 'bad');
     setTimeout(() => { location.href = '/'; }, 1200);
@@ -5137,10 +5673,12 @@ async function main() {
   const badgeEl = $('userBadge');
   if (badgeEl) {
     /* 和学生端同一套：超管金色、管理员橙 */
-    badgeEl.textContent = shownName + (me.super ? ' · 超级管理员' : ' · 管理员');
-    badgeEl.title = me.super ? '超级管理员：最高权限，保留账号' : '';
-    badgeEl.classList.toggle('is-super', !!me.super);
-    badgeEl.classList.toggle('is-admin', !me.super);
+    const isSuper = !!me.super;
+    const roleText = isSuper ? '超级管理员' : roleName(me.role);
+    badgeEl.textContent = shownName + ' · ' + roleText;
+    badgeEl.title = isSuper ? '超级管理员：最高权限，保留账号' : `当前角色：${roleText}`;
+    badgeEl.classList.toggle('is-super', isSuper);
+    badgeEl.classList.toggle('is-admin', !isSuper);
   }
 
   bindAccountModal();
@@ -5281,9 +5819,7 @@ async function main() {
       const ids = [...bulkState.user];
       if (!ids.length) return;
 
-      const label = role === 'admin' ? '管理员' : '学生';
-      if (!window.confirm(`把选中的 ${ids.length} 个用户设为${label}？`)) return;
-
+      const label = roleName(role);
       btn.disabled = true;
       try {
         const r = await api.adminBulkRole(ids, role);
@@ -6206,7 +6742,16 @@ async function main() {
     };
   }
 
+  bindInsights();
+  applyAdminPermissions();
+  /* 地址栏指向无权限的视图（收藏夹/分享链接）时，切回第一个可用视图 */
+  if (adminPerms && !adminPerms.views.includes(currentView())) {
+    const fallback = firstAllowedView();
+    history.replaceState(null, '', '#' + fallback);
+    showView(fallback, { scroll: false });
+  }
   navigationReady = true;
+  loadEvents().catch(() => null);
   installNavigator(() => $('qPreview').hidden, () =>
     [...document.querySelectorAll('.nav-item[data-view]')].filter(btn => !btn.hidden)
       .map(btn => ['后台', btn.textContent.trim(), () => btn.click()]));
@@ -6303,8 +6848,8 @@ function renderAccountModal() {
       const tag = document.createElement('span');
       /* 和学生端一致：超管是独立的一档，用金色区分 */
       tag.className = 'acct-role'
-        + (opts.super ? ' is-super' : opts.role === 'admin' ? ' is-admin' : '');
-      tag.textContent = opts.super ? '超级管理员' : opts.role === 'admin' ? '管理员' : '学生';
+        + (opts.super ? ' is-super' : opts.role === 'admin' ? ' is-admin' : opts.role !== 'student' ? ' is-staff' : '');
+      tag.textContent = opts.super ? '超级管理员' : roleName(opts.role);
       dd.append(tag);
     } else {
       dd.textContent = value || '—';

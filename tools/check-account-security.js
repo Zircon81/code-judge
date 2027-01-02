@@ -239,7 +239,8 @@ try {
   assert.ok(authSrc.includes('registerGuard') && authSrc.includes('noteRegister'), '注册流程应接入 IP 限流');
   assert.ok(authSrc.includes('scope,') && authSrc.includes('session }'), '会话应记录网段并随校验结果返回');
   assert.ok(indexSrc.includes('checkIpBlock(clientIp(req))') && indexSrc.includes('checkSession({'), '入口应接入 IP 拦截与会话漂移检测');
-  assert.ok(indexSrc.includes("process.env.TRUST_PROXY === '1'"), '默认不信任 X-Forwarded-For，需显式开启 TRUST_PROXY');
+  const configSrc = read('server/config.js');
+  assert.ok(indexSrc.includes('TRUST_PROXY') && configSrc.includes("TRUST_PROXY = process.env.TRUST_PROXY === '1'"), '默认不信任 X-Forwarded-For，需显式开启 TRUST_PROXY（集中配置在 server/config.js）');
   assert.ok(routesSrc.includes('challengeToken') && routesSrc.includes('challenge: err.challenge'), '登录路由应透传挑战令牌与挑战数据');
   const adminHtml = read('public/admin.html');
   const adminJs = read('public/js/admin.js');

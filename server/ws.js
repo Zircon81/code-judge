@@ -16,12 +16,16 @@
  * 不带鉴权的 WebSocket 等于给所有人开了一条绕过登录的通道。
  */
 import { RUNTIME } from './config.js';
+import { levelOf } from './admin-permissions.js';
 import crypto from 'node:crypto';
 
 const GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
 
 /** 所有在线连接：userId -> Set<socket> */
 const clients = new Map();
+
+/** 在线用户的角色，用于管理端事件按权限域推送（连接时从会话用户取）。 */
+const roles = new Map();
 
 /** 心跳间隔。半分钟一次，比大多数代理的 60 秒空闲超时短。 */
 const PING_MS = RUNTIME.wsPingMs;
@@ -110,15 +114,19 @@ function decodeFrames(buf) {
 
 /* ---------------- 连接管理 ---------------- */
 
-function addClient(userId, socket) {
+function addClient(userId, socket, role = '') {
   if (!clients.has(userId)) clients.set(userId, new Set());
   clients.get(userId).add(socket);
+  if (role) roles.set(userId, role);
 
   socket.on('close', () => {
     const set = clients.get(userId);
     if (!set) return;
     set.delete(socket);
-    if (!set.size) clients.delete(userId);
+    if (!set.size) {
+      clients.delete(userId);
+      roles.delete(userId);
+    }
   });
 
   socket.on('error', () => {
@@ -158,6 +166,24 @@ export function broadcastQuotaChange(){
   for(const userId of clients.keys())pushToUser(userId,{type:'ai.quota.changed'});
 }
 
+/**
+ * 给所有具备某权限域（默认工作台）的在线员工推送消息。
+ * 学生连接不会收到任何管理端事件；受限角色按其权限域过滤（如安全事件只推给有 security 权限的人）。
+ */
+export function pushToStaff(message, scope = 'overview') {
+  const text = typeof message === 'string' ? message : JSON.stringify(message);
+  let sent = 0;
+  for (const [userId, set] of clients) {
+    const role = roles.get(userId);
+    if (!role || role === 'student') continue;
+    if (levelOf(role, scope) === 'none') continue;
+    for (const socket of set) {
+      if (sendTo(socket, text)) sent += 1;
+    }
+  }
+  return sent;
+}
+
 /** 在线人数（去重到人，不是连接数）。 */
 export function onlineCount() {
   return clients.size;
@@ -182,6 +208,7 @@ export async function handleUpgrade(req, socket, verify) {
    * 代价是 token 可能进服务端访问日志，所以 /ws 这条不记日志。
    */
   let userId = '';
+  let userRole = '';
   try {
     const url = new URL(req.url, 'http://localhost');
 
@@ -212,6 +239,7 @@ export async function handleUpgrade(req, socket, verify) {
 
     if (!user?.id) throw new Error('unauthorized');
     userId = String(user.id);
+    userRole = String(user.role || '');
   } catch {
     socket.write('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n');
     socket.destroy();
@@ -259,7 +287,7 @@ export async function handleUpgrade(req, socket, verify) {
     }
   });
 
-  addClient(userId, socket);
+  addClient(userId, socket, userRole);
 
   /* 立刻回一条 ready，前端据此点亮「实时」状态 */
   sendTo(socket, JSON.stringify({ type: 'ready', at: Date.now() }));
@@ -286,6 +314,7 @@ export function closeAll() {
     }
   }
   clients.clear();
+  roles.clear();
   if (pingTimer) {
     clearInterval(pingTimer);
     pingTimer = null;

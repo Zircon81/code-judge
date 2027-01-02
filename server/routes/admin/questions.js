@@ -69,7 +69,7 @@ export function createAdminQuestionsRoutes($ctx) {
 
       try {
         const all = await listUsers();
-        const students = all.filter(u => u.role !== 'admin');
+        const students = all.filter(u => u.role === 'student');
         const asgs = await listAssignments({ role: 'admin', students });
         for (const a of asgs) {
           for (const qid of a.questionIds || []) addRef(qid, 'assignment', a.title);

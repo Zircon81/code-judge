@@ -21,6 +21,7 @@ data/net.json
 data/*.json
 data/*.sqlite*
 data/*.key
+data/backups/
 data/*.db*
 data/**/*.log
 # 本地凭据、开发工具与分发包

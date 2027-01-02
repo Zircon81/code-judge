@@ -17,6 +17,8 @@ import { readFile, stat, mkdir, writeFile, realpath, statfs } from 'node:fs/prom
 import { fileURLToPath } from 'node:url';
 import { sourceMatches } from './source-match.js';
 import { auditLabel } from '../public/js/audit-labels.js';
+import { roleLabelOf } from './admin-permissions.js';
+import { startAutoBackup } from './auto-backup.js';
 import { internalId, questionCode } from '../public/js/question-codes.js';
 import { registerInstance } from './windows-instance.js';
 import { ensureCertificate, PFX_PASSPHRASE } from './cert.js';
@@ -516,7 +518,7 @@ async function expandExamAudience(classIds = [], participants = []) {
   if (!cls.length) return { participants: ids, classIds: [] };
 
   const allUsers = await listUsers();
-  const students = allUsers.filter(u => u.role !== 'admin');
+  const students = allUsers.filter(u => u.role === 'student');
   const fromClasses = await membersOfClasses(cls, students);
 
   if (!fromClasses.length) {
@@ -531,7 +533,7 @@ async function expandExamAudience(classIds = [], participants = []) {
 
 /** 角色名转中文：审计是给人看的，记 student/admin 还得再翻译一次。 */
 function roleLabel(r) {
-  return r === 'admin' ? '管理员' : r === 'student' ? '学生' : String(r || '?');
+  return roleLabelOf(r);
 }
 
 /**
@@ -1023,7 +1025,9 @@ async function onRequest(req, res) {
     if (!res.headersSent) {
       sendJson(res, status, {
         error: status === 500 ? '服务器内部错误' : err.message,
-        ...(['PASSWORD_RESET_REQUIRED', 'JUDGE_QUEUE_TIMEOUT'].includes(err.code) ? { code: err.code } : {}),
+        ...(['PASSWORD_RESET_REQUIRED', 'JUDGE_QUEUE_TIMEOUT', 'ADMIN_CONFIRM_REQUIRED', 'ADMIN_CONFIRM_INVALID', 'ADMIN_FORBIDDEN'].includes(err.code)
+          ? { code: err.code } : {}),
+        ...(err.danger ? { danger: err.danger } : {}),
       });
     } else res.end();
   }
@@ -1265,6 +1269,9 @@ server.listen(PORT, HOST, async () => {
    * 推送走 WebSocket；不在线的人等下次打开页面，由前端那套补发 ——
    * 两套共用同一份服务端标记（data/reminders.json），不会重复。
    */
+  /* 自动备份：启动 1 分钟后首次检查（已有新备份则跳过），之后按配置间隔轮询 */
+  startAutoBackup();
+
   startReminderLoop({
     /*
      * 这里必须传真实的 `students` 和 `classMembers`。
@@ -1274,12 +1281,12 @@ server.listen(PORT, HOST, async () => {
      * 「全体」那条分支，返回的也是空数组，等于静默失败。
      */
     listAssignments: async () => {
-      const students = (await listUsers()).filter(u => u.role !== 'admin');
+      const students = (await listUsers()).filter(u => u.role === 'student');
       return listAssignments({
         userId: '', role: 'admin', students, classMembers: await classMemberMap(),
       });
     },
-    listStudents: async () => (await listUsers()).filter(u => u.role !== 'admin'),
+    listStudents: async () => (await listUsers()).filter(u => u.role === 'student'),
     classMembers: classMemberMap,
     push: pushToUser,
   });

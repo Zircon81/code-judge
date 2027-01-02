@@ -5,6 +5,9 @@
  *   POST /api/admin/security   手动处置：ban-ip / unban-ip / whitelist-ip / unwhitelist-ip /
  *                              lock-user / unlock-user / clear-events
  */
+import { requireDanger } from '../../admin-guard.js';
+import { recordAdminEvent } from '../../admin-events.js';
+
 export function createAdminSecurityRoutes($ctx) {
   const { listUsers, sendJson, readBody, audit } = $ctx;
   return async function adminSecurityRoutes(req, res, url, parts, route, method, action) {
@@ -27,6 +30,8 @@ export function createAdminSecurityRoutes($ctx) {
     if (method === 'POST') {
       const body = await readBody(req);
       const act = String(body?.action || '');
+      /* 改安全策略是高风险操作：确认词 + 原因 + 管理员密码 */
+      if (act === 'set-policy') await requireDanger(req, 'security.policy');
       try {
         if (act === 'lock-user') {
           const users = await listUsers();
@@ -43,6 +48,12 @@ export function createAdminSecurityRoutes($ctx) {
         }
         const result = await mod.applyAction({ ...body, action: act });
         audit(req, 'security.' + result.action, result.target, result.detail, true);
+        recordAdminEvent({
+          type: 'security.' + (result.action || act), level: 'warn',
+          title: `安全处置：${result.detail || result.action || act}`,
+          detail: `${req.user.nickname || req.user.username} 操作 · 目标 ${result.target || '—'}`,
+          scope: 'security', view: 'security',
+        }).catch(() => null);
         return sendJson(res, 200, { ok: true, ...result, snapshot: await mod.snapshot() });
       } catch (err) {
         return sendJson(res, err.status || 400, { error: err.message });

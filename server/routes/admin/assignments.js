@@ -23,7 +23,7 @@ export function createAdminAssignmentsRoutes($ctx) {
      */
     if (action === 'assignments') {
       const all = await listUsers();
-      const students = all.filter(u => u.role !== 'admin');
+      const students = all.filter(u => u.role === 'student');
       const cm = await classMemberMap();
 
       if (method === 'GET' && !parts[2]) {
@@ -195,7 +195,7 @@ export function createAdminAssignmentsRoutes($ctx) {
 
           if (assignees.length) {
             const all = await listUsers();
-            const studentIds = new Set(all.filter(u => u.role !== 'admin').map(u => u.id));
+            const studentIds = new Set(all.filter(u => u.role === 'student').map(u => u.id));
             dropped = assignees.filter(id => !studentIds.has(id));
             assignees = assignees.filter(id => studentIds.has(id));
           }
@@ -224,7 +224,7 @@ export function createAdminAssignmentsRoutes($ctx) {
           });
 
           const cm = await classMemberMap();
-          const total = assigneesOf(a, (await listUsers()).filter(u => u.role !== 'admin'), cm).length;
+          const total = assigneesOf(a, (await listUsers()).filter(u => u.role === 'student'), cm).length;
 
           audit(req, 'assignment.create', a.title,
             `${a.questionIds.length} 题 · `
@@ -262,7 +262,7 @@ export function createAdminAssignmentsRoutes($ctx) {
            */
           const patch = { ...body };
           if (Array.isArray(body.assignees)) {
-            const students = (await listUsers()).filter(u => u.role !== 'admin');
+            const students = (await listUsers()).filter(u => u.role === 'student');
             const alive = new Set(students.map(u => u.id));
             patch.assignees = body.assignees.map(String).filter(Boolean).filter(id => alive.has(id));
             if (body.assignees.length && !patch.assignees.length) {

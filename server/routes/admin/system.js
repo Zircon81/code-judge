@@ -3,6 +3,7 @@
  * 路由匹配顺序、错误文案、状态码与响应封装保持与拆分前一致；共享依赖经 $ctx 注入。
  */
 import { DATA_DIR } from '../../config.js';
+import { requireDanger } from '../../admin-guard.js';
 
 export function createAdminSystemRoutes($ctx) {
   const { https, path, stat, statfs, judge, resourceHistory, readJudgeStatus, exportSubmissions, exportSubmissionsSealed, buildSnapshot, verifySnapshot, restoreSnapshotOnline, beginDrain, beginSwap, finishReload, abort, recoveryPhase, lastRecovery, inFlight, listUsers, ROOT, SERVER_STARTED_AT, HOST, sendJson, sendDownload, readBody, audit, submissionsFormat, notesFormat } = $ctx;
@@ -299,6 +300,7 @@ export function createAdminSystemRoutes($ctx) {
 
     if (action === 'restore' && parts[2] === 'apply' && method === 'POST') {
       const body = await readBody(req);
+      await requireDanger(req, 'restore.apply');
       const snapshot = body?.snapshot;
 
       if (!snapshot || typeof snapshot !== 'object' || !snapshot.files) {

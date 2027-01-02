@@ -101,7 +101,7 @@ export function createLearningRoutes($ctx) {
    */
   if (route === 'assignments') {
     const all = await listUsers();
-    const students = all.filter(u => u.role !== 'admin');
+    const students = all.filter(u => u.role === 'student');
     const cm = await classMemberMap();
 
     if (method === 'GET' && !parts[1]) {

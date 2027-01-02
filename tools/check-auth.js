@@ -48,6 +48,12 @@ function client() {
     const headers = { ...(options.headers || {}) };
     if (cookie) headers.Cookie = cookie;
     if (token) headers.Authorization = 'Bearer ' + token;
+    /* 修改角色属于危险操作：确认词 + 原因 + 当前管理员密码 */
+    if (String(options.method || 'GET').toUpperCase() === 'POST' && /^\/api\/admin\/users\/[^/]+\/role$/.test(pathname)) {
+      headers['X-Admin-Confirm'] = 'ROLE';
+      headers['X-Admin-Reason'] = encodeURIComponent('auth regression test');
+      headers['X-Admin-Password'] = 'test-admin-pass';
+    }
 
     const res = await fetch(BASE + pathname, { ...options, headers });
 

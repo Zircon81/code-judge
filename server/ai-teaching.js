@@ -53,7 +53,7 @@ export async function examSummary(user, examId, body = {}) {
   const params = requestParams(user, body, 1000);
   if (params.error) return [params.status, { error: params.error }];
   const users = await listUsers();
-  setKnownStudents(users.filter(u => u.role !== 'admin').map(u => u.id));
+  setKnownStudents(users.filter(u => u.role === 'student').map(u => u.id));
   const questions = await loadQuestions();
   const names = new Map(users.map(u => [u.id, u.nickname || u.username]));
   const data = await resultsForExam(id, questions, names);

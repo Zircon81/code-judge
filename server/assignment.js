@@ -130,7 +130,7 @@ export function assigneesOf(a, students = [], classMembers = null) {
  * 管理员一律可见（他要在后台管），学生只看到布置给自己的。
  */
 export function visibleTo(a, userId, role, students = [], classMembers = null) {
-  if (role === 'admin') return true;
+  if (role !== 'student') return true;
   return assigneesOf(a, students, classMembers).includes(userId);
 }
 
@@ -145,11 +145,11 @@ export async function listAssignments({
 } = {}) {
   const all = await readAll();
 
-  const mine = role === 'admin'
+  const mine = role !== 'student'
     ? all
     : all.filter(a => visibleTo(a, userId, role, students, classMembers));
 
-  const sorted = role === 'admin'
+  const sorted = role !== 'student'
     ? [...mine].sort((x, y) => (y.createdAt || 0) - (x.createdAt || 0))
     : [...mine].sort((x, y) => {
       /* 未截止的排前面，其次按截止时间由近到远 */

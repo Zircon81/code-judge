@@ -72,7 +72,11 @@ try {
   /* 升为管理员 —— 这样伪造的第二个 super 是「降为普通管理员」而不是学生 */
   await fetch(BASE + `/api/admin/users/${reg.user?.id}/role`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + login1.token },
+    headers: {
+      'Content-Type': 'application/json', Authorization: 'Bearer ' + login1.token,
+      'X-Admin-Confirm': 'ROLE', 'X-Admin-Reason': encodeURIComponent('super-unique regression'),
+      'X-Admin-Password': ADMIN_PASS,
+    },
     body: JSON.stringify({ role: 'admin' }),
   });
 

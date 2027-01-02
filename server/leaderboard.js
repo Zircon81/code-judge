@@ -107,12 +107,18 @@ export function dayKey(ts, tzOffset = 0) {
  * @returns {Promise<{rows:Array, totalUsers:number, scoring:object, className?:string}>}
  */
 export async function buildLeaderboard({ limit = 50, classId = '', adminAll = false } = {}) {
-  const [subs, users, exams, questions] = await Promise.all([
+  const [subs, allUsers, exams, questions] = await Promise.all([
     readSubmissions(),
     listUsers(),
     listExams().catch(() => []),
     loadQuestions().catch(() => []),
   ]);
+
+  /*
+   * 只统计考生与管理员（保留旧行为）。
+   * 教师 / 助教 / 监考员是后台员工，不应出现在学生排行榜或班级排名里。
+   */
+  const users = allUsers.filter(u => u.role === 'student' || u.role === 'admin');
 
   /** 题目分值表，考试分要用。 */
   const scoreOf = new Map(

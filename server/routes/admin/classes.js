@@ -2,6 +2,8 @@
  * 由 server/index.js 的 handleApi 按领域拆分而来。
  * 路由匹配顺序、错误文案、状态码与响应封装保持与拆分前一致；共享依赖经 $ctx 注入。
  */
+import { requireDanger } from '../../admin-guard.js';
+
 export function createAdminClassesRoutes($ctx) {
   const { loadQuestions, readSubmissions, listClasses, getClass, createClass, updateClass, removeClass, changeMembers, decorate, parseRoster, rosterTemplate, rosterCsv, ensureClassesWithMembers, buildClassAnalytics, register, listUsers, sendJson, sendCsv, readBody, audit } = $ctx;
   /* 文件名日期按服务器本地时区取：toISOString 是 UTC，凌晨导出会差一天 */
@@ -23,7 +25,7 @@ export function createAdminClassesRoutes($ctx) {
      */
     if (action === 'classes') {
       const all = await listUsers();
-      const students = all.filter(u => u.role !== 'admin');
+      const students = all.filter(u => u.role === 'student');
 
       /* 班级学情：只读聚合，数据来自现有提交记录 */
       if (method === 'GET' && parts[3] === 'analytics') {
@@ -162,9 +164,10 @@ export function createAdminClassesRoutes($ctx) {
       }
 
       if (method === 'DELETE' && parts[2]) {
+        await requireDanger(req, 'classes.delete');
         try {
           const gone = await removeClass(parts[2]);
-          audit(req, 'class.delete', gone?.name || parts[2], `${(gone?.members || []).length} 人`);
+          audit(req, 'class.delete', gone?.name || parts[2], `${(gone?.members || []).length} 人` + (req.adminReason ? ` · 原因：${req.adminReason}` : ''));
           return sendJson(res, 200, { ok: true, id: parts[2] });
         } catch (err) {
           return sendJson(res, err.status || 400, { error: err.message });

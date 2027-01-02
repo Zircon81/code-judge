@@ -4,6 +4,8 @@
  */
 import { SCREEN_BODY_LIMIT } from '../config.js';
 import { clearExamGeo, observePresenceGeo } from '../exam-geo.js';
+import { recordAdminEvent } from '../admin-events.js';
+import { canAdmin, isStaffRole } from '../admin-permissions.js';
 
 /** 读取投屏上传的二进制请求体（限大小），不走 JSON 解析。 */
 function readRawBody(req, limit) {
@@ -101,9 +103,9 @@ export function createExamRoutes($ctx) {
       });
     }
 
-    // 考试记录：仅管理员
+    // 考试记录：后台员工（管理员 / 教师 / 助教 / 监考员）可读，学生不可
     if (action === 'list' && method === 'GET') {
-      if (req.user.role !== 'admin') return sendJson(res, 403, { error: '需要管理员权限' });
+      if (!isStaffRole(req.user.role)) return sendJson(res, 403, { error: '需要管理员权限' });
       return sendJson(res, 200, await listExams());
     }
 
@@ -153,12 +155,25 @@ export function createExamRoutes($ctx) {
         + `应考 ${Array.isArray(exam?.participants) && exam.participants.length
           ? exam.participants.length + ' 人' : '全体学生'}`);
 
+      recordAdminEvent({
+        type: 'exam.start', level: 'info',
+        title: `考试已发布：${exam?.title || body.title || '未命名考试'}`,
+        detail: `${(exam?.questionIds || []).length} 题 · ${Math.round((exam?.durationMs || 0) / 60000)} 分钟`,
+        scope: 'exams', view: 'exams',
+      }).catch(() => null);
+
       return sendJson(res, 200, { exam, mode: exam.status === 'active' ? 'exam' : 'practice' });
     }
 
-    // 管理员收卷（提前结束整场）
+    // 管理员 / 具备考试写权限的教师与助教收卷（监考员不可）
     if (action === 'end' && method === 'POST') {
-      if (req.user.role !== 'admin') return sendJson(res, 403, { error: '只有管理员可以收卷' });
+      const access = canAdmin(req.user, 'exams', 'POST', ['admin', 'exams', 'x', 'end']);
+      if (!access.ok) {
+        return sendJson(res, access.status || 403, {
+          error: isStaffRole(req.user.role) ? access.error : '只有管理员可以收卷',
+          ...(access.status === 403 ? { code: 'ADMIN_FORBIDDEN' } : {}),
+        });
+      }
       const body = await readBody(req);
       const exam = await endExam(body.examId);
       if (!exam) return sendJson(res, 409, { error: '没有进行中的考试' });
@@ -166,6 +181,10 @@ export function createExamRoutes($ctx) {
       clearExamScreen(exam.id);
       clearExamGeo(exam.id);
       audit(req, 'exam.end', exam.title || body.examId, '提前收卷');
+      recordAdminEvent({
+        type: 'exam.end', level: 'warn', title: `考试已提前收卷：${exam.title || body.examId}`,
+        detail: `${req.user.nickname || req.user.username} 手动结束本场考试`, scope: 'exams', view: 'exams',
+      }).catch(() => null);
       return sendJson(res, 200, { exam, mode: 'practice' });
     }
 
@@ -174,6 +193,12 @@ export function createExamRoutes($ctx) {
       const all = await loadQuestions();
       const summary = await finishForUser(req.user.id, all);
       if (!summary) return sendJson(res, 409, { error: '当前没有进行中的考试' });
+      recordAdminEvent({
+        type: 'exam.finish', level: 'info',
+        title: `学生交卷：${req.user.nickname || req.user.username}`,
+        detail: summary?.examId ? `考试 ${summary.examId}` : '已交卷，等待收卷',
+        scope: 'exams', view: 'exams',
+      }).catch(() => null);
       return sendJson(res, 200, { summary, mode: 'practice' });
     }
 
@@ -228,7 +253,7 @@ export function createExamRoutes($ctx) {
      * 监考规则里勾选后才计入自动处罚）。
      */
     if (action === 'presence' && method === 'POST') {
-      if (req.user.role === 'admin') return sendJson(res, 403, { error: '管理员不参加考试' });
+      if (req.user.role !== 'student') return sendJson(res, 403, { error: '仅学生账号可参加考试' });
       const body = await readBody(req);
       const sessionId = typeof body?.sessionId === 'string' ? body.sessionId : '';
       if (!/^[A-Za-z0-9_-]{8,64}$/.test(sessionId)) {
@@ -283,6 +308,12 @@ export function createExamRoutes($ctx) {
       void observePresenceGeo({ examId: exam.id, uid: req.user.id, ip, now })
         .then((result) => {
           if (!result?.newFlags?.length) return null;
+          recordAdminEvent({
+            type: 'exam.geo', level: 'warn',
+            title: `地理位置异常：${req.user.nickname || req.user.username}`,
+            detail: `考试 ${exam.title || exam.id} · ${result.newFlags.join(' / ')}`,
+            scope: 'exams', view: 'exams',
+          }).catch(() => null);
           return addViolation(questionId, 'geo-anomaly', req.user.id, exam.id);
         })
         .catch(() => null);
@@ -296,6 +327,12 @@ export function createExamRoutes($ctx) {
       };
       if (info.conflictNew) {
         const result = await addViolation(questionId, 'multi-device', req.user.id, exam.id);
+        recordAdminEvent({
+          type: 'exam.multi-device', level: 'warn',
+          title: `多端同时进入：${req.user.nickname || req.user.username}`,
+          detail: `考试 ${exam.title || exam.id} · 在线设备 ${info.sessions?.length || '?'} 个`,
+          scope: 'exams', view: 'exams',
+        }).catch(() => null);
         if (result.forced && !result.merged) {
           audit(req, 'exam.autoSubmit', exam.id, '监考计次达到上限（多端同时进入）');
         }
@@ -318,7 +355,7 @@ export function createExamRoutes($ctx) {
      * 不经过 JSON 信封，避免大图反复加密/Base64 膨胀。
      */
     if (action === 'screen' && method === 'POST') {
-      if (req.user.role === 'admin') return sendJson(res, 403, { error: '管理员不参加考试' });
+      if (req.user.role !== 'student') return sendJson(res, 403, { error: '仅学生账号可参加考试' });
       const sessionId = url.searchParams.get('sessionId') || '';
       if (!/^[A-Za-z0-9_-]{8,64}$/.test(sessionId)) {
         req.resume();
@@ -352,7 +389,7 @@ export function createExamRoutes($ctx) {
     // 记录违规（切屏、退出全屏、粘贴尝试等）
     if (action === 'violation' && method === 'POST') {
       const body = await readBody(req);
-      if (req.user.role === 'admin') return sendJson(res,403,{error:'管理员不参加考试'});
+      if (req.user.role !== 'student') return sendJson(res,403,{error:'仅学生账号可参加考试'});
       const result = await addViolation(body.questionId, body.kind, req.user.id,body.examId);
       if (['deduct','freeze'].includes(result.penalty)) audit(req,'exam.review',result.examId,JSON.stringify({penalty:result.penalty,deduction:result.deduction,until:result.frozenUntil}));
       if (result.forced && !result.merged) audit(req,'exam.autoSubmit',result.examId,'监考计次达到上限');

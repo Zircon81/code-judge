@@ -241,7 +241,7 @@ export async function getMode(userId = '') {
    */
   try {
     const users = await listUsers();
-    setKnownStudents(users.filter(u => u.role !== 'admin').map(u => u.id));
+    setKnownStudents(users.filter(u => u.role === 'student').map(u => u.id));
   } catch { /* 读不到用户表就沿用上一次的 */ }
 
   const list = await readAll();
@@ -313,7 +313,7 @@ export async function listExams() {
    */
   try {
     const users = await listUsers();
-    setKnownStudents(users.filter(u => u.role !== 'admin').map(u => u.id));
+    setKnownStudents(users.filter(u => u.role === 'student').map(u => u.id));
   } catch { /* 读不到就沿用上一次的 */ }
 
   const list = await readAll();
@@ -1344,7 +1344,7 @@ export function reviewConduct(examId, uid, decision, note, actor, pid) {
     const list = structuredClone(await readAll());
     const exam = list.find(e => e.id === examId);
     const student = typeof uid === 'string' && await findUserById(uid);
-    if (!exam || exam.unlimited || !student || student.role === 'admin' || !includesStudent(exam,uid))
+    if (!exam || exam.unlimited || !student || student.role !== 'student' || !includesStudent(exam,uid))
       throw Object.assign(new Error('考试或考生不存在'),{status:404});
     const reason = String(note || '').trim();
     if (!['warn','dismiss','submit','reopen','confirm','clear','restore','undo'].includes(decision) || !reason || reason.length > 200)

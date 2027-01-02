@@ -228,7 +228,55 @@ export const streamTutorRequest=(task,material,{strength,model,temperature,maxTo
   ...(thinking?{thinking}:{}),trace,deep,search,
 },{onDelta,onReasoning,onProgress,signal});
 
-async function request(pathname, { method = 'GET', body, headers, signal, timeoutMs = 15000 } = {}) {
+let adminGuardHandler = null;
+
+/**
+ * 注册管理端危险操作确认弹层（admin.js 启动时调用）。
+ * 回调接收 (danger, message, isRetry)，返回要附加到请求上的头，或 null 表示取消。
+ */
+export function setAdminGuardHandler(fn) {
+  adminGuardHandler = typeof fn === 'function' ? fn : null;
+}
+
+export function adminPermissions() {
+  return request('/admin/permissions', { timeoutMs: 6000 });
+}
+
+/** 管理端事件中心 */
+export function adminEvents(params = {}) {
+  const q = new URLSearchParams();
+  if (params.limit) q.set('limit', String(params.limit));
+  if (params.unread) q.set('unread', '1');
+  if (params.level) q.set('level', params.level);
+  if (params.scope) q.set('scope', params.scope);
+  const tail = q.toString();
+  return request('/admin/events' + (tail ? '?' + tail : ''), { timeoutMs: 8000 });
+}
+export function adminEventsRead(ids) {
+  return request('/admin/events/read', { method: 'POST', body: ids ? { ids } : {}, timeoutMs: 8000 });
+}
+export function adminEventsClear() {
+  return request('/admin/events/clear', { method: 'POST', body: {}, timeoutMs: 10000 });
+}
+
+/** 题库质量分析、数据驾驶舱与自动备份 */
+export function adminQuality() {
+  return request('/admin/quality', { timeoutMs: 30000 });
+}
+export function adminDashboard(days = 14) {
+  return request('/admin/dashboard?days=' + encodeURIComponent(days), { timeoutMs: 15000 });
+}
+export function adminBackups() {
+  return request('/admin/backups', { timeoutMs: 8000 });
+}
+export function adminRunBackup() {
+  return request('/admin/backups/run', { method: 'POST', body: {}, timeoutMs: 120000 });
+}
+export function adminDownloadBackup(name) {
+  return downloadCsv('/admin/backups/file?name=' + encodeURIComponent(name), name, 120000);
+}
+
+async function request(pathname, { method = 'GET', body, headers, signal, timeoutMs = 15000, adminConfirm = false } = {}) {
   if (isOffline() && pathname !== '/health') throw offlineError();
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -320,6 +368,24 @@ async function request(pathname, { method = 'GET', body, headers, signal, timeou
     let data = null;
     try { data = raw ? JSON.parse(raw) : null; } catch { data = { error: text }; }
     if (!res.ok) {
+      /*
+       * 危险操作二次确认：服务端要求补充确认信息（缺少或填错）时，
+       * 交给管理端注册的确认弹层收集，再带着请求头自动重试一次。
+       * 只重试一次（adminConfirm=true 不再进入分支），用户取消则按普通错误抛出。
+       */
+      if ((data?.code === 'ADMIN_CONFIRM_REQUIRED' || data?.code === 'ADMIN_CONFIRM_INVALID')
+        && adminGuardHandler && !adminConfirm) {
+        let guardHeaders = null;
+        try {
+          guardHeaders = await adminGuardHandler(data.danger || {}, data.error || '', data.code === 'ADMIN_CONFIRM_INVALID');
+        } catch { guardHeaders = null; }
+        if (guardHeaders) {
+          return request(pathname, {
+            method, body, signal, timeoutMs, adminConfirm: true,
+            headers: { ...(headers || {}), ...guardHeaders },
+          });
+        }
+      }
       /*
        * 错误信息带上 hint —— 「提交过于频繁」本身没告诉学生要等多久，
        * 而服务端算好了还剩几秒，白扔可惜。

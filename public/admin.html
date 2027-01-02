@@ -32,6 +32,8 @@
 <meta name="theme-color" content="#0f172a">
 <link rel="apple-touch-icon" href="/icons/icon-192.png">
 <link rel="stylesheet" href="css/pwa.css">
+<!-- 后台专属设计系统：在其它样式之后加载，覆盖后台布局与组件视觉 -->
+<link rel="stylesheet" href="css/admin.css">
 </head>
 <body>
 
@@ -54,6 +56,9 @@
     <button id="notifyBtn" class="btn small ico notify-bell" type="button"
             title="通知" aria-label="通知" aria-haspopup="dialog" aria-expanded="false"
             data-unread="0">◔</button>
+    <!-- 管理事件中心：新交卷、可疑行为、安全处置与运维告警 -->
+    <button id="adminEventBtn" class="btn small ico notify-bell event-bell" type="button"
+            title="管理事件中心" aria-label="管理事件中心" data-unread="0"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 2L4 14h7l-1 8 9-12h-7z"/></svg></button>
     <!-- 手动刷新：自动刷新 5/15 秒一次，但收卷、改题之后想立刻看到结果 -->
     <button id="reloadBtn" class="btn small ico" type="button"
             title="立即刷新数据" aria-label="刷新">⟳</button>
@@ -74,37 +79,117 @@
   <nav id="adminNav" class="admin-nav" aria-label="后台导航">
     <button id="navClose" class="nav-close" type="button" aria-label="关闭菜单">关闭</button>
 
-    <p class="nav-group">总览</p>
+    <p class="nav-group">工作台</p>
     <button type="button" class="nav-item" data-view="overview">概览</button>
+    <button type="button" class="nav-item" data-view="dashboard">数据大屏</button>
+    <button type="button" class="nav-item" data-view="events">事件中心</button>
     <button type="button" class="nav-item" data-view="ranking">排行榜</button>
+    <button type="button" class="nav-item" data-view="submissions">最近提交</button>
+
+    <p class="nav-group">教学</p>
+    <button type="button" class="nav-item" data-view="publish">发布考试</button>
+    <button type="button" class="nav-item" data-view="exams">考试记录</button>
+    <button type="button" class="nav-item" data-view="assignments">作业</button>
+    <button type="button" class="nav-item" data-view="classes">班级</button>
 
     <p class="nav-group">题库</p>
     <button type="button" class="nav-item" data-view="questions">题库</button>
+    <button type="button" class="nav-item" data-view="quality">题库质量</button>
     <button type="button" class="nav-item" data-view="edit">编辑题目</button>
     <button type="button" class="nav-item" data-view="import">批量导入</button>
     <button type="button" class="nav-item" data-view="knowledge">知识库</button>
 
-    <p class="nav-group">考试</p>
-    <button type="button" class="nav-item" data-view="publish">发布考试</button>
-    <button type="button" class="nav-item" data-view="exams">考试记录</button>
-    <button type="button" class="nav-item" data-view="assignments">作业</button>
-
-    <p class="nav-group">用户</p>
-    <button type="button" class="nav-item" data-view="classes">班级</button>
+    <p class="nav-group">成员</p>
     <button type="button" class="nav-item" data-view="users">用户</button>
-    <button type="button" class="nav-item" data-view="submissions">最近提交</button>
+
+    <p class="nav-group">安全</p>
+    <button type="button" class="nav-item" data-view="security">安全中心</button>
+    <button type="button" class="nav-item" data-view="audit">操作审计</button>
+    <button type="button" class="nav-item" data-view="watermark">水印反查</button>
 
     <p class="nav-group">系统</p>
     <button type="button" class="nav-item" data-view="system">系统状态</button>
-    <button type="button" class="nav-item" data-view="audit">操作审计</button>
-    <button type="button" class="nav-item" data-view="security">安全中心</button>
-    <button type="button" class="nav-item" data-view="watermark">水印反查</button>
   </nav>
 
   <div id="navScrim" class="nav-scrim" hidden></div>
 
   <main id="adminMain">
     <div class="ux-load ux-cards ux-start" role="status" aria-label="正在加载后台"><div><i></i><i></i><i></i></div><div><i></i><i></i><i></i></div><div><i></i><i></i><i></i></div><div><i></i><i></i><i></i></div><div><i></i><i></i><i></i></div><div><i></i><i></i><i></i></div></div>
+  <header class="view-head" id="adminViewHead">
+    <div class="view-head-copy">
+      <p class="view-eyebrow" id="adminViewGroup">工作台</p>
+      <h2 class="view-title" id="adminViewTitle">概览</h2>
+      <p class="view-desc" id="adminViewDesc"></p>
+    </div>
+  </header>
+
+  <section class="card records dash-view" data-view="dashboard" hidden>
+    <div class="dash-toolbar">
+      <div>
+        <strong class="dash-title">平台运行趋势</strong>
+        <p class="note" id="dashNote">提交、通过率、活跃用户与考试场次</p>
+      </div>
+      <div class="dash-ranges" role="group" aria-label="时间范围">
+        <button type="button" class="btn small" data-dash-days="7">近 7 天</button>
+        <button type="button" class="btn small is-active" data-dash-days="14" aria-pressed="true">近 14 天</button>
+        <button type="button" class="btn small" data-dash-days="30">近 30 天</button>
+      </div>
+    </div>
+    <div class="rec-metrics" id="dashMetrics"></div>
+    <div class="dash-legend" aria-hidden="true"><span class="lg-sub">提交</span><span class="lg-ok">通过</span><span class="lg-line">活跃人数</span></div>
+    <div class="dash-chart" id="dashChart" role="img" aria-label="每日提交与通过趋势图"></div>
+    <div id="dashTable" class="table-wrap"></div>
+  </section>
+
+  <section class="card records" data-view="events" hidden>
+    <div class="card-head">
+      <strong>事件中心</strong>
+      <div class="rec-actions">
+        <select id="evLevel" class="filter-input filter-select" aria-label="按级别筛选">
+          <option value="">全部级别</option>
+          <option value="warn">提醒</option>
+          <option value="critical">严重</option>
+          <option value="info">信息</option>
+        </select>
+        <button id="evUnread" class="btn small" type="button" aria-pressed="false">只看未读</button>
+        <button id="evReadAll" class="btn small" type="button">全部已读</button>
+        <button id="evRefresh" class="btn small" type="button">刷新</button>
+      </div>
+    </div>
+    <p class="note" id="evStatus"></p>
+    <div id="evList" class="ev-list" aria-live="polite"></div>
+  </section>
+
+  <section class="card records" data-view="quality" hidden>
+    <div class="card-head">
+      <strong>题目明细</strong>
+      <div class="rec-actions">
+        <button id="qualityExport" class="btn small" type="button">导出 CSV</button>
+      </div>
+    </div>
+    <div class="rec-metrics" id="qualityMetrics"></div>
+    <div class="filter-bar">
+      <input id="qualityFilter" class="filter-input" type="search" placeholder="搜索题号或标题…" autocomplete="off" aria-label="搜索题目">
+      <select id="qualityTopic" class="filter-input filter-select" aria-label="按专题筛选"><option value="">全部专题</option></select>
+      <select id="qualityStatus" class="filter-input filter-select" aria-label="按状态筛选">
+        <option value="">全部状态</option>
+        <option value="hard">偏难（通过率 &lt; 20%）</option>
+        <option value="easy">偏易（通过率 ≥ 95%）</option>
+        <option value="unattempted">无人作答</option>
+        <option value="normal">正常</option>
+      </select>
+      <select id="qualitySort" class="filter-input filter-select" aria-label="排序">
+        <option value="attempts">按提交次数</option>
+        <option value="passAsc">通过率从低到高</option>
+        <option value="passDesc">通过率从高到低</option>
+        <option value="code">按题号</option>
+      </select>
+      <button id="qualityReset" class="btn small" type="button">重置</button>
+      <span class="filter-count" id="qualityCount" aria-live="polite"></span>
+    </div>
+    <div id="qualityTable" class="table-wrap"></div>
+  </section>
+
   <section class="card records" data-view="overview">
     <div class="card-head">
       <strong>概览</strong>
@@ -462,6 +547,9 @@
       <select id="userRole" class="filter-input filter-select" aria-label="按角色筛选">
         <option value="">全部角色</option>
         <option value="admin">管理员</option>
+        <option value="teacher">教师</option>
+        <option value="assistant">助教</option>
+        <option value="proctor">监考员</option>
         <option value="student">学生</option>
       </select>
       <select id="userActive" class="filter-input filter-select" aria-label="按活跃度筛选">
@@ -477,6 +565,9 @@
     <div class="bulk-bar" id="userBulk" hidden>
       <span class="bulk-count" id="userBulkCount"></span>
       <button class="btn small" type="button" data-bulk-user="admin">设为管理员</button>
+      <button class="btn small" type="button" data-bulk-user="teacher">设为教师</button>
+      <button class="btn small" type="button" data-bulk-user="assistant">设为助教</button>
+      <button class="btn small" type="button" data-bulk-user="proctor">设为监考员</button>
       <button class="btn small" type="button" data-bulk-user="student">降为学生</button>
       <button class="btn small btn-danger" type="button" id="userBulkDelete">删除选中</button>
       <button class="btn small" type="button" id="userBulkClear">取消选择</button>
@@ -1103,6 +1194,21 @@ node tools/restore-backup.js &lt;备份文件&gt;</pre>
       </div>
     </div>
     <div id="restoreResult" class="restore-result" hidden></div>
+
+    <div class="backup-box auto-backup-box">
+      <div class="backup-text">
+        <strong>自动备份</strong>
+        <p>
+          服务端按固定间隔把整站快照写入 <code>data/backups/auto/</code>，只保留最近若干份。
+          与手动整站快照相同，<b>不含密钥文件</b>；恢复时下载备份文件走上面的「从备份恢复」。
+        </p>
+        <p class="note" id="autoBackupNote"></p>
+      </div>
+      <div class="backup-actions">
+        <button id="autoBackupRun" class="btn small btn-quiet" type="button">立即备份</button>
+      </div>
+    </div>
+    <div id="autoBackupList" class="table-wrap"></div>
   </section>
 
   <section class="card records" data-view="watermark">

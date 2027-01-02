@@ -2,6 +2,9 @@
  * 由 server/index.js 的 handleApi 按领域拆分而来。
  * 路由匹配顺序、错误文案、状态码与响应封装保持与拆分前一致；共享依赖经 $ctx 注入。
  */
+import { ASSIGNABLE_ROLES } from '../../admin-permissions.js';
+import { requireDanger } from '../../admin-guard.js';
+
 export function createAdminUsersRoutes($ctx) {
   const { listClasses, classesOfUser, pruneMember, listUsers, setRole, removeUser, resetPassword, sendJson, readBody, roleLabel, audit } = $ctx;
   return async function adminUsersRoutes(req, res, url, parts, route, method, action) {
@@ -52,9 +55,10 @@ export function createAdminUsersRoutes($ctx) {
       const role = String(body.role || '');
 
       if (!ids.length) return sendJson(res, 400, { error: '没有选中用户' });
-      if (role !== 'admin' && role !== 'student') {
-        return sendJson(res, 400, { error: '角色只能是 admin 或 student' });
+      if (!ASSIGNABLE_ROLES.includes(role)) {
+        return sendJson(res, 400, { error: '角色只能是 ' + ASSIGNABLE_ROLES.join(' / ') });
       }
+      await requireDanger(req, 'users.role');
 
       const users = await listUsers();
       const done = [];
@@ -102,6 +106,8 @@ export function createAdminUsersRoutes($ctx) {
       const ids = Array.isArray(body.ids) ? body.ids.map(String) : [];
 
       if (!ids.length) return sendJson(res, 400, { error: '没有选中用户' });
+
+      await requireDanger(req, 'users.bulk-delete');
 
       const users = await listUsers();
       const admins = users.filter(u => u.role === 'admin');
@@ -162,6 +168,7 @@ export function createAdminUsersRoutes($ctx) {
     if (action === 'users' && parts[3] === 'role' && method === 'POST') {
       const body = await readBody(req);
       const before = (await listUsers()).find(u => u.id === parts[2]);
+      await requireDanger(req, 'users.role');
       const user = await setRole(parts[2], body.role);
       audit(req, 'user.role', user?.username || parts[2],
         `${roleLabel(before?.role)} → ${roleLabel(body.role)}`);
@@ -172,17 +179,23 @@ export function createAdminUsersRoutes($ctx) {
     // 临时口令只在重置成功的响应中交给管理员。
     if (action === 'users' && parts[2] && parts[3] === 'password' && method === 'POST') {
       try {
+        await requireDanger(req, 'users.password');
         const reset = await resetPassword(parts[2]);
         audit(req, 'user.password', reset.user.username, '签发临时重置口令');
         return sendJson(res, 200, { ok: true, ...reset });
       } catch (err) {
         audit(req, 'user.password', parts[2], err.message, false);
-        return sendJson(res, err.status || 400, { error: err.message });
+        return sendJson(res, err.status || 400, {
+          error: err.message,
+          ...(err.code ? { code: err.code, danger: err.danger } : {}),
+        });
       }
     }
 
 
     if (action === 'users' && parts[2] && method === 'DELETE') {
+      /* 危险操作：确认词 + 原因 + 管理员密码，校验不过不查库、不删除 */
+      await requireDanger(req, 'users.delete');
       /*
        * 删人之前先把名字取出来 —— 删完就查不到了，
        * 而审计里最有用的恰恰是「删掉的是谁」。
@@ -197,7 +210,7 @@ export function createAdminUsersRoutes($ctx) {
         throw err;
       }
       audit(req, 'user.delete', gone?.username || parts[2],
-        gone ? `角色 ${roleLabel(gone.role)}` : '');
+        (gone ? `角色 ${roleLabel(gone.role)}` : '') + (req.adminReason ? ` · 原因：${req.adminReason}` : ''));
       return sendJson(res, 200, { ok: true });
     }
     }

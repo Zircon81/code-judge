@@ -43,10 +43,28 @@ const child = spawn(process.execPath, ['server/index.js'], {
 });
 
 const out = {};
+/* 危险操作二次确认头（见 server/admin-guard.js）：测试以管理员身份操作时自动补齐 */
+const adminDangerHeaders = (p, method, body) => {
+  const m = (method || (body ? 'POST' : 'GET')).toUpperCase();
+  if (!String(p).startsWith('/api/admin/')) return {};
+  const path = String(p).split('?')[0];
+  const reason = encodeURIComponent('regression test');
+  const full = word => ({ 'X-Admin-Confirm': word, 'X-Admin-Reason': reason, 'X-Admin-Password': ADMIN_PASS });
+  if (m === 'POST' && (/^\/api\/admin\/users\/[^/]+\/role$/.test(path) || path === '/api/admin/users/bulk')) return full('ROLE');
+  if (m === 'POST' && /^\/api\/admin\/users\/[^/]+\/password$/.test(path)) return full('RESET');
+  if (m === 'DELETE' && (/^\/api\/admin\/users\/[^/]+$/.test(path) || path === '/api/admin/users/bulk-delete')) return full('DELETE');
+  if (m === 'POST' && path === '/api/admin/users/bulk-delete') return full('DELETE');
+  if (m === 'POST' && path === '/api/admin/restore/apply') return full('RESTORE');
+  if (m === 'POST' && path === '/api/admin/integrity/resign') return full('RESIGN');
+  if (m === 'POST' && path === '/api/admin/security' && String(body?.action || '') === 'set-policy') return full('POLICY');
+  if (m === 'DELETE' && /^\/api\/admin\/(classes|exams)\/[^/]+$/.test(path)) return { 'X-Admin-Confirm': 'DELETE', 'X-Admin-Reason': reason };
+  return {};
+};
+
 const api = async (token, p, body, method) => {
   const res = await fetch(BASE + p, {
     method: method || (body ? 'POST' : 'GET'),
-    headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: 'Bearer ' + token } : {}) },
+    headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: 'Bearer ' + token } : {}), ...adminDangerHeaders(p, method, body) },
     ...(body ? { body: JSON.stringify(body) } : {}),
   });
   let data = null;

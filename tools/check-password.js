@@ -42,11 +42,16 @@ const child = spawn(process.execPath, ['server/index.js'], {
 });
 
 async function api(token, pathname, body) {
+  /* 重置密码属于危险操作：确认词 + 原因 + 当前管理员密码 */
+  const extra = /^\/api\/admin\/users\/[^/]+\/password$/.test(pathname)
+    ? { 'X-Admin-Confirm': 'RESET', 'X-Admin-Reason': encodeURIComponent('password regression test'), 'X-Admin-Password': 'test-admin-pass' }
+    : {};
   const res = await fetch(BASE + pathname, {
     method: body ? 'POST' : 'GET',
     headers: {
       'Content-Type': 'application/json',
       ...(token ? { Authorization: 'Bearer ' + token } : {}),
+      ...extra,
     },
     ...(body ? { body: JSON.stringify(body) } : {}),
   });
