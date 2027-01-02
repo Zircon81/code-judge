@@ -340,6 +340,20 @@ export const CAMPUS = Object.freeze({
   maxShapeSizeM: envInt('PYEXAM_CAMPUS_MAX_SHAPE_M', 50000, { min: 10, max: 500000 }),
 });
 
+/* ---------------- 建筑物边界自动标记 ---------------- */
+
+export const OUTLINE = Object.freeze({
+  /** 建筑物轮廓匹配：优先腾讯 AOI，未授权或无数据时回退 OpenStreetMap Overpass 镜像。 */
+  overpassUrls: envString(
+    'PYEXAM_OUTLINE_OVERPASS_URLS',
+    'https://overpass-api.de/api/interpreter,https://overpass.private.coffee/api/interpreter,https://maps.mail.ru/osm/tools/overpass/api/interpreter',
+  ).split(',').map(item => item.trim()).filter(Boolean),
+  timeoutMs: envInt('PYEXAM_OUTLINE_TIMEOUT_MS', 6000, { min: 1000, max: 30000 }),
+  searchRadiusM: envInt('PYEXAM_OUTLINE_SEARCH_RADIUS_M', 300, { min: 20, max: 2000 }),
+  matchRadiusM: envInt('PYEXAM_OUTLINE_MATCH_RADIUS_M', 60, { min: 5, max: 500 }),
+  maxVertices: envInt('PYEXAM_OUTLINE_MAX_VERTICES', 64, { min: 3, max: 200 }),
+});
+
 /* ---------------- 文件输入与离线同步 ---------------- */
 
 export const FILE_LIMITS = Object.freeze({

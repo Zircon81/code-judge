@@ -2023,6 +2023,9 @@ let campusPoint = null;
 let campusVertices = [];
 let campusVerticesFromRect = false;
 let campusCurrentLoc = null;
+let campusBuildingBusy = false;
+let campusBuildingCandidates = [];
+let campusBoundaryTypePrev = 'circle';
 
 function cNode(tag, className = '', text = '') {
   const el = document.createElement(tag);
@@ -2223,6 +2226,8 @@ function syncCampusFields(values) {
   }
   const vertexTools = $('campusVertexTools');
   if (vertexTools) vertexTools.hidden = !(type === 'polygon' || type === 'building');
+  const buildingAuto = $('campusBuildingAuto');
+  if (buildingAuto) buildingAuto.hidden = type !== 'building';
   const warnLabel = $('campusWarnLabel');
   if (warnLabel) warnLabel.textContent = type === 'circle' ? '警告距离（米）' : '超出边界多少米警告';
   const submitLabel = $('campusSubmitLabel');
@@ -2396,6 +2401,11 @@ function syncCampusButtons() {
   if (undo) undo.disabled = busy || !campusVertices.length || !(type === 'polygon' || type === 'building');
   const clearV = $('campusClearVertices');
   if (clearV) clearV.disabled = busy || !campusVertices.length || !(type === 'polygon' || type === 'building');
+  const buildingDisabled = busy || campusBuildingBusy || type !== 'building' || !campusDraftAnchor();
+  const bSearch = $('campusBuildingSearchBtn');
+  if (bSearch) bSearch.disabled = buildingDisabled;
+  const bAuto = $('campusBuildingAutoBtn');
+  if (bAuto) bAuto.disabled = buildingDisabled;
 }
 
 /** 把校区数据填入表单；campus 为空表示新增。 */
@@ -2412,6 +2422,7 @@ function fillCampusForm(campus) {
   if ($('campusRegion')) $('campusRegion').value = loc?.region || '';
   if ($('campusAddress')) $('campusAddress').value = loc?.address || '';
   if ($('campusBoundaryType')) $('campusBoundaryType').value = type;
+  campusBoundaryTypePrev = type;
   if ($('campusRadiusM')) $('campusRadiusM').value = loc ? (loc.radiusM || defaults.radiusM) : (defaults.radiusM || 1000);
   if ($('campusWarnM')) {
     if (!loc) $('campusWarnM').value = '';
@@ -2437,6 +2448,8 @@ function fillCampusForm(campus) {
   if ($('campusSave')) $('campusSave').textContent = loc ? '保存修改并定位' : '保存并定位';
   campusDirty = false;
   campusFilling = false;
+  campusBuildingBusy = false;
+  resetCampusBuildingPanel(type === 'building' ? (loc?.buildingName || '') : '');
   if (campusMapCtl) campusMapCtl.setEditMode('');
   updateCampusPreview();
 }
@@ -2506,6 +2519,32 @@ function handleCampusShapeInput() {
 function handleCampusBoundaryTypeChange() {
   if (campusFilling) return;
   const type = campusBoundaryType($('campusBoundaryType')?.value);
+  const prevType = campusBoundaryTypePrev;
+  campusBoundaryTypePrev = type;
+  /* 圆形阈值按距圆心距离、非圆形按超出边界距离：切换形状时换算已有数值，保持实际允许 / 处置距离含义 */
+  if (prevType !== type) {
+    const warnInput = $('campusWarnM');
+    const submitInput = $('campusSubmitM');
+    const radiusInput = $('campusRadiusM');
+    const warnRaw = Number((warnInput?.value || '').trim());
+    const submitRaw = Number((submitInput?.value || '').trim());
+    if (prevType === 'circle' && type !== 'circle') {
+      const radius = Number((radiusInput?.value || '').trim());
+      if (Number.isFinite(radius) && radius >= 10) {
+        if (warnInput && Number.isFinite(warnRaw) && warnRaw > 0) warnInput.value = String(Math.max(0, Math.round(warnRaw - radius)));
+        if (submitInput && Number.isFinite(submitRaw) && submitRaw > 0) submitInput.value = String(Math.max(0, Math.round(submitRaw - radius)));
+        const w = Number(warnInput?.value || 0);
+        const sm = Number(submitInput?.value || 0);
+        if (submitInput && sm > 0 && w > 0 && sm < w) submitInput.value = String(Math.round(w));
+      }
+    } else if (prevType !== 'circle' && type === 'circle') {
+      const radiusRaw = Number((radiusInput?.value || '').trim());
+      const radius = Number.isFinite(radiusRaw) && radiusRaw >= 10 ? radiusRaw : (Number(campusLast?.defaults?.radiusM) || 1000);
+      if (radiusInput && !(radiusRaw >= 10)) radiusInput.value = String(radius);
+      if (warnInput && Number.isFinite(warnRaw) && warnRaw >= 0) warnInput.value = String(Math.round(radius + warnRaw));
+      if (submitInput && Number.isFinite(submitRaw) && submitRaw > 0) submitInput.value = String(Math.round(radius + submitRaw));
+    }
+  }
   if (type === 'polygon' || type === 'building') {
     if (!campusVertices.length) {
       const anchor = campusDraftAnchor();
@@ -2521,6 +2560,133 @@ function handleCampusBoundaryTypeChange() {
   if (type === 'circle' && campusMapCtl) campusMapCtl.setEditMode('');
   campusDirty = true;
   updateCampusPreview();
+}
+
+function setCampusBuildingStatus(text, tone = '') {
+  const el = $('campusBuildingStatus');
+  if (!el) return;
+  el.textContent = text || '';
+  el.classList.toggle('is-bad', tone === 'bad');
+  el.classList.toggle('is-ok', tone === 'ok');
+}
+
+function renderCampusBuildingCandidates(list) {
+  campusBuildingCandidates = Array.isArray(list) ? list : [];
+  const box = $('campusBuildingCandidates');
+  if (!box) return;
+  box.replaceChildren(...campusBuildingCandidates.map(item => {
+    const btn = cNode('button', 'cba-item');
+    btn.type = 'button';
+    btn.setAttribute('role', 'option');
+    if (item.id) btn.dataset.poiId = item.id;
+    btn.append(
+      cNode('strong', '', item.title || '未命名建筑'),
+      cNode('span', '', [item.category, item.distanceM != null ? `约 ${Math.round(item.distanceM)} 米` : ''].filter(Boolean).join(' · ')),
+    );
+    if (item.address) btn.append(cNode('span', '', item.address));
+    btn.addEventListener('click', () => { autoMarkCampusBuilding(item); });
+    return btn;
+  }));
+}
+
+function resetCampusBuildingPanel(name = '') {
+  renderCampusBuildingCandidates([]);
+  setCampusBuildingStatus('');
+  if ($('campusBuildingSearch')) $('campusBuildingSearch').value = name || '';
+}
+
+async function searchCampusBuildings() {
+  if (campusBuildingBusy) return;
+  const anchor = campusDraftAnchor();
+  if (!anchor) {
+    setCampusBuildingStatus('请先保存校区地址或使用「地图选点」确定起始点后再搜索建筑物', 'bad');
+    return;
+  }
+  const keyword = ($('campusBuildingSearch')?.value || '').trim();
+  campusBuildingBusy = true;
+  syncCampusButtons();
+  setCampusBuildingStatus('正在搜索附近建筑物…');
+  try {
+    const res = await api.adminLocationAction({
+      action: 'building-search', lat: anchor.lat, lng: anchor.lng, keyword, radiusM: 300, limit: 12,
+    });
+    const list = Array.isArray(res?.candidates) ? res.candidates : [];
+    renderCampusBuildingCandidates(list);
+    setCampusBuildingStatus(list.length
+      ? `找到 ${list.length} 个候选建筑物：点击候选即可自动标记轮廓，或直接点「自动标记边界」`
+      : '附近未找到候选建筑物，请尝试输入更准确的建筑名称，或在地图上手动绘制', list.length ? 'ok' : 'bad');
+  } catch (err) {
+    renderCampusBuildingCandidates([]);
+    setCampusBuildingStatus('搜索失败：' + (err.message || err), 'bad');
+  } finally {
+    campusBuildingBusy = false;
+    syncCampusButtons();
+  }
+}
+
+function applyBuildingOutline(outline, candidate = null) {
+  if (!outline || !Array.isArray(outline.vertices) || outline.vertices.length < 3) {
+    setCampusBuildingStatus('返回的建筑轮廓无效，请重试或手动绘制', 'bad');
+    return;
+  }
+  const vertices = outline.vertices
+    .map(v => ({ lat: Number(v.lat), lng: Number(v.lng) }))
+    .filter(v => Number.isFinite(v.lat) && Number.isFinite(v.lng));
+  if (vertices.length < 3) {
+    setCampusBuildingStatus('返回的建筑轮廓无效，请重试或手动绘制', 'bad');
+    return;
+  }
+  const center = outline.center && Number.isFinite(Number(outline.center.lat)) && Number.isFinite(Number(outline.center.lng))
+    ? { lat: Number(outline.center.lat), lng: Number(outline.center.lng) }
+    : {
+      lat: vertices.reduce((sum, v) => sum + v.lat, 0) / vertices.length,
+      lng: vertices.reduce((sum, v) => sum + v.lng, 0) / vertices.length,
+    };
+  const title = outline.buildingName || outline.title || candidate?.title || '建筑物';
+  if ($('campusBoundaryType')) $('campusBoundaryType').value = 'building';
+  campusPoint = center;
+  campusVertices = vertices;
+  campusVerticesFromRect = false;
+  if ($('campusBuildingName')) $('campusBuildingName').value = title;
+  if ($('campusBuildingSearch')) $('campusBuildingSearch').value = outline.title || title;
+  campusDirty = true;
+  renderCampusBuildingCandidates([]);
+  updateCampusPreview();
+  syncCampusButtons();
+  const sourceLabel = outline.sourceLabel || (outline.source === 'tencent-aoi' ? '腾讯位置服务 AOI' : 'OpenStreetMap');
+  const areaText = Number(outline.areaM2) > 0 ? ` · 约 ${Math.round(Number(outline.areaM2)).toLocaleString('zh-CN')} ㎡` : '';
+  setCampusBuildingStatus(`已自动标记「${title}」边界：${sourceLabel} · ${vertices.length} 个顶点${areaText} · 可继续拖动顶点微调`, 'ok');
+  say('已自动标记建筑物边界', 'ok');
+}
+
+async function autoMarkCampusBuilding(candidate = null) {
+  if (campusBuildingBusy) return;
+  const anchor = candidate && Number.isFinite(Number(candidate.lat)) && Number.isFinite(Number(candidate.lng))
+    ? { lat: Number(candidate.lat), lng: Number(candidate.lng) }
+    : campusDraftAnchor();
+  if (!anchor) {
+    setCampusBuildingStatus('请先保存校区地址或使用「地图选点」确定起始点后再自动标记', 'bad');
+    return;
+  }
+  const keyword = candidate ? '' : ($('campusBuildingSearch')?.value || '').trim();
+  const body = { action: 'building-outline', lat: anchor.lat, lng: anchor.lng, keyword };
+  if (candidate) {
+    if (candidate.id) body.poiId = String(candidate.id);
+    if (candidate.title) body.title = String(candidate.title);
+  }
+  campusBuildingBusy = true;
+  syncCampusButtons();
+  setCampusBuildingStatus(candidate ? `正在匹配「${candidate.title}」的边界轮廓…` : '正在匹配建筑物边界轮廓（腾讯 AOI / OpenStreetMap）…');
+  try {
+    const res = await api.adminLocationAction(body);
+    applyBuildingOutline(res?.outline || null, candidate);
+  } catch (err) {
+    setCampusBuildingStatus('自动标记失败：' + (err.message || err), 'bad');
+    say('建筑物边界自动标记失败', 'bad');
+  } finally {
+    campusBuildingBusy = false;
+    syncCampusButtons();
+  }
 }
 
 function bindCampus() {
@@ -2568,6 +2734,14 @@ function bindCampus() {
     campusVerticesFromRect = false;
     campusDirty = true;
     updateCampusPreview();
+  });
+  $('campusBuildingSearchBtn')?.addEventListener('click', searchCampusBuildings);
+  $('campusBuildingAutoBtn')?.addEventListener('click', () => autoMarkCampusBuilding(null));
+  $('campusBuildingSearch')?.addEventListener('keydown', event => {
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      searchCampusBuildings();
+    }
   });
   $('campusSave')?.addEventListener('click', saveCampusForm);
   $('campusNew')?.addEventListener('click', () => {

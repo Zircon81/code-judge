@@ -98,6 +98,7 @@ Code Judge 采用「浏览器前端 + Node.js 服务端 + 本地存储」的单�
 | `server/judge.js`、`gate.js`、`limits.js` | 判题执行、并发闸门、资源限制与编译运行 |
 | `server/exam.js`、`exam-presence.js`、`exam-screen.js`、`exam-geo.js` | 考试状态机、在线心跳与多端检测、投屏帧、地理监测、边界几何与超距处置 |
 | `server/campus-location.js` | 多校区配置、边界几何（圆形 / 矩形 / 多边形 / 建筑物）、坐标保存、天气缓存与校区地图数据 |
+| `server/building-outline.js` | 建筑物边界自动标记：POI 候选搜索、腾讯 AOI 轮廓、OpenStreetMap Overpass 回退与顶点抽稀 |
 | `server/exam-templates.js`、`exam-scheduler.js` | 考试模板与定时发布 / 收卷调度 |
 | `server/proctor-review.js`、`question-quality.js`、`admin-dashboard.js` | 异常复核队列、题库质量分析、数据大屏聚合 |
 | `server/admin-permissions.js`、`admin-guard.js`、`admin-events.js` | 后台 RBAC、危险操作确认、管理事件中心与 Webhook |
@@ -301,6 +302,7 @@ stop.bat --all               停止所有匹配实例（需确认）
   - **多校区管理**：支持主校区标记、启用 / 停用、增删改与校区数量上限，按最近的启用校区参与位置判定与监考地图标注。
   - **四种边界类型**：圆形（以起始点为圆心、允许半径）、矩形（宽 × 深 + 旋转角度）、多边形（地图逐点绘制，支持拖动顶点微调）、建筑物（建筑轮廓，可填建筑物名称，支持宽深生成矩形轮廓或手绘并拖动顶点）；边界顶点数量与形状边长均由配置限制。
   - **地图选点与地址解析**：可直接在地图上点击选点作为起始点 / 圆心，服务端自动逆地理编码补全地址（地址可留空）；也可填写地址解析坐标与行政区划。
+  - **建筑物边界自动标记**：选择「建筑物」边界后，可按当前起始点附近或输入建筑名称搜索候选建筑（腾讯地点搜索），点击候选或「自动标记边界」自动获取轮廓并填入顶点、建筑物名称与起始点；轮廓来源优先腾讯位置服务 AOI（需 Key 开通高级付费能力），未授权或无数据时自动回退 OpenStreetMap Overpass 公共镜像，并按配置上限抽稀顶点；两者均不可用时提示改用手动绘制或宽深生成矩形轮廓。
   - **范围与处置阈值**：圆形边界按距圆心距离设置警告距离与直接交卷距离；非圆形边界按超出边界距离设置，地图同步绘制允许区域、警告缓冲边界与直接交卷缓冲边界。
   - **交互式位置地图**：服务端代理腾讯地图瓦片，支持拖拽移动、滚轮 / 双击 / 双指 / 按钮 / 键盘缩放与复位、地图选点、绘制与拖动边界顶点；大图弹层进一步放大查看；交互停止后自动切换为服务端按当前视野生成的 2 倍高清快照，瓦片失败时回退静态预览。
   - **反馈与状态**：保存 / 校验结果以结构化反馈条显示，数秒后自动收起并恢复 Key 来源、校区数量与主校区等常态信息；详情展示实时天气、边界类型、起始点坐标、顶点数量、面积与处置链路，并作为考试地理反作弊的判定依据。
@@ -385,6 +387,8 @@ stop.bat --all               停止所有匹配实例（需确认）
 | `PYEXAM_CAMPUS_RADIUS_M` / `PYEXAM_CAMPUS_WARN_M` / `PYEXAM_CAMPUS_SUBMIT_M` | `1000` / `0` / `0` | 新增校区默认允许范围、警告距离（0 同允许范围）与直接交卷距离（0 不启用），单位米 |
 | `PYEXAM_CAMPUS_MAP_SIZE` / `PYEXAM_CAMPUS_MAP_ZOOM` / `PYEXAM_CAMPUS_MAP_SCALE` | `800*450` / `16` / `2` | 校区高清地图尺寸、缩放级别与倍图（2 倍图输出 1600×900） |
 | `PYEXAM_CAMPUS_MAX_VERTICES` / `PYEXAM_CAMPUS_MAX_SHAPE_M` | `64` / `50000` | 多边形 / 建筑物边界顶点上限与矩形 / 建筑物边长上限（米） |
+| `PYEXAM_OUTLINE_OVERPASS_URLS` | 3 个公共镜像 | 建筑物轮廓的 OpenStreetMap Overpass 镜像列表（逗号分隔，并发请求取首个成功结果） |
+| `PYEXAM_OUTLINE_TIMEOUT_MS` / `PYEXAM_OUTLINE_SEARCH_RADIUS_M` / `PYEXAM_OUTLINE_MATCH_RADIUS_M` / `PYEXAM_OUTLINE_MAX_VERTICES` | `6000` / `300` / `60` / `64` | 轮廓查询超时（毫秒）、建筑候选搜索半径（米）、按起始点自动匹配半径（米）与轮廓顶点上限（3–200） |
 | `PYEXAM_CERT_COMMAND_TIMEOUT_MS` / `PYEXAM_CA_YEARS` / `PYEXAM_SERVER_CERT_DAYS` | `30000` / `10` / `730` | 证书命令超时、CA 有效年数、服务器证书有效天数 |
 | `PYEXAM_SHUTDOWN_GRACE_MS` | `10000` | 服务停止时等待在途请求完成的宽限时间（毫秒） |
 | `PYEXAM_WS_PING_MS` | `30000` | WebSocket 心跳间隔（毫秒） |
@@ -576,7 +580,7 @@ stop.bat --all               停止所有匹配实例（需确认）
 | GET / POST | `/api/admin/security`、`/api/admin/security/lookup` | 安全快照、处置与 IP 情报查询 |
 | GET | `/api/admin/audit`、`/api/admin/audit/verify`、`/api/admin/audit/export` | 审计查询、哈希链校验与导出 |
 | GET / POST | `/api/admin/backups/*`、`/api/admin/backup`、`/api/admin/restore/*` | 自动备份、手动备份、校验与恢复 |
-| GET / POST | `/api/admin/integrity/*`、`/api/admin/system`、`/api/admin/config`、`/api/admin/location`、`/api/admin/location/tile/:z/:x/:y`、`/api/admin/location/snapshot` | 完整性清单、系统状态、配置、校区位置、交互地图瓦片（校验坐标、代理腾讯地图并缓存）与高清视野快照（按当前视野返回 2 倍静态图） |
+| GET / POST | `/api/admin/integrity/*`、`/api/admin/system`、`/api/admin/config`、`/api/admin/location`（含 `building-search` / `building-outline`）、`/api/admin/location/tile/:z/:x/:y`、`/api/admin/location/snapshot` | 完整性清单、系统状态、配置、校区位置与建筑物轮廓自动标记、交互地图瓦片（校验坐标、代理腾讯地图并缓存）与高清视野快照（按当前视野返回 2 倍静态图） |
 | GET / POST | `/api/admin/ai-*` | AI 用量、评测批次、配额与模型管理 |
 | GET | `/api/admin/leaderboard`、`/api/admin/submissions`、`/api/admin/trace`、`/api/admin/watermark` | 排行榜、提交检索、访问追溯与水印反查 |
 
@@ -628,6 +632,7 @@ stop.bat --all               停止所有匹配实例（需确认）
 - **完整性清单**：`data/manifest.json` 记录受保护文件的 SHA-256 与 HMAC 签名，服务端定期或按需校验，后台可重签（需二次确认）。
 - **提交签名**：判题记录使用 ECDSA P-256 签名，支持结果核验与防篡改。
 - **位置数据**：地理监测仅使用来源 IP 与考生在考试期间经浏览器定位主动上报的设备坐标；设备定位仅在考试期间采集并随心跳上报，服务端仅在内存保留最近判定状态，不保存精确坐标历史，审计、管理事件与备份不包含原始坐标。
+- **第三方位置查询**：仅管理员主动触发的建筑物边界自动标记会将查询坐标发送至腾讯位置服务；回退 OpenStreetMap 时发送至配置的 Overpass 镜像，普通浏览与考试过程不访问这些服务。
 - **水印溯源**：题面与提示文本嵌入零宽字符水印，后台可按内容或截图反查访问者。
 
 ### 7.5 审计、备份与恢复
@@ -654,7 +659,7 @@ stop.bat --all               停止所有匹配实例（需确认）
 │   ├── admin-*.js          # 权限、危险操作、事件、看板
 │   ├── ai-*.js / knowledge*.js / tutor*.js
 │   ├── backup*.js / audit.js / integrity.js / seal.js / vault.js / signing.js
-│   └── tencent-map.js / map-tiles.js / campus-location.js / offline-sync.js / ws.js
+│   └── tencent-map.js / map-tiles.js / campus-location.js / building-outline.js / offline-sync.js / ws.js
 ├── public/                 # 静态前端
 │   ├── index.html          # 学生端
 │   ├── admin.html          # 管理后台
@@ -796,6 +801,7 @@ node tools/gen-hints.js
 | 水印 | 以零宽字符编码账号标识的文本标记，用于泄露溯源 |
 | 校区边界 | 地理反作弊判定使用的允许区域，支持圆形、矩形、多边形与建筑物轮廓 |
 | 定位误差 | 设备定位返回的精度半径（米），服务端按此做保守判定，仅当扣除误差后仍超阈值才处置 |
+| 建筑物轮廓 | 由地图自动标记（腾讯 AOI / OpenStreetMap）生成的封闭多边形边界，可直接作为校区边界参与判定 |
 
 ---
 

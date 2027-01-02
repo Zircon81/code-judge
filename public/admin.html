@@ -1279,6 +1279,24 @@
               <button id="campusClearVertices" class="btn small btn-quiet" type="button">清空顶点</button>
               <span id="campusVertexInfo" class="note">尚未绘制边界顶点</span>
             </div>
+            <div id="campusBuildingAuto" class="campus-building-auto" hidden>
+              <div class="cba-head">
+                <strong>地图建筑物自动标记</strong>
+                <span class="note">按起始点附近或建筑名称自动匹配轮廓：优先腾讯 AOI，未授权或无数据时回退 OpenStreetMap</span>
+              </div>
+              <div class="cba-row">
+                <label class="sec-field cba-search">
+                  <span class="sec-field-name">建筑物名称（可选）</span>
+                  <span class="sec-field-ctl"><input id="campusBuildingSearch" type="text" maxlength="60" placeholder="如 科技楼；留空则匹配起始点附近建筑" autocomplete="off" aria-label="搜索建筑物名称"></span>
+                </label>
+                <div class="cba-actions">
+                  <button id="campusBuildingSearchBtn" class="btn small" type="button">搜索建筑</button>
+                  <button id="campusBuildingAutoBtn" class="btn small primary" type="button">自动标记边界</button>
+                </div>
+              </div>
+              <div id="campusBuildingCandidates" class="campus-building-candidates" role="listbox" aria-label="建筑物候选"></div>
+              <p id="campusBuildingStatus" class="note campus-building-status" role="status"></p>
+            </div>
             <div class="campus-thresholds">
               <label class="sec-field" id="campusRadiusField">
                 <span class="sec-field-name" id="campusRadiusLabel">允许范围（米）</span>

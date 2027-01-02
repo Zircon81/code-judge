@@ -91,7 +91,8 @@ async function requestJson(pathname, params = {}) {
   if (data.status !== 0) {
     throw fail('腾讯位置服务：' + cleanText(data.message || ('错误码 ' + data.status), 80), 400, 'TENCENT_MAP_ERROR');
   }
-  return data.result || {};
+  /* 大多数接口把结果放在 result 中；地点搜索等接口直接返回顶层 data/count。 */
+  return data.result || data;
 }
 
 /** IP 定位：返回省市区、行政区划代码与坐标。 */
@@ -162,6 +163,65 @@ export async function reverseGeocode(lat, lng) {
     city: cleanText(comp.city, 60),
     district: cleanText(comp.district, 60),
     adcode: cleanText(ad.adcode, 12),
+  };
+}
+
+/** 地点搜索（周边）：用于建筑物候选检索；空关键词按周边全部 POI 返回。 */
+export async function placeSearch({ lat, lng, keyword = '', radius = 300, limit = 10 } = {}) {
+  const latNum = finiteNumber(lat);
+  const lngNum = finiteNumber(lng);
+  if (latNum === null || lngNum === null || Math.abs(latNum) > 90 || Math.abs(lngNum) > 180) {
+    throw fail('坐标无效', 400, 'TENCENT_MAP_COORDS');
+  }
+  const r = Math.round(Number(radius));
+  if (!Number.isFinite(r) || r < 10 || r > 50000) throw fail('搜索半径无效（10–50000 米）', 400, 'TENCENT_MAP_RADIUS');
+  const size = Math.max(1, Math.min(20, Math.round(Number(limit)) || 10));
+  const result = await requestJson('/ws/place/v1/search', {
+    keyword: cleanText(keyword, 60),
+    boundary: `nearby(${latNum},${lngNum},${r})`,
+    page_size: size,
+    orderby: '_distance',
+  });
+  const rows = Array.isArray(result.data) ? result.data : [];
+  return rows.map(item => ({
+    id: cleanText(item.id, 64),
+    title: cleanText(item.title, 120),
+    address: cleanText(item.address, 160),
+    category: cleanText(item.category, 80),
+    tel: cleanText(item.tel, 40),
+    lat: finiteNumber(item.location?.lat),
+    lng: finiteNumber(item.location?.lng),
+    province: cleanText(item.ad_info?.province, 60),
+    city: cleanText(item.ad_info?.city, 60),
+    district: cleanText(item.ad_info?.district, 60),
+  }));
+}
+
+/**
+ * AOI 边界查询：按 POI ID 获取兴趣面轮廓（腾讯位置服务高级付费能力）。
+ * 返回多边形外环（[lng, lat] 数组的数组）；未授权或无轮廓时抛出带说明的错误。
+ */
+export async function placeAoi(poiId) {
+  const id = cleanText(poiId, 64);
+  if (!/^[A-Za-z0-9_-]{4,64}$/.test(id)) throw fail('POI 标识无效', 400, 'TENCENT_MAP_POI');
+  const result = await requestJson('/ws/place/v1/aoi', { id });
+  const item = (Array.isArray(result.data) ? result.data : []).find(row => row?.polygon);
+  if (!item) throw fail('该地点没有可用的 AOI 轮廓', 404, 'TENCENT_MAP_NO_AOI');
+  const coordinates = Array.isArray(item.polygon.coordinates) ? item.polygon.coordinates : [];
+  const rings = coordinates
+    .map(ring => (Array.isArray(ring) ? ring : []).map(pt => {
+      const lngNum = finiteNumber(Array.isArray(pt) ? pt[0] : pt?.lng);
+      const latNum = finiteNumber(Array.isArray(pt) ? pt[1] : pt?.lat);
+      return latNum === null || lngNum === null ? null : { lat: latNum, lng: lngNum };
+    }).filter(Boolean))
+    .filter(ring => ring.length >= 3);
+  if (!rings.length) throw fail('该地点没有可用的 AOI 轮廓', 404, 'TENCENT_MAP_NO_AOI');
+  return {
+    title: cleanText(item.title, 120),
+    address: cleanText(item.address, 160),
+    lat: finiteNumber(item.location?.lat),
+    lng: finiteNumber(item.location?.lng),
+    rings,
   };
 }
 

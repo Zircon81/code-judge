@@ -40,7 +40,7 @@ function probe(env, body = '') {
       limits: c.LIMITS, judge: c.JUDGE, bodyLimits: c.BODY_LIMITS,
       auth: c.AUTH, security: c.SECURITY_LIMITS, presence: c.PRESENCE, screen: c.SCREEN,
       seal: c.SEAL, recovery: c.RECOVERY, docker: c.DOCKER, ipIntel: c.IP_INTEL, store: c.STORE,
-      map: c.MAP, campus: c.CAMPUS, examGeo: c.EXAM_GEO, files: c.FILE_LIMITS, offline: c.OFFLINE,
+      map: c.MAP, campus: c.CAMPUS, outline: c.OUTLINE, examGeo: c.EXAM_GEO, files: c.FILE_LIMITS, offline: c.OFFLINE,
       runtime: c.RUNTIME, reminder: c.REMINDER, ai: c.AI, cert: c.CERT, client: c.CLIENT,
       clientConfig: c.clientConfig(), summary: limitSummary(),
     };
@@ -138,6 +138,11 @@ assert.equal(defaults.campus.mapZoom, 16);
 assert.equal(defaults.campus.mapScale, 2);
 assert.equal(defaults.campus.maxPolygonVertices, 64);
 assert.equal(defaults.campus.maxShapeSizeM, 50000);
+assert.equal(defaults.outline.overpassUrls.length, 3);
+assert.equal(defaults.outline.timeoutMs, 6000);
+assert.equal(defaults.outline.searchRadiusM, 300);
+assert.equal(defaults.outline.matchRadiusM, 60);
+assert.equal(defaults.outline.maxVertices, 64);
 assert.equal(defaults.map.staticSize, '640*360');
 assert.equal(defaults.map.staticScale, 2);
 assert.equal(defaults.map.staticMaxBytes, 4 * 1024 * 1024);
@@ -200,6 +205,11 @@ const overridden = readConfig({
   PYEXAM_CAMPUS_MAP_SCALE: '1',
   PYEXAM_CAMPUS_MAX_VERTICES: '32',
   PYEXAM_CAMPUS_MAX_SHAPE_M: '20000',
+  PYEXAM_OUTLINE_OVERPASS_URLS: 'http://127.0.0.1:9999/a, http://127.0.0.1:9999/b',
+  PYEXAM_OUTLINE_TIMEOUT_MS: '4000',
+  PYEXAM_OUTLINE_SEARCH_RADIUS_M: '200',
+  PYEXAM_OUTLINE_MATCH_RADIUS_M: '30',
+  PYEXAM_OUTLINE_MAX_VERTICES: '40',
   TENCENT_MAP_STATIC_SIZE: '500*300',
   TENCENT_MAP_STATIC_SCALE: '1',
   TENCENT_MAP_TILE_HOST: 'http://127.0.0.1:9999',
@@ -278,6 +288,11 @@ assert.equal(overridden.campus.mapZoom, 15);
 assert.equal(overridden.campus.mapScale, 1);
 assert.equal(overridden.campus.maxPolygonVertices, 32);
 assert.equal(overridden.campus.maxShapeSizeM, 20000);
+assert.deepEqual(overridden.outline.overpassUrls, ['http://127.0.0.1:9999/a', 'http://127.0.0.1:9999/b']);
+assert.equal(overridden.outline.timeoutMs, 4000);
+assert.equal(overridden.outline.searchRadiusM, 200);
+assert.equal(overridden.outline.matchRadiusM, 30);
+assert.equal(overridden.outline.maxVertices, 40);
 assert.equal(overridden.map.staticSize, '500*300');
 assert.equal(overridden.map.staticScale, 1);
 assert.equal(overridden.client.monitorGeoMapMs, 15000);
@@ -308,6 +323,8 @@ const invalidCases = [
   ['TENCENT_MAP_SNAPSHOT_MAX_ENTRIES', '0', '1–1000'],
   ['PYEXAM_GEO_MAX_ACCURACY_M', '0', '5–5000'],
   ['PYEXAM_CAMPUS_MAX_VERTICES', '2', '3–256'],
+  ['PYEXAM_OUTLINE_TIMEOUT_MS', '100', '1000–30000'],
+  ['PYEXAM_OUTLINE_MAX_VERTICES', '2', '3–200'],
   ['PYEXAM_SESSION_TTL_MS', '0', '不小于 60000'],
   ['PYEXAM_CLIENT_SCREEN_JPEG_QUALITY', '2', '0.1–1'],
   ['PYEXAM_JUDGE_QUEUE_MAX_PENDING', '1.5', '整数'],
@@ -386,6 +403,10 @@ for (const [rel, needle] of [
   ['server/exam-geo.js', 'EXAM_GEO.jumpKm'],
   ['server/exam-geo.js', 'EXAM_GEO.maxMarkers'],
   ['server/exam-geo.js', 'EXAM_GEO.positionMaxAccuracyM'],
+  ['server/building-outline.js', 'OUTLINE.overpassUrls'],
+  ['server/building-outline.js', 'OUTLINE.timeoutMs'],
+  ['server/building-outline.js', 'OUTLINE.maxVertices'],
+  ['server/routes/admin/location.js', 'building-outline'],
   ['server/index.js', 'TRUST_PROXY'],
   ['server/routes/exam.js', 'SCREEN_BODY_LIMIT'],
   ['server/routes/judge.js', 'BODY_LIMITS.stdinBytes'],

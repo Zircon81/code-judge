@@ -3,7 +3,7 @@
  *
  *   GET  /api/admin/location[?refresh=1&campusId=]  校区列表与选中校区的位置、天气、高清地图
  *   GET  /api/admin/location/tile/:z/:x/:y          交互地图瓦片（服务端代理腾讯地图并缓存）
- *   POST /api/admin/location              { action: 'save' | 'delete' | 'primary' | 'clear', ... }
+ *   POST /api/admin/location              { action: 'save' | 'delete' | 'primary' | 'clear' | 'building-search' | 'building-outline', ... }
  */
 import { fetchTile } from '../../map-tiles.js';
 
@@ -72,6 +72,16 @@ export function createAdminLocationRoutes($ctx) {
       const body = await readBody(req);
       const act = String(body?.action || '');
       try {
+        if (act === 'building-search') {
+          const outline = await import('../../building-outline.js');
+          const candidates = await outline.searchBuildingCandidates(body);
+          return sendJson(res, 200, { ok: true, candidates });
+        }
+        if (act === 'building-outline') {
+          const outline = await import('../../building-outline.js');
+          const result = await outline.resolveBuildingOutline(body);
+          return sendJson(res, 200, { ok: true, outline: result });
+        }
         if (act === 'save') {
           const result = await mod.saveCampus(body);
           const loc = result.location || {};

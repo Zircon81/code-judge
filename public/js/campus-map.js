@@ -379,7 +379,8 @@ export function createCampusMap(container, options = {}) {
       const d = metersBetween(anchor, v);
       if (d > max) max = d;
     }
-    return Math.max(max + Math.max(data.warnM, data.submitM, 0), 50);
+    /* 非圆形边界按边界本体取景（留出边距），避免继承的大警告 / 交卷缓冲把视野拉得过大 */
+    return Math.max(max * 1.5, 40);
   }
 
   function fitZoom() {

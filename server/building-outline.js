@@ -1,0 +1,459 @@
+/**
+ * 建筑物边界自动标记：根据地图选点 / 起始点坐标与可选名称，自动匹配建筑物轮廓并转为
+ * 可直接保存的校区边界顶点（WGS84 近似坐标，与校区定位一致）。
+ *
+ * 数据来源（按优先级自动回退）：
+ *   1. 腾讯位置服务 AOI 边界查询（需 Key 开通高级付费能力）：按 POI ID 获取官方轮廓；
+ *   2. OpenStreetMap Overpass API（免费公共镜像）：按名称或「所在 / 最近」匹配建筑轮廓，
+ *      仅在管理员主动触发时把查询坐标发送给镜像服务；
+ * 两者都不可用时返回 404 并提示手动绘制或填写宽深生成矩形轮廓。
+ *
+ * 轮廓会做闭合去重、面积校验、面积最大外环选择与顶点抽稀（默认不超过 64 个顶点）。
+ */
+import { CAMPUS, OUTLINE } from './config.js';
+import { placeAoi, placeSearch } from './tencent-map.js';
+
+const METERS_PER_DEG = 111320;
+const BUILDING_CATEGORY_RE = /商务楼宇|住宅|教育学校|文化场馆|政府机构|公司企业|园区|楼|大厦|场馆|学校|大学|学院|图书馆|体育馆|医院|中心|基地|酒店|写字楼/;
+
+function clean(value, max) {
+  return String(value ?? '').trim().slice(0, max);
+}
+
+function fail(message, status = 400) {
+  return Object.assign(new Error(message), { status });
+}
+
+function parseLatLng(body) {
+  const lat = Number(body?.lat);
+  const lng = Number(body?.lng);
+  if (!Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) {
+    throw fail('坐标无效');
+  }
+  return { lat, lng };
+}
+
+function localXY(refLat, refLng, lat, lng) {
+  const cos = Math.max(0.05, Math.cos(refLat * Math.PI / 180));
+  return {
+    x: (lng - refLng) * METERS_PER_DEG * cos,
+    y: (lat - refLat) * METERS_PER_DEG,
+  };
+}
+
+function localToLatLng(refLat, refLng, x, y) {
+  const cos = Math.max(0.05, Math.cos(refLat * Math.PI / 180));
+  return {
+    lat: refLat + y / METERS_PER_DEG,
+    lng: refLng + x / (METERS_PER_DEG * cos),
+  };
+}
+
+export function distanceMeters(a, b) {
+  const cos = Math.max(0.05, Math.cos((Number(a.lat) + Number(b.lat)) / 2 * Math.PI / 180));
+  const dx = (Number(b.lng) - Number(a.lng)) * METERS_PER_DEG * cos;
+  const dy = (Number(b.lat) - Number(a.lat)) * METERS_PER_DEG;
+  return Math.hypot(dx, dy);
+}
+
+function ringAreaM2(vertices) {
+  if (!Array.isArray(vertices) || vertices.length < 3) return 0;
+  const ref = vertices[0];
+  let sum = 0;
+  for (let i = 0; i < vertices.length; i += 1) {
+    const p1 = localXY(ref.lat, ref.lng, vertices[i].lat, vertices[i].lng);
+    const p2 = localXY(ref.lat, ref.lng, vertices[(i + 1) % vertices.length].lat, vertices[(i + 1) % vertices.length].lng);
+    sum += p1.x * p2.y - p2.x * p1.y;
+  }
+  return Math.abs(sum) / 2;
+}
+
+function centroidOf(vertices) {
+  const n = vertices.length;
+  if (!n) return null;
+  if (n < 3) {
+    return {
+      lat: vertices.reduce((sum, v) => sum + v.lat, 0) / n,
+      lng: vertices.reduce((sum, v) => sum + v.lng, 0) / n,
+    };
+  }
+  const ref = vertices[0];
+  let area = 0;
+  let cx = 0;
+  let cy = 0;
+  for (let i = 0; i < n; i += 1) {
+    const a = localXY(ref.lat, ref.lng, vertices[i].lat, vertices[i].lng);
+    const b = localXY(ref.lat, ref.lng, vertices[(i + 1) % n].lat, vertices[(i + 1) % n].lng);
+    const cross = a.x * b.y - b.x * a.y;
+    area += cross;
+    cx += (a.x + b.x) * cross;
+    cy += (a.y + b.y) * cross;
+  }
+  if (Math.abs(area) < 1e-6) {
+    return {
+      lat: vertices.reduce((sum, v) => sum + v.lat, 0) / n,
+      lng: vertices.reduce((sum, v) => sum + v.lng, 0) / n,
+    };
+  }
+  const factor = 1 / (3 * area);
+  return localToLatLng(ref.lat, ref.lng, cx * factor, cy * factor);
+}
+
+function pointInRing(point, vertices) {
+  const ref = vertices[0];
+  const p = localXY(ref.lat, ref.lng, point.lat, point.lng);
+  const ring = vertices.map(v => localXY(ref.lat, ref.lng, v.lat, v.lng));
+  let inside = false;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i, i += 1) {
+    const a = ring[i];
+    const b = ring[j];
+    const intersect = ((a.y > p.y) !== (b.y > p.y))
+      && (p.x < (b.x - a.x) * (p.y - a.y) / ((b.y - a.y) || 1e-12) + a.x);
+    if (intersect) inside = !inside;
+  }
+  return inside;
+}
+
+function pointToRingDistanceM(point, vertices) {
+  const ref = vertices[0];
+  const p = localXY(ref.lat, ref.lng, point.lat, point.lng);
+  const ring = vertices.map(v => localXY(ref.lat, ref.lng, v.lat, v.lng));
+  let best = Infinity;
+  for (let i = 0; i < ring.length; i += 1) {
+    const a = ring[i];
+    const b = ring[(i + 1) % ring.length];
+    const dx = b.x - a.x;
+    const dy = b.y - a.y;
+    const len2 = dx * dx + dy * dy;
+    let t = len2 > 0 ? ((p.x - a.x) * dx + (p.y - a.y) * dy) / len2 : 0;
+    t = Math.max(0, Math.min(1, t));
+    const d = Math.hypot(p.x - (a.x + t * dx), p.y - (a.y + t * dy));
+    if (d < best) best = d;
+  }
+  return best;
+}
+
+function perpendicularDistanceMeters(point, start, end) {
+  const ref = start;
+  const p = localXY(ref.lat, ref.lng, point.lat, point.lng);
+  const a = localXY(ref.lat, ref.lng, start.lat, start.lng);
+  const b = localXY(ref.lat, ref.lng, end.lat, end.lng);
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  const len2 = dx * dx + dy * dy;
+  if (len2 <= 0) return Math.hypot(p.x - a.x, p.y - a.y);
+  let t = ((p.x - a.x) * dx + (p.y - a.y) * dy) / len2;
+  t = Math.max(0, Math.min(1, t));
+  return Math.hypot(p.x - (a.x + t * dx), p.y - (a.y + t * dy));
+}
+
+function douglasPeucker(points, epsilonM) {
+  if (points.length <= 2) return points.slice();
+  let maxDist = -1;
+  let index = 0;
+  for (let i = 1; i < points.length - 1; i += 1) {
+    const dist = perpendicularDistanceMeters(points[i], points[0], points[points.length - 1]);
+    if (dist > maxDist) { maxDist = dist; index = i; }
+  }
+  if (maxDist <= epsilonM) return [points[0], points[points.length - 1]];
+  const left = douglasPeucker(points.slice(0, index + 1), epsilonM);
+  const right = douglasPeucker(points.slice(index), epsilonM);
+  return left.slice(0, -1).concat(right);
+}
+
+/** 闭合去重并抽稀，保证顶点数不超过上限。 */
+function cleanRing(raw, maxVertices = Math.min(OUTLINE.maxVertices, CAMPUS.maxPolygonVertices)) {
+  const ring = [];
+  for (const item of Array.isArray(raw) ? raw : []) {
+    const lat = Number(item?.lat);
+    const lng = Number(item?.lng);
+    if (!Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) continue;
+    const prev = ring[ring.length - 1];
+    if (prev && Math.abs(prev.lat - lat) < 1e-9 && Math.abs(prev.lng - lng) < 1e-9) continue;
+    ring.push({ lat, lng });
+  }
+  if (ring.length > 1) {
+    const first = ring[0];
+    const last = ring[ring.length - 1];
+    if (Math.abs(first.lat - last.lat) < 1e-9 && Math.abs(first.lng - last.lng) < 1e-9) ring.pop();
+  }
+  if (ring.length < 3) return [];
+  const max = Math.max(3, Math.min(200, Number(maxVertices) || 64));
+  if (ring.length <= max) return ring;
+  let epsilon = 0.5;
+  for (let i = 0; i < 14; i += 1) {
+    const closed = ring.concat([ring[0]]);
+    const simplified = douglasPeucker(closed, epsilon).slice(0, -1);
+    if (simplified.length >= 3 && simplified.length <= max) return simplified;
+    epsilon *= 1.8;
+  }
+  const step = Math.ceil(ring.length / max);
+  return ring.filter((_, index) => index % step === 0).slice(0, max);
+}
+
+function normalizeName(value) {
+  return String(value ?? '')
+    .toLowerCase()
+    .replace(/[\s()（）[\]【】·\-_—,，.。:：]/g, '');
+}
+
+function outlineShape({ title, buildingName, address, source, vertices }) {
+  const ring = cleanRing(vertices);
+  if (ring.length < 3) throw fail('匹配到的边界顶点不足，无法生成轮廓', 404);
+  const areaM2 = Math.round(ringAreaM2(ring));
+  if (areaM2 < 4) throw fail('匹配到的建筑轮廓面积过小', 404);
+  const center = centroidOf(ring);
+  return {
+    title: clean(title || buildingName || '建筑物', 120),
+    buildingName: clean(buildingName || title || '建筑物', 60),
+    address: clean(address, 160),
+    source,
+    sourceLabel: source === 'tencent-aoi' ? '腾讯位置服务 AOI' : 'OpenStreetMap',
+    vertices: ring,
+    center: { lat: Number(center.lat.toFixed(7)), lng: Number(center.lng.toFixed(7)) },
+    areaM2,
+    vertexCount: ring.length,
+  };
+}
+
+let aoiBlockedUntil = 0;
+
+/** 优先尝试腾讯 AOI；未授权、无轮廓或网络失败时返回 null 并记录原因。 */
+async function tryTencentAoi(poiId, title, notes) {
+  if (!poiId || Date.now() < aoiBlockedUntil) return null;
+  try {
+    const data = await placeAoi(poiId);
+    const rings = data.rings
+      .map(ring => cleanRing(ring))
+      .filter(ring => ring.length >= 3)
+      .sort((a, b) => ringAreaM2(b) - ringAreaM2(a));
+    if (!rings.length) return null;
+    return outlineShape({
+      title: data.title || title,
+      buildingName: data.title || title,
+      address: data.address,
+      source: 'tencent-aoi',
+      vertices: rings[0],
+    });
+  } catch (err) {
+    const message = err?.message || '查询失败';
+    notes.push('腾讯 AOI：' + message);
+    if (/未.*授权|未开启|权限|113|199/.test(message)) aoiBlockedUntil = Date.now() + 10 * 60 * 1000;
+    return null;
+  }
+}
+
+const overpassCache = new Map(); // `${lat},${lng},${radius}` -> { at, elements }
+
+async function fetchOverpass(query, cacheKey = '') {
+  if (cacheKey) {
+    const hit = overpassCache.get(cacheKey);
+    if (hit && Date.now() - hit.at < 5 * 60 * 1000) return hit.elements;
+  }
+  const urls = OUTLINE.overpassUrls;
+  if (!urls.length) throw new Error('未配置 Overpass 镜像');
+  const tasks = urls.map(async url => {
+    const response = await fetch(url, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
+        Accept: 'application/json',
+        'User-Agent': 'CodeJudge-BuildingOutline/1.0',
+      },
+      body: 'data=' + encodeURIComponent(query),
+      signal: AbortSignal.timeout(OUTLINE.timeoutMs),
+    });
+    if (!response.ok) throw new Error('Overpass HTTP ' + response.status);
+    const data = await response.json();
+    if (!Array.isArray(data?.elements)) throw new Error('Overpass 响应格式异常');
+    return data.elements;
+  });
+  try {
+    const elements = await Promise.any(tasks);
+    if (cacheKey) {
+      if (overpassCache.size >= 40) {
+        const oldest = overpassCache.keys().next().value;
+        if (oldest !== undefined) overpassCache.delete(oldest);
+      }
+      overpassCache.set(cacheKey, { at: Date.now(), elements });
+    }
+    return elements;
+  } catch {
+    throw new Error('OpenStreetMap 查询暂不可用');
+  }
+}
+
+function matchOsmElements(elements, center, name, radiusM) {
+  const wanted = normalizeName(name);
+  const candidates = [];
+  for (const el of Array.isArray(elements) ? elements : []) {
+    if (el?.type !== 'way' || !el.tags?.building || !Array.isArray(el.geometry) || el.geometry.length < 3) continue;
+    const raw = el.geometry.map(p => ({ lat: Number(p.lat), lng: Number(p.lon ?? p.lng) }));
+    const vertices = cleanRing(raw);
+    if (vertices.length < 3) continue;
+    const area = ringAreaM2(vertices);
+    if (area < 4) continue;
+    const tags = el.tags || {};
+    const names = [tags.name, tags['name:zh'], tags['name:zh-Hans'], tags['addr:housename'], tags.official_name]
+      .filter(Boolean).map(normalizeName);
+    const nameMatch = wanted ? names.some(n => n && (n === wanted || n.includes(wanted) || wanted.includes(n))) : false;
+    if (wanted && !nameMatch) continue;
+    const centroid = centroidOf(vertices);
+    const contains = pointInRing(center, vertices);
+    const centroidDist = distanceMeters(center, centroid);
+    const edgeDist = contains ? 0 : pointToRingDistanceM(center, vertices);
+    const proximity = contains ? 0 : Math.min(centroidDist, edgeDist);
+    if (!wanted && !contains && centroidDist > radiusM) continue;
+    candidates.push({
+      vertices, centroid, contains, nameMatch, area,
+      score: (contains ? 0 : centroidDist) + (wanted ? 0 : 0),
+      proximity,
+    });
+  }
+  if (!candidates.length) return null;
+  candidates.sort((a, b) => {
+    if (a.nameMatch !== b.nameMatch) return a.nameMatch ? -1 : 1;
+    if (a.contains !== b.contains) return a.contains ? -1 : 1;
+    return a.proximity - b.proximity || b.area - a.area;
+  });
+  return candidates[0];
+}
+
+async function tryOsmOutline(center, name, radiusM, notes) {
+  const radius = Math.round(radiusM);
+  const latKey = Number(center.lat).toFixed(5);
+  const lngKey = Number(center.lng).toFixed(5);
+  const query = `[out:json][timeout:${Math.max(3, Math.min(15, Math.round(OUTLINE.timeoutMs / 1000)))}];way["building"](around:${radius},${Number(center.lat).toFixed(7)},${Number(center.lng).toFixed(7)});out geom;`;
+  try {
+    const elements = await fetchOverpass(query, `${latKey},${lngKey},${radius}`);
+    const hit = matchOsmElements(elements, center, name, radiusM);
+    if (!hit) return null;
+    const tag = hit.vertices && elements.length ? elements.find(el => {
+      if (el?.type !== 'way' || !el.tags?.building || !Array.isArray(el.geometry)) return false;
+      const vs = cleanRing(el.geometry.map(p => ({ lat: Number(p.lat), lng: Number(p.lon ?? p.lng) })));
+      return vs.length === hit.vertices.length && Math.abs(ringAreaM2(vs) - hit.area) < 1;
+    })?.tags : null;
+    const title = clean(tag?.name || tag?.['name:zh'] || name, 120) || '建筑物';
+    const address = clean(tag?.['addr:full'] || [tag?.['addr:street'], tag?.['addr:housenumber']].filter(Boolean).join(' '), 160);
+    return outlineShape({
+      title,
+      buildingName: title,
+      address,
+      source: 'osm',
+      vertices: hit.vertices,
+    });
+  } catch (err) {
+    notes.push('OSM：' + (err?.message || '查询失败'));
+    return null;
+  }
+}
+
+/** 建筑物候选检索（腾讯地点搜索，按建筑类别优先与距离排序）。 */
+export async function searchBuildingCandidates(body = {}) {
+  const center = parseLatLng(body);
+  const keyword = clean(body?.keyword, 60);
+  const radiusM = Math.max(20, Math.min(2000, Math.round(Number(body?.radiusM) || OUTLINE.searchRadiusM)));
+  const limit = Math.max(1, Math.min(20, Math.round(Number(body?.limit) || 12)));
+  const rows = await placeSearch({
+    lat: center.lat, lng: center.lng, keyword, radius: radiusM, limit: keyword ? Math.min(20, limit) : 20,
+  });
+  let list = rows.map(item => ({
+    ...item,
+    distanceM: Number.isFinite(Number(item.lat)) && Number.isFinite(Number(item.lng))
+      ? Math.round(distanceMeters(center, { lat: item.lat, lng: item.lng })) : null,
+  }));
+  if (!keyword) list = list.filter(item => BUILDING_CATEGORY_RE.test(item.category || ''));
+  list.sort((a, b) => {
+    const ca = BUILDING_CATEGORY_RE.test(a.category || '') ? 0 : 1;
+    const cb = BUILDING_CATEGORY_RE.test(b.category || '') ? 0 : 1;
+    if (ca !== cb) return ca - cb;
+    return (a.distanceM ?? 1e9) - (b.distanceM ?? 1e9);
+  });
+  return list.slice(0, limit);
+}
+
+/**
+ * 解析建筑物边界轮廓：
+ *   - 传入 poiId 时先尝试腾讯 AOI，再按该点 / 名称匹配 OSM；
+ *   - 传入 keyword / title 时先用名称搜索合适 POI 再匹配轮廓；
+ *   - 均未提供时自动匹配起始点所在或最近的建筑物。
+ */
+export async function resolveBuildingOutline(body = {}) {
+  const center = parseLatLng(body);
+  const poiId = clean(body?.poiId, 64);
+  const title = clean(body?.title, 120);
+  const keyword = clean(body?.keyword, 60);
+  const notes = [];
+  const radiusM = Math.max(5, Math.min(2000, Math.round(Number(body?.radiusM) || OUTLINE.matchRadiusM)));
+
+  if (poiId) {
+    const aoi = await tryTencentAoi(poiId, title || keyword, notes);
+    if (aoi) return aoi;
+    const name = title || keyword;
+    const osm = await tryOsmOutline(center, name, name ? Math.min(2000, Math.max(radiusM, OUTLINE.matchRadiusM * 4)) : radiusM, notes);
+    if (osm) return { ...osm, title: osm.title || title, buildingName: osm.buildingName || title };
+  }
+
+  const searchName = keyword || title;
+  if (searchName) {
+    /* 先在当前位置附近按名称匹配 OSM 建筑 */
+    const nearOsm = await tryOsmOutline(center, searchName, Math.min(2000, Math.max(radiusM, OUTLINE.matchRadiusM * 4)), notes);
+    if (nearOsm) return nearOsm;
+    /* 再通过腾讯地点搜索定位名称对应的 POI，尝试 AOI 与周边 OSM */
+    let candidates = [];
+    try {
+      candidates = await placeSearch({
+        lat: center.lat, lng: center.lng, keyword: searchName, radius: OUTLINE.searchRadiusM, limit: 6,
+      });
+    } catch (err) {
+      notes.push('腾讯地点搜索：' + (err?.message || '查询失败'));
+    }
+    const hit = candidates.find(item => item && Number.isFinite(Number(item.lat)) && Number.isFinite(Number(item.lng)));
+    if (hit) {
+      const hitCenter = { lat: hit.lat, lng: hit.lng };
+      const aoi = await tryTencentAoi(hit.id, hit.title || searchName, notes);
+      if (aoi) return { ...aoi, address: aoi.address || hit.address };
+      const searchRadius = Math.min(2000, Math.max(radiusM, OUTLINE.matchRadiusM * 4));
+      const osm = await tryOsmOutline(hitCenter, hit.title || searchName, searchRadius, notes);
+      if (osm) return { ...osm, address: osm.address || hit.address };
+      const near = await tryOsmOutline(hitCenter, '', searchRadius, notes);
+      if (near) return { ...near, title: hit.title || near.title, buildingName: hit.title || near.buildingName, address: near.address || hit.address };
+    }
+  } else {
+    /* 未提供名称：先匹配起始点所在 / 最近的 OSM 建筑 */
+    const osm = await tryOsmOutline(center, '', radiusM, notes);
+    if (osm) return osm;
+    /* 再取附近建筑类 POI，逐个尝试 AOI 与 OSM 轮廓 */
+    let candidates = [];
+    try {
+      candidates = await placeSearch({ lat: center.lat, lng: center.lng, keyword: '', radius: Math.min(200, OUTLINE.searchRadiusM), limit: 10 });
+    } catch (err) {
+      notes.push('腾讯地点搜索：' + (err?.message || '查询失败'));
+    }
+    const buildingish = candidates
+      .filter(item => item && Number.isFinite(Number(item.lat)) && Number.isFinite(Number(item.lng)))
+      .sort((a, b) => {
+        const sa = BUILDING_CATEGORY_RE.test(a.category || '') ? 0 : 1;
+        const sb = BUILDING_CATEGORY_RE.test(b.category || '') ? 0 : 1;
+        if (sa !== sb) return sa - sb;
+        return distanceMeters(center, { lat: a.lat, lng: a.lng }) - distanceMeters(center, { lat: b.lat, lng: b.lng });
+      })
+      .slice(0, 2);
+    for (const item of buildingish) {
+      const itemCenter = { lat: item.lat, lng: item.lng };
+      const aoi = await tryTencentAoi(item.id, item.title, notes);
+      if (aoi) return { ...aoi, address: aoi.address || item.address, buildingName: aoi.buildingName || item.title };
+      const itemRadius = Math.min(2000, Math.max(radiusM, OUTLINE.matchRadiusM * 4));
+      const itemOsm = await tryOsmOutline(itemCenter, item.title, itemRadius, notes);
+      if (itemOsm) return { ...itemOsm, address: itemOsm.address || item.address, buildingName: itemOsm.buildingName || item.title };
+      const near = await tryOsmOutline(itemCenter, '', itemRadius, notes);
+      if (near) return { ...near, address: near.address || item.address, buildingName: near.buildingName || item.title };
+    }
+  }
+  const detail = notes.length ? `（${notes.slice(-2).join('；')}）` : '';
+  throw fail(`未找到该建筑物的边界轮廓${detail}，请尝试输入更准确的建筑名称、在地图上手动绘制边界，或填写宽度与深度生成矩形轮廓`, 404);
+}
+
+/** 测试/诊断用：导出内部几何函数。 */
+export function resetOutlineState() { aoiBlockedUntil = 0; overpassCache.clear(); }
+export const __test = { cleanRing, ringAreaM2, centroidOf, matchOsmElements, simplifyCount: (ring, max) => cleanRing(ring, max).length };
