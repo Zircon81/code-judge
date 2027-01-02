@@ -722,6 +722,7 @@
 .campus-building-status:empty { display: none; }
 .campus-building-status.is-ok { color: var(--ok); }
 .campus-building-status.is-bad { color: var(--bad); }
+.campus-building-status.is-warn { color: var(--warn); }
 @media (max-width: 720px) {
   .cba-row { grid-template-columns: minmax(0, 1fr); }
 }

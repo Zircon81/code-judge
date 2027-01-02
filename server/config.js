@@ -352,6 +352,10 @@ export const OUTLINE = Object.freeze({
   searchRadiusM: envInt('PYEXAM_OUTLINE_SEARCH_RADIUS_M', 300, { min: 20, max: 2000 }),
   matchRadiusM: envInt('PYEXAM_OUTLINE_MATCH_RADIUS_M', 60, { min: 5, max: 500 }),
   maxVertices: envInt('PYEXAM_OUTLINE_MAX_VERTICES', 64, { min: 3, max: 200 }),
+  /** 无官方 / OSM 轮廓时按地图同名地点范围估算：外扩边距与单点默认矩形宽深（米）。 */
+  estimatePaddingM: envInt('PYEXAM_OUTLINE_ESTIMATE_PADDING_M', 15, { min: 0, max: 500 }),
+  estimateWidthM: envInt('PYEXAM_OUTLINE_ESTIMATE_WIDTH_M', 60, { min: 5, max: 2000 }),
+  estimateDepthM: envInt('PYEXAM_OUTLINE_ESTIMATE_DEPTH_M', 40, { min: 5, max: 2000 }),
 });
 
 /* ---------------- 文件输入与离线同步 ---------------- */

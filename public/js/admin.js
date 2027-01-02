@@ -2568,6 +2568,7 @@ function setCampusBuildingStatus(text, tone = '') {
   el.textContent = text || '';
   el.classList.toggle('is-bad', tone === 'bad');
   el.classList.toggle('is-ok', tone === 'ok');
+  el.classList.toggle('is-warn', tone === 'warn');
 }
 
 function renderCampusBuildingCandidates(list) {
@@ -2655,8 +2656,16 @@ function applyBuildingOutline(outline, candidate = null) {
   syncCampusButtons();
   const sourceLabel = outline.sourceLabel || (outline.source === 'tencent-aoi' ? '腾讯位置服务 AOI' : 'OpenStreetMap');
   const areaText = Number(outline.areaM2) > 0 ? ` · 约 ${Math.round(Number(outline.areaM2)).toLocaleString('zh-CN')} ㎡` : '';
-  setCampusBuildingStatus(`已自动标记「${title}」边界：${sourceLabel} · ${vertices.length} 个顶点${areaText} · 可继续拖动顶点微调`, 'ok');
-  say('已自动标记建筑物边界', 'ok');
+  if (outline.estimated || outline.source === 'estimated') {
+    const size = outline.sizeM && Number(outline.sizeM.widthM) > 0
+      ? `约 ${Math.round(outline.sizeM.widthM)} × ${Math.round(outline.sizeM.depthM)} 米 · ${vertices.length} 个顶点`
+      : `${vertices.length} 个顶点`;
+    setCampusBuildingStatus(`未获取到官方精确轮廓，已按地图同名地点范围估算「${title}」边界：${size}${areaText} · 请拖动顶点核对调整后再保存`, 'warn');
+    say('已生成估算轮廓，请核对调整', 'ok');
+  } else {
+    setCampusBuildingStatus(`已自动标记「${title}」边界：${sourceLabel} · ${vertices.length} 个顶点${areaText} · 可继续拖动顶点微调`, 'ok');
+    say('已自动标记建筑物边界', 'ok');
+  }
 }
 
 async function autoMarkCampusBuilding(candidate = null) {

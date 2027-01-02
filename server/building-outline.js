@@ -197,23 +197,164 @@ function normalizeName(value) {
     .replace(/[\s()（）[\]【】·\-_—,，.。:：]/g, '');
 }
 
+const SOURCE_LABELS = Object.freeze({
+  'tencent-aoi': '腾讯位置服务 AOI',
+  osm: 'OpenStreetMap',
+  estimated: '地图数据估算',
+});
+
+function ringSizeM(ring) {
+  const ref = ring[0];
+  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+  for (const v of ring) {
+    const p = localXY(ref.lat, ref.lng, v.lat, v.lng);
+    if (p.x < minX) minX = p.x;
+    if (p.x > maxX) maxX = p.x;
+    if (p.y < minY) minY = p.y;
+    if (p.y > maxY) maxY = p.y;
+  }
+  return { widthM: Math.round(maxX - minX), depthM: Math.round(maxY - minY) };
+}
+
 function outlineShape({ title, buildingName, address, source, vertices }) {
   const ring = cleanRing(vertices);
   if (ring.length < 3) throw fail('匹配到的边界顶点不足，无法生成轮廓', 404);
   const areaM2 = Math.round(ringAreaM2(ring));
   if (areaM2 < 4) throw fail('匹配到的建筑轮廓面积过小', 404);
   const center = centroidOf(ring);
+  const sourceLabel = SOURCE_LABELS[source] || SOURCE_LABELS.osm;
   return {
     title: clean(title || buildingName || '建筑物', 120),
     buildingName: clean(buildingName || title || '建筑物', 60),
     address: clean(address, 160),
     source,
-    sourceLabel: source === 'tencent-aoi' ? '腾讯位置服务 AOI' : 'OpenStreetMap',
+    sourceLabel,
+    estimated: source === 'estimated',
     vertices: ring,
     center: { lat: Number(center.lat.toFixed(7)), lng: Number(center.lng.toFixed(7)) },
     areaM2,
+    sizeM: ringSizeM(ring),
     vertexCount: ring.length,
   };
+}
+
+/* ---------------- 地图数据估算轮廓（无官方 / OSM 轮廓时的兜底） ---------------- */
+
+function convexHull(points) {
+  const pts = points
+    .map(p => ({ x: p.x, y: p.y }))
+    .sort((a, b) => (a.x - b.x) || (a.y - b.y));
+  if (pts.length <= 2) return pts;
+  const cross = (o, a, b) => (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x);
+  const lower = [];
+  for (const p of pts) {
+    while (lower.length >= 2 && cross(lower[lower.length - 2], lower[lower.length - 1], p) <= 0) lower.pop();
+    lower.push(p);
+  }
+  const upper = [];
+  for (let i = pts.length - 1; i >= 0; i -= 1) {
+    const p = pts[i];
+    while (upper.length >= 2 && cross(upper[upper.length - 2], upper[upper.length - 1], p) <= 0) upper.pop();
+    upper.push(p);
+  }
+  lower.pop();
+  upper.pop();
+  return lower.concat(upper);
+}
+
+/** 凸多边形沿外法线均匀外扩 paddingM（米），返回局部米制坐标顶点。 */
+function offsetConvexHull(hull, paddingM) {
+  const n = hull.length;
+  if (n < 3 || paddingM <= 0) return hull.map(p => ({ ...p }));
+  let area = 0;
+  for (let i = 0; i < n; i += 1) {
+    const a = hull[i];
+    const b = hull[(i + 1) % n];
+    area += a.x * b.y - b.x * a.y;
+  }
+  if (area < 0) hull = hull.slice().reverse();
+  const normals = [];
+  for (let i = 0; i < n; i += 1) {
+    const a = hull[i];
+    const b = hull[(i + 1) % n];
+    const dx = b.x - a.x;
+    const dy = b.y - a.y;
+    const len = Math.hypot(dx, dy) || 1;
+    normals.push({ x: dy / len, y: -dx / len });
+  }
+  return hull.map((p, i) => {
+    const n1 = normals[(i - 1 + n) % n];
+    const n2 = normals[i];
+    let bx = n1.x + n2.x;
+    let by = n1.y + n2.y;
+    const blen = Math.hypot(bx, by);
+    if (blen < 0.1) { bx = n2.x; by = n2.y; } else { bx /= blen; by /= blen; }
+    const dot = Math.max(0.35, bx * n2.x + by * n2.y);
+    const scale = paddingM / dot;
+    return { x: p.x + bx * scale, y: p.y + by * scale };
+  });
+}
+
+/** 用地图同名地点范围估算一个可编辑的封闭轮廓（明确标记 estimated，不冒充官方轮廓）。 */
+function estimateOutline({ name, center, candidates }) {
+  const normName = normalizeName(name);
+  const seen = new Set();
+  const points = [];
+  const addPoint = (lat, lng) => {
+    const key = `${Number(lat).toFixed(6)},${Number(lng).toFixed(6)}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    points.push({ lat: Number(lat), lng: Number(lng) });
+  };
+  addPoint(center.lat, center.lng);
+  for (const item of Array.isArray(candidates) ? candidates.slice(0, 30) : []) {
+    if (!item || !Number.isFinite(Number(item.lat)) || !Number.isFinite(Number(item.lng))) continue;
+    if (!normName) { addPoint(item.lat, item.lng); continue; }
+    const title = normalizeName(item.title);
+    const address = normalizeName(item.address);
+    const matched = (title && (title.includes(normName) || normName.includes(title)))
+      || (address && address.includes(normName));
+    if (matched) addPoint(item.lat, item.lng);
+  }
+  const ref = center;
+  const local = points.map(p => localXY(ref.lat, ref.lng, p.lat, p.lng));
+  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+  for (const p of local) {
+    if (p.x < minX) minX = p.x;
+    if (p.x > maxX) maxX = p.x;
+    if (p.y < minY) minY = p.y;
+    if (p.y > maxY) maxY = p.y;
+  }
+  if (!Number.isFinite(minX)) { minX = 0; maxX = 0; minY = 0; maxY = 0; }
+  const pad = OUTLINE.estimatePaddingM;
+  const spanX = maxX - minX;
+  const spanY = maxY - minY;
+  let vertices;
+  if (local.length < 3 || spanX < 8 || spanY < 8) {
+    /* 单点或点位过少：按配置默认宽深生成矩形轮廓，范围至少覆盖已有点位 + 外扩 */
+    const halfW = Math.max(OUTLINE.estimateWidthM / 2, spanX / 2 + pad);
+    const halfD = Math.max(OUTLINE.estimateDepthM / 2, spanY / 2 + pad);
+    const cx = (minX + maxX) / 2;
+    const cy = (minY + maxY) / 2;
+    vertices = [
+      { x: cx - halfW, y: cy - halfD },
+      { x: cx + halfW, y: cy - halfD },
+      { x: cx + halfW, y: cy + halfD },
+      { x: cx - halfW, y: cy + halfD },
+    ].map(p => localToLatLng(ref.lat, ref.lng, p.x, p.y));
+  } else {
+    const hull = convexHull(local);
+    const expanded = offsetConvexHull(hull, pad);
+    vertices = expanded.map(p => localToLatLng(ref.lat, ref.lng, p.x, p.y));
+  }
+  const title = clean(name || '估算范围', 60) || '估算范围';
+  return outlineShape({
+    title,
+    buildingName: title,
+    address: '',
+    source: 'estimated',
+    vertices,
+  });
 }
 
 let aoiBlockedUntil = 0;
@@ -396,10 +537,7 @@ export async function resolveBuildingOutline(body = {}) {
 
   const searchName = keyword || title;
   if (searchName) {
-    /* 先在当前位置附近按名称匹配 OSM 建筑 */
-    const nearOsm = await tryOsmOutline(center, searchName, Math.min(2000, Math.max(radiusM, OUTLINE.matchRadiusM * 4)), notes);
-    if (nearOsm) return nearOsm;
-    /* 再通过腾讯地点搜索定位名称对应的 POI，尝试 AOI 与周边 OSM */
+    /* 先通过腾讯地点搜索定位名称对应的 POI，尝试 AOI 与周边 OSM；搜索不可用时再按名称匹配当前位置附近 OSM */
     let candidates = [];
     try {
       candidates = await placeSearch({
@@ -418,7 +556,12 @@ export async function resolveBuildingOutline(body = {}) {
       if (osm) return { ...osm, address: osm.address || hit.address };
       const near = await tryOsmOutline(hitCenter, '', searchRadius, notes);
       if (near) return { ...near, title: hit.title || near.title, buildingName: hit.title || near.buildingName, address: near.address || hit.address };
+      /* 无官方 / OSM 轮廓：按地图同名地点范围估算可编辑边界（明确标注估算） */
+      const estimated = estimateOutline({ name: hit.title || searchName, center: hitCenter, candidates });
+      return { ...estimated, address: hit.address || '' };
     }
+    const nearOsm = await tryOsmOutline(center, searchName, Math.min(2000, Math.max(radiusM, OUTLINE.matchRadiusM * 4)), notes);
+    if (nearOsm) return nearOsm;
   } else {
     /* 未提供名称：先匹配起始点所在 / 最近的 OSM 建筑 */
     const osm = await tryOsmOutline(center, '', radiusM, notes);
@@ -448,6 +591,17 @@ export async function resolveBuildingOutline(body = {}) {
       if (itemOsm) return { ...itemOsm, address: itemOsm.address || item.address, buildingName: itemOsm.buildingName || item.title };
       const near = await tryOsmOutline(itemCenter, '', itemRadius, notes);
       if (near) return { ...near, address: near.address || item.address, buildingName: near.buildingName || item.title };
+    }
+    if (candidates.length || buildingish.length) {
+      const best = buildingish[0] || candidates.find(item => item && Number.isFinite(Number(item.lat)) && Number.isFinite(Number(item.lng)));
+      if (best) {
+        const estimated = estimateOutline({
+          name: best.title || '',
+          center: { lat: Number(best.lat), lng: Number(best.lng) },
+          candidates,
+        });
+        return { ...estimated, address: best.address || '' };
+      }
     }
   }
   const detail = notes.length ? `（${notes.slice(-2).join('；')}）` : '';

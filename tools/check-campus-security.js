@@ -116,6 +116,25 @@ const mock = http.createServer((req, res) => {
     if (url.searchParams.get('key') !== 'campus-test-key') return sendJson(res, { status: 311, message: 'key 参数错误' });
     state.placeSearchHits += 1;
     const keyword = url.searchParams.get('keyword') || '';
+    const nearby = /nearby\(([\d.\-]+),([\d.\-]+),([\d.]+)\)/.exec(url.searchParams.get('boundary') || '');
+    const baseLat = nearby ? Number(nearby[1]) : CAMPUS_YUEHAI.lat;
+    const baseLng = nearby ? Number(nearby[2]) : CAMPUS_YUEHAI.lng;
+    if (keyword.includes('估算园区')) {
+      const data = [
+        [0, 0, '估算园区'],
+        [0.0005, 0.0003, '估算园区一期'],
+        [-0.0004, 0.0004, '估算园区二期'],
+        [0.0002, -0.0004, '估算园区停车场'],
+      ].map(([dLat, dLng, title], index) => ({
+        id: 'poi-est-' + index, title, address: '估算园区内', category: '房产小区:住宅区:住宅小区',
+        location: { lat: baseLat + dLat, lng: baseLng + dLng },
+      }));
+      return sendJson(res, { status: 0, message: 'Success', count: data.length, data });
+    }
+    if (keyword.includes('孤立建筑')) {
+      const data = [{ id: 'poi-alone', title: '孤立建筑', address: '测试路', category: '房产小区:商务楼宇', location: { lat: baseLat, lng: baseLng } }];
+      return sendJson(res, { status: 0, message: 'Success', count: 1, data });
+    }
     const all = [
       { id: 'poi-aoi', title: '测试大楼', address: '测试路1号', category: '房产小区:商务楼宇', location: { lat: CAMPUS_YUEHAI.lat, lng: CAMPUS_YUEHAI.lng } },
       { id: 'poi-osm', title: '开源楼', address: '测试路2号', category: '教育学校:大学', location: { lat: CAMPUS_YUEHAI.lat + 0.0001, lng: CAMPUS_YUEHAI.lng } },
@@ -155,6 +174,13 @@ const mock = http.createServer((req, res) => {
     req.on('data', chunk => { body += chunk; });
     req.on('end', () => {
       state.overpassCalls += 1;
+      const around = /around:\d+,([\d.\-]+),([\d.\-]+)/.exec(body || '');
+      const qLat = around ? Number(around[1]) : CAMPUS_YUEHAI.lat;
+      if (Math.abs(qLat - CAMPUS_YUEHAI.lat) > 0.02) {
+        res.writeHead(200, { 'content-type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify({ elements: [] }));
+        return;
+      }
       const lat = CAMPUS_YUEHAI.lat + 0.0001;
       const lng = CAMPUS_YUEHAI.lng;
       const dLat = 15 / 111320;
@@ -527,6 +553,24 @@ try {
   assert.ok(missing && missing.status === 404 && /未找到/.test(missing.message), '无轮廓数据时应返回 404 与手动绘制提示');
   assert.ok(/手动绘制|宽度与深度/.test(missing.message));
 
+  /* 无官方 / OSM 轮廓时按地图同名地点范围估算可编辑边界 */
+  outline.resetOutlineState();
+  const estCluster = await outline.resolveBuildingOutline({ lat: 22.6, lng: 113.8, keyword: '估算园区' });
+  assert.equal(estCluster.source, 'estimated');
+  assert.equal(estCluster.estimated, true);
+  assert.equal(estCluster.sourceLabel, '地图数据估算');
+  assert.equal(estCluster.buildingName, '估算园区');
+  assert.ok(estCluster.vertexCount >= 3 && estCluster.vertexCount <= 64);
+  assert.ok(estCluster.sizeM.widthM > 60 && estCluster.sizeM.depthM > 60, '同名地点群估算尺寸：' + JSON.stringify(estCluster.sizeM));
+  assert.ok(estCluster.areaM2 > 2000, '估算面积：' + estCluster.areaM2);
+  outline.resetOutlineState();
+  const estAlone = await outline.resolveBuildingOutline({ lat: 22.65, lng: 113.85, keyword: '孤立建筑' });
+  assert.equal(estAlone.source, 'estimated');
+  assert.equal(estAlone.estimated, true);
+  assert.equal(estAlone.vertexCount, 4, '单点估算应生成 4 顶点矩形');
+  assert.ok(Math.abs(estAlone.areaM2 - 2400) < 200, '单点默认 60×40 米矩形：' + estAlone.areaM2);
+  assert.ok(Math.abs(estAlone.sizeM.widthM - 60) <= 2 && Math.abs(estAlone.sizeM.depthM - 40) <= 2, '默认宽深：' + JSON.stringify(estAlone.sizeM));
+
   /* ④ 服务端集成：警告与自动交卷 */
   const srvDir = mkdtempSync(path.join(tmpdir(), 'judge-campus-security-srv-'));
   for (const f of ['questions.json']) copyFileSync(path.join(ROOT, 'data', f), path.join(srvDir, f));
@@ -836,8 +880,9 @@ try {
     && adminJs.includes('campusBoundaryType'), '后台应支持地图选点、顶点绘制拖动与多形状边界');
   assert.ok(adminJs.includes('searchCampusBuildings') && adminJs.includes('autoMarkCampusBuilding')
     && adminJs.includes('applyBuildingOutline') && adminJs.includes('building-outline')
-    && adminJs.includes('building-search') && adminJs.includes('campusBuildingCandidates'),
-  '后台应支持建筑物候选搜索与边界自动标记并自动填入顶点');
+    && adminJs.includes('building-search') && adminJs.includes('campusBuildingCandidates')
+    && adminJs.includes('outline.estimated') && adminJs.includes('已生成估算轮廓'),
+  '后台应支持建筑物候选搜索与边界自动标记并自动填入顶点，且区分估算轮廓提示');
   const mapJs = read('public/js/campus-map.js');
   assert.ok(mapJs.includes('export function createCampusMap')
     && mapJs.includes("addEventListener('wheel'") && mapJs.includes("addEventListener('pointerdown'")
@@ -888,7 +933,9 @@ try {
   const outlineSrc = read('server/building-outline.js');
   assert.ok(outlineSrc.includes('searchBuildingCandidates') && outlineSrc.includes('resolveBuildingOutline')
     && outlineSrc.includes('tryTencentAoi') && outlineSrc.includes('fetchOverpass') && outlineSrc.includes('matchOsmElements')
-    && outlineSrc.includes('tencent-aoi') && outlineSrc.includes("source: 'osm'") && outlineSrc.includes('OpenStreetMap'));
+    && outlineSrc.includes('tencent-aoi') && outlineSrc.includes("source: 'osm'") && outlineSrc.includes('OpenStreetMap')
+    && outlineSrc.includes('estimateOutline') && outlineSrc.includes("source: 'estimated'")
+    && outlineSrc.includes('convexHull') && outlineSrc.includes('地图数据估算'));
   const locationRoute = read('server/routes/admin/location.js');
   assert.ok(locationRoute.includes("act === 'building-search'") && locationRoute.includes("act === 'building-outline'"));
   const geoJs = read('server/exam-geo.js');
@@ -909,14 +956,15 @@ try {
     && configSrc.includes('PYEXAM_CAMPUS_MAP_SIZE') && configSrc.includes('TENCENT_MAP_STATIC_SCALE')
     && configSrc.includes('PYEXAM_GEO_MAX_ACCURACY_M') && configSrc.includes('PYEXAM_CAMPUS_MAX_VERTICES')
     && configSrc.includes('PYEXAM_CAMPUS_MAX_SHAPE_M')
-    && configSrc.includes('PYEXAM_OUTLINE_OVERPASS_URLS') && configSrc.includes('PYEXAM_OUTLINE_MAX_VERTICES'));
+    && configSrc.includes('PYEXAM_OUTLINE_OVERPASS_URLS') && configSrc.includes('PYEXAM_OUTLINE_MAX_VERTICES')
+    && configSrc.includes('PYEXAM_OUTLINE_ESTIMATE_PADDING_M'));
   console.log(JSON.stringify({
     ok: true,
     checks: [
       'legacy-campus', 'multi-campus-crud', 'campus-validation', 'map-hd',
       'tile-proxy', 'tile-cache', 'snapshot-hd', 'nearest-campus', 'warn-distance', 'submit-distance', 'monitor-map',
       'shapes-polygon-rect-building', 'map-pick-reverse-geocode', 'position-accuracy', 'device-overrides-ip',
-      'building-auto-outline', 'building-search', 'building-aoi', 'building-osm-fallback',
+      'building-auto-outline', 'building-search', 'building-aoi', 'building-osm-fallback', 'building-estimated-fallback',
       'server-warn', 'server-submit', 'server-device-position', 'events', 'wiring',
     ],
   }));
