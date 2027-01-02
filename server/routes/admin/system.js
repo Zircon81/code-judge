@@ -214,8 +214,9 @@ export function createAdminSystemRoutes($ctx) {
         `${Object.keys(snapshot.files).length} 个文件`,
         mode === 'full' ? '整站快照' : '日常导出');
 
-      /* ?encrypted=1 或配置强制时整包加密导出（vault 密钥派生）；解密恢复对两种格式都透明 */
-      const encrypted = url.searchParams.get('encrypted') === '1' || BACKUP.encryptDownload;
+      /* 默认整包加密导出（vault 密钥派生）；?encrypted=0 显式关闭仅用于兼容/调试 */
+      const encryptedParam = url.searchParams.get('encrypted');
+      const encrypted = encryptedParam === '1' || (encryptedParam !== '0' && BACKUP.encryptDownload);
       const exported = encrypted ? encryptSnapshot(snapshot) : snapshot;
 
       /*

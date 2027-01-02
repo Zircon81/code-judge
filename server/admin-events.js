@@ -13,6 +13,7 @@ import path from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { DATA_DIR, ADMIN_ALERTS } from './config.js';
 import { pushToStaff } from './ws.js';
+import { sealText, openText } from './vault.js';
 
 const EVENTS_FILE = path.join(DATA_DIR, 'admin-events.json');
 const LEVEL_WEIGHT = Object.freeze({ info: 1, warn: 2, critical: 3 });
@@ -36,7 +37,9 @@ async function ensureLoaded() {
         const list = Array.isArray(parsed) ? parsed : (Array.isArray(parsed?.events) ? parsed.events : []);
         events = list
           .filter(item => item && typeof item === 'object')
-          .slice(0, ADMIN_ALERTS.maxEvents);
+          .slice(0, ADMIN_ALERTS.maxEvents)
+          /* 事件详情落盘为密文（可能含学生姓名、分数、IP 等），内存保持明文用于展示/推送 */
+          .map(item => ({ ...item, detail: item.detail ? openText(item.detail) : item.detail }));
       } catch {
         events = [];
       }
@@ -47,7 +50,11 @@ async function ensureLoaded() {
 }
 
 function persist() {
-  const snapshot = JSON.stringify({ updatedAt: Date.now(), events }, null, 2);
+  /* 落盘前把详情字段加密；老事件在下一次写入时一并转为密文 */
+  const sealedEvents = events.map(item => (item && typeof item.detail === 'string' && item.detail
+    ? { ...item, detail: sealText(item.detail) }
+    : item));
+  const snapshot = JSON.stringify({ updatedAt: Date.now(), events: sealedEvents }, null, 2);
   writeChain = writeChain.then(async () => {
     try {
       await mkdir(DATA_DIR, { recursive: true });

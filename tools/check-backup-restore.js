@@ -131,7 +131,7 @@ try {
   };
 
   /* ---------- ② 整站快照 ---------- */
-  const bakRes = await fetch(`http://127.0.0.1:${PORT_A}/api/admin/backup?mode=full`, {
+  const bakRes = await fetch(`http://127.0.0.1:${PORT_A}/api/admin/backup?mode=full&encrypted=0`, {
     headers: { Authorization: 'Bearer ' + adminToken },
   });
   const bakText = await bakRes.text();
@@ -142,7 +142,7 @@ try {
   out.snapshotDisposition = bakRes.headers.get('content-disposition') || '';
 
   /* 日常导出的文件名，用来对比两种产物的命名 */
-  const dailyRes = await fetch(`http://127.0.0.1:${PORT_A}/api/admin/backup`, {
+  const dailyRes = await fetch(`http://127.0.0.1:${PORT_A}/api/admin/backup?encrypted=0`, {
     headers: { Authorization: 'Bearer ' + adminToken },
   });
   await dailyRes.text();

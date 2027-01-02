@@ -32,7 +32,7 @@ import {
 import { mkdir, readFile, writeFile, rename } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { deriveMacKey, restrictKeyFile } from './vault.js';
+import { deriveMacKey, restrictKeyFile, sealText, openText, vaultReady } from './vault.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 import { DATA_DIR, SEAL } from './config.js';
@@ -57,15 +57,31 @@ const sessions = new Map();
 /** `${sid}:${nonce}` → 过期时间（防重放） */
 const seenNonces = new Map();
 
+async function writeKeyFile(payload) {
+  await mkdir(DATA_DIR, { recursive: true });
+  const tmp = KEY_FILE + '.' + randomBytes(6).toString('hex') + '.tmp';
+  await writeFile(tmp, JSON.stringify(payload), { encoding: 'utf8', mode: 0o600 });
+  await rename(tmp, KEY_FILE);
+  await restrictKeyFile(KEY_FILE);
+}
+
 async function loadOrCreateKeyPair() {
   try {
     const raw = JSON.parse(await readFile(KEY_FILE, 'utf8'));
-    if (raw?.publicKey && raw?.privateKey) {
+    let privateKey = '';
+    if (typeof raw?.privateKeySealed === 'string' && raw.privateKeySealed) {
+      /* 新格式：RSA 私钥由 vault.key 派生密钥加密后落盘，磁盘上不再有明文私钥 */
+      privateKey = openText(raw.privateKeySealed);
+    } else if (typeof raw?.privateKey === 'string' && raw.privateKey) {
+      /* 旧格式：明文 PEM。vault 可用时立即包裹重写，完成迁移 */
+      privateKey = raw.privateKey;
+      if (vaultReady()) {
+        await writeKeyFile({ publicKey: raw.publicKey, privateKeySealed: sealText(privateKey), v: 2 });
+      }
+    }
+    if (raw?.publicKey && privateKey) {
       await restrictKeyFile(KEY_FILE);
-      return {
-        publicKey: raw.publicKey,
-        privateKey: raw.privateKey,
-      };
+      return { publicKey: raw.publicKey, privateKey };
     }
   } catch { /* 不存在或损坏，重建 */ }
 
@@ -75,12 +91,12 @@ async function loadOrCreateKeyPair() {
     privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
   });
 
-  await mkdir(DATA_DIR, { recursive: true });
-  const tmp = KEY_FILE + '.' + randomBytes(6).toString('hex') + '.tmp';
-  await writeFile(tmp, JSON.stringify({ publicKey, privateKey }), { encoding: 'utf8', mode: 0o600 });
-  await rename(tmp, KEY_FILE);
-  /* 私钥不该被同机其他用户读到 */
-  await restrictKeyFile(KEY_FILE);
+  /* vault 未就绪（仅显式关闭严格模式时）退回明文 PEM，保持兼容 */
+  if (vaultReady()) {
+    await writeKeyFile({ publicKey, privateKeySealed: sealText(privateKey), v: 2 });
+  } else {
+    await writeKeyFile({ publicKey, privateKey });
+  }
 
   return { publicKey, privateKey };
 }

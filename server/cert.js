@@ -16,11 +16,12 @@ import { promisify } from 'node:util';
 import { mkdir, readFile, writeFile, stat, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { CERT } from './config.js';
+import { restrictKeyFile } from './vault.js';
 
 const exec = promisify(execFile);
 
-/** PFX 口令。仅用于本机握手与 CA 私钥保护，不是机密凭据。 */
-const PFX_PASSPHRASE = 'pyexam-local';
+/** PFX 口令：默认兼容既有证书；新部署可用 PYEXAM_CERT_PASSPHRASE 指定更强口令。 */
+const PFX_PASSPHRASE = CERT.pfxPassphrase;
 const CA_YEARS = CERT.caYears;
 const SERVER_DAYS = CERT.serverDays;
 
@@ -61,7 +62,14 @@ export async function ensureCertificate(dir, hosts) {
     serverFresh = covers && age < (SERVER_DAYS - CERT.renewBeforeDays) * 24 * 3600 * 1000;
   }
 
+  /* PFX 含 CA / 服务器私钥，权限收紧到仅当前用户 */
+  const restrictPfx = async () => {
+    await restrictKeyFile(caPfxPath);
+    await restrictKeyFile(serverPfxPath);
+  };
+
   if (caExists && serverFresh) {
+    await restrictPfx();
     return {
       pfx: await readFile(serverPfxPath),
       caCerPath,
@@ -106,6 +114,7 @@ export async function ensureCertificate(dir, hosts) {
     caCreatedAt: meta?.caCreatedAt || Date.now(),
     platform: process.platform,
   }, null, 2), 'utf8');
+  await restrictPfx();
 
   return {
     pfx: await readFile(serverPfxPath),

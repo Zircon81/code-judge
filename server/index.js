@@ -129,6 +129,7 @@ import {
   openRequest, sealResponse, hasSession, sealStrict,
 } from './seal.js';
 import { initVault, vaultReady } from './vault.js';
+import { migratePlaintextAtRest } from './plaintext-migration.js';
 import { getPref as getNotifyPref, savePref as saveNotifyPref } from './notify-pref.js';
 import { getSettings as getUserSettings, saveSettings as saveUserSettings } from './user-settings.js';
 import { buildSnapshot, verifySnapshot, restoreSnapshotOnline } from './backup.js';
@@ -1107,6 +1108,40 @@ let certInfo = null;
 // 但横幅只列当前这些，否则看到一堆已经不通的旧 IP 会以为证书还在乱变。
 let certHosts = [];
 
+/* 静态存储密钥（加密磁盘上的源码与派生签名/备份密钥）。严格模式下失败即拒绝启动。 */
+const vaultState = await initVault().catch(err => {
+  console.error('  [加密] 存储密钥初始化失败（拒绝降级为明文）：' + err.message);
+  process.exit(1);
+});
+if (!vaultState?.ready) {
+  console.error('  [加密] 存储密钥不可用，当前为明文降级运行（PYEXAM_VAULT_STRICT=0 显式开启）');
+}
+
+/*
+ * 信封加密的密钥对。
+ *
+ * 必须在开始服务之前就绪 —— 第一个握手请求可能紧跟在 listen 之后，
+ * 那时还没有密钥对的话客户端会拿到空公钥。
+ * 同时必须在 vault 之后初始化：RSA 私钥用 vault 密钥包裹后落盘。
+ */
+await initSeal().catch(err => {
+  console.error('  [加密] 信封密钥对初始化失败，拒绝以不安全的明文模式启动：' + err.message);
+  process.exit(1);
+});
+
+/* 历史明文数据加密迁移：必须在任何业务存储（SQLite / JSON 缓存）打开之前执行 */
+try {
+  const migration = await migratePlaintextAtRest();
+  const changed = Object.entries(migration).filter(([, n]) => n > 0);
+  if (changed.length) {
+    console.log('  [加密] 历史明文迁移完成：' + changed.map(([k, n]) => `${k} ${n}`).join('，'));
+  }
+  const failed = Object.entries(migration).filter(([, n]) => n < 0);
+  if (failed.length) console.error('  [加密] 历史明文迁移存在失败项：' + failed.map(([k]) => k).join('，'));
+} catch (err) {
+  console.error('  [加密] 历史明文迁移失败：' + err.message);
+}
+
 let submissionsFormat, notesFormat;
 try {
   submissionsFormat = await initializeSubmissionStorage();
@@ -1171,27 +1206,6 @@ server.on('upgrade', (req, socket) => {
   });
 });
 
-// 内置管理员：首次启动时创建。密码来自 ADMIN_PASSWORD 环境变量，
-// 没设则生成一次性随机密码（只在创建时返回，用于下面打印）。
-/*
- * 信封加密的密钥对。
- *
- * 必须在开始服务之前就绪 —— 第一个握手请求可能紧跟在 listen 之后，
- * 那时还没有密钥对的话客户端会拿到空公钥。
- */
-await initSeal().catch(err => {
-  console.error('  [加密] 信封密钥对初始化失败，拒绝以不安全的明文模式启动：' + err.message);
-  process.exit(1);
-});
-
-/* 静态存储密钥（加密磁盘上的源码与派生签名/备份密钥）。严格模式下失败即拒绝启动。 */
-const vaultState = await initVault().catch(err => {
-  console.error('  [加密] 存储密钥初始化失败（拒绝降级为明文）：' + err.message);
-  process.exit(1);
-});
-if (!vaultState?.ready) {
-  console.error('  [加密] 存储密钥不可用，当前为明文降级运行（PYEXAM_VAULT_STRICT=0 显式开启）');
-}
 try {
   notesFormat=await initializeNotesStorage();
 } catch(error) {

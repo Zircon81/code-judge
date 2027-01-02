@@ -119,6 +119,93 @@ try {
   try { backup.unwrapSnapshot(broken); } catch { decryptThrew = true; }
   out.unit.backupTamperCipherRejected = decryptThrew;
 
+  /* --- 私钥落盘包裹：seal-key.json 不含明文 PEM 私钥 --- */
+  const sealKeyRaw = fs.readFileSync(path.join(UNIT_DIR, 'seal-key.json'), 'utf8');
+  out.unit.sealKeyEncrypted = sealKeyRaw.includes('privateKeySealed') && !sealKeyRaw.includes('BEGIN PRIVATE KEY');
+
+  /* --- 审计详情/IP 加密与历史明文迁移 --- */
+  await seal.initSeal();
+  const migration = await import('../server/plaintext-migration.js');
+
+  fs.writeFileSync(path.join(UNIT_DIR, 'drafts.json'), JSON.stringify({
+    u1: { 'b01:python': { code: 'print(1)', stdin: '0', at: 1 } },
+  }), 'utf8');
+  fs.writeFileSync(path.join(UNIT_DIR, 'exams.json'), JSON.stringify([{
+    id: 'e1', answers: { u1: { b01: { code: 'print(2)', at: 1, history: [{ code: 'print(3)' }] } } },
+  }]), 'utf8');
+  fs.writeFileSync(path.join(UNIT_DIR, 'submissions.json'), JSON.stringify([
+    { id: 's1', code: 'print(4)' },
+  ]), 'utf8');
+  fs.writeFileSync(path.join(UNIT_DIR, 'notes.json'), JSON.stringify([
+    { userId: 'u1', questionId: 'b01', note: 'my note', solution: 'my sol', updatedAt: 1 },
+  ]), 'utf8');
+  fs.writeFileSync(path.join(UNIT_DIR, 'tencent-map.key'), 'map-secret-key', 'utf8');
+  fs.writeFileSync(path.join(UNIT_DIR, 'audit.json'), JSON.stringify([
+    { id: 'a1', ts: 1, action: 'x', detail: '老师备注 password=abc', ip: '1.2.3.4', hash: 'h', prev: '' },
+  ]), 'utf8');
+  fs.writeFileSync(path.join(UNIT_DIR, 'admin-events.json'), JSON.stringify({
+    updatedAt: 1, events: [{ id: 'ev1', title: '交卷', detail: '学生张三 提交', at: 1 }],
+  }), 'utf8');
+  fs.writeFileSync(path.join(UNIT_DIR, 'security.json'), JSON.stringify({
+    version: 1, ips: { '1.2.3.4': { fails: [] } }, events: [{ kind: 'x', ip: '1.2.3.4' }],
+  }), 'utf8');
+  fs.mkdirSync(path.join(UNIT_DIR, 'backups', 'auto'), { recursive: true });
+  const autoBackupPath = path.join(UNIT_DIR, 'backups', 'auto', 'code-judge-auto-20260101-000000.json');
+  fs.writeFileSync(autoBackupPath, JSON.stringify({
+    _meta: { format: 'code-judge-snapshot-v2', mode: 'full' },
+    files: { 'users.json': '[]' },
+  }), 'utf8');
+
+  const { DatabaseSync } = await import('node:sqlite');
+  const subDb = new DatabaseSync(path.join(UNIT_DIR, 'submissions.sqlite'));
+  subDb.exec(`CREATE TABLE submissions (seq INTEGER PRIMARY KEY, id TEXT NOT NULL UNIQUE, user_id TEXT, question_id TEXT,
+    ts INTEGER NOT NULL, scope TEXT NOT NULL, passed_all INTEGER NOT NULL, code_hash TEXT, details TEXT NOT NULL, code TEXT);
+    INSERT INTO submissions VALUES (1,'s1','u1','b01',1,'practice',0,'h','{}',?)`);
+  subDb.prepare('UPDATE submissions SET code = ? WHERE seq = 1').run(JSON.stringify('print(5)'));
+  subDb.close();
+  const noteDb = new DatabaseSync(path.join(UNIT_DIR, 'notes.sqlite'));
+  noteDb.exec(`CREATE TABLE notes (user_id TEXT NOT NULL, question_id TEXT NOT NULL, note TEXT NOT NULL,
+    solution TEXT NOT NULL, updated_at INTEGER NOT NULL, PRIMARY KEY(user_id, question_id));
+    INSERT INTO notes VALUES ('u1','b01','plain note','plain solution',1)`);
+  noteDb.close();
+
+  const report = await migration.migratePlaintextAtRest();
+  out.unit.migrateDrafts = report.drafts === 2
+    && !fs.readFileSync(path.join(UNIT_DIR, 'drafts.json'), 'utf8').includes('print(1)');
+  out.unit.migrateExams = report.exams === 2
+    && !fs.readFileSync(path.join(UNIT_DIR, 'exams.json'), 'utf8').includes('print(');
+  out.unit.migrateSubmissionsJson = report.submissionsJson === 1
+    && !fs.readFileSync(path.join(UNIT_DIR, 'submissions.json'), 'utf8').includes('print(4)');
+  out.unit.migrateNotesJson = report.notesJson === 2
+    && !fs.readFileSync(path.join(UNIT_DIR, 'notes.json'), 'utf8').includes('my note');
+  const rawAudit = fs.readFileSync(path.join(UNIT_DIR, 'audit.json'), 'utf8');
+  out.unit.migrateAudit = report.audit === 2 && !rawAudit.includes('password=abc') && !rawAudit.includes('1.2.3.4');
+  const migratedAudit = JSON.parse(rawAudit)[0];
+  out.unit.auditReadable = String(vault.openText(migratedAudit.detail)).includes('老师备注');
+  out.unit.migrateAdminEvents = report.adminEvents === 1
+    && !fs.readFileSync(path.join(UNIT_DIR, 'admin-events.json'), 'utf8').includes('张三');
+  const securityRaw = JSON.parse(fs.readFileSync(path.join(UNIT_DIR, 'security.json'), 'utf8'));
+  out.unit.migrateSecurityState = report.securityState === 1 && securityRaw.enc === 'v1'
+    && String(securityRaw.data).startsWith('enc:v1:')
+    && !fs.readFileSync(path.join(UNIT_DIR, 'security.json'), 'utf8').includes('1.2.3.4');
+  const migratedAuto = JSON.parse(fs.readFileSync(autoBackupPath, 'utf8'));
+  out.unit.migrateAutoBackup = report.autoBackups === 1
+    && migratedAuto._meta?.format === backup.ENCRYPTED_FORMAT && !!migratedAuto.sealed?.ct;
+  const subBytes = fs.readFileSync(path.join(UNIT_DIR, 'submissions.sqlite'));
+  const subWalPath = path.join(UNIT_DIR, 'submissions.sqlite-wal');
+  const walBytes = fs.existsSync(subWalPath) ? fs.readFileSync(subWalPath) : Buffer.alloc(0);
+  out.unit.migrateSqliteNoPlaintext = report.submissionsSqlite === 1
+    && !subBytes.includes(Buffer.from('print(5)')) && !walBytes.includes(Buffer.from('print(5)'));
+  const noteBytes = fs.readFileSync(path.join(UNIT_DIR, 'notes.sqlite'));
+  out.unit.migrateNotesSqlite = report.notesSqlite === 2 && !noteBytes.includes(Buffer.from('plain note'));
+  const keyRaw = fs.readFileSync(path.join(UNIT_DIR, 'tencent-map.key'), 'utf8');
+  out.unit.migrateTencentMapKey = report.tencentMapKey === 1
+    && !keyRaw.includes('map-secret-key') && keyRaw.startsWith('enc:v1:')
+    && vault.openText(keyRaw).trim() === 'map-secret-key';
+
+  const second = await migration.migratePlaintextAtRest();
+  out.unit.migrateIdempotent = Object.values(second).every(n => n === 0);
+
   /* --- 脱敏 --- */
   const redacted = redact.redactText('Authorization: Bearer abcdefghijklmnop123456 token=supersecret&x=1');
   out.unit.redactBearer = !redacted.includes('abcdefghijklmnop123456') && redacted.includes('[REDACTED]');
@@ -323,8 +410,15 @@ try {
   out.server.adminGuardFirstFails = d1.status === 403 && d2.status === 403;
   out.server.adminGuardLocks = d3.status === 429 && String(d3.data?.error || '').includes('次数过多');
 
-  /* --- 备份：签名与加密导出 --- */
-  const backupPlainRes = await fetch(BASE + '/api/admin/backup?mode=daily', {
+  /* --- 备份：签名与加密导出（默认加密） --- */
+  const backupDefaultRes = await fetch(BASE + '/api/admin/backup?mode=daily', {
+    headers: { Authorization: 'Bearer ' + token },
+  });
+  const backupDefault = await backupDefaultRes.json();
+  out.server.backupDefaultEncrypted = backupDefault?._meta?.format === 'code-judge-backup-enc-v1'
+    && !!backupDefault.sealed?.ct && !('files' in backupDefault);
+
+  const backupPlainRes = await fetch(BASE + '/api/admin/backup?mode=daily&encrypted=0', {
     headers: { Authorization: 'Bearer ' + token },
   });
   const backupPlain = await backupPlainRes.json();

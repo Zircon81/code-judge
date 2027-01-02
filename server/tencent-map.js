@@ -13,6 +13,7 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { DATA_DIR, MAP } from './config.js';
+import { openText, isSealed } from './vault.js';
 
 const KEY_FILE = path.join(DATA_DIR, MAP.keyFile);
 
@@ -37,7 +38,9 @@ function readKey() {
   const fromEnv = String(process.env.TENCENT_MAP_KEY || '').trim();
   if (fromEnv) return { key: fromEnv, source: 'env' };
   try {
-    const fromFile = readFileSync(KEY_FILE, 'utf8').trim();
+    const raw = readFileSync(KEY_FILE, 'utf8').trim();
+    /* 新格式为 vault 加密（enc:v1:…），明文旧文件仍兼容读取 */
+    const fromFile = raw ? (isSealed(raw) ? openText(raw).trim() : raw) : '';
     if (fromFile) return { key: fromFile, source: 'file' };
   } catch { /* 文件不存在按未配置处理 */ }
   return { key: '', source: 'none' };

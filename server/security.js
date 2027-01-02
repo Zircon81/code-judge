@@ -28,6 +28,7 @@ import {
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 import { DATA_DIR, HOUR, MINUTE, SECURITY_LIMITS } from './config.js';
+import { sealText, openText, vaultReady } from './vault.js';
 
 export { SECURITY_LIMITS };
 const STATE_FILE = path.join(DATA_DIR, 'security.json');
@@ -278,7 +279,14 @@ async function loadState() {
   if (stateCache) return stateCache;
   try {
     const raw = await readFile(STATE_FILE, 'utf8');
-    const data = JSON.parse(raw);
+    const parsed = JSON.parse(raw);
+    /*
+     * 安全状态包含 IP、UA、设备指纹、封禁与账号失败记录，整文件用 vault 密钥加密
+     * （容器 { enc:'v1', data:'enc:v1:…' }）；旧版明文 JSON 仍可读取并会在下次写入时转为密文。
+     */
+    const data = parsed && typeof parsed === 'object' && parsed.enc === 'v1' && typeof parsed.data === 'string'
+      ? JSON.parse(openText(parsed.data) || '{}')
+      : parsed;
     const state = { ...freshState(), ...(data && typeof data === 'object' ? data : {}) };
     if (!state.ips || typeof state.ips !== 'object') state.ips = {};
     if (!state.accounts || typeof state.accounts !== 'object') state.accounts = {};
@@ -299,7 +307,10 @@ async function loadState() {
 async function persist(state) {
   await mkdir(DATA_DIR, { recursive: true });
   const tmp = STATE_FILE + '.' + randomBytes(4).toString('hex') + '.tmp';
-  await writeFile(tmp, JSON.stringify(state, null, 1), 'utf8');
+  const body = vaultReady()
+    ? JSON.stringify({ enc: 'v1', data: sealText(JSON.stringify(state)) })
+    : JSON.stringify(state, null, 1);
+  await writeFile(tmp, body, { encoding: 'utf8', mode: 0o600 });
   try {
     await rename(tmp, STATE_FILE);
   } catch (err) {

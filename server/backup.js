@@ -447,11 +447,12 @@ export async function verifySnapshot(input) {
     else status = 'mismatch';
 
     if (status === 'missing' || status === 'mismatch') {
-      problems.push(
-        s.required
-          ? `${s.label}（${s.file}）与备份不匹配，恢复后已加密数据将无法读取`
-          : `${s.label}（${s.file}）与备份不一致，恢复后需重新登录`,
-      );
+      if (s.required) {
+        problems.push(`${s.label}（${s.file}）与备份不匹配，恢复后已加密数据将无法读取`);
+      } else {
+        /* 可选密钥（RSA 信封 / 会话签名）不匹配只影响当前登录态，重新登录即可，不阻断恢复 */
+        warnings.push(`${s.label}（${s.file}）与备份不一致，恢复后需重新登录`);
+      }
     }
 
     keyChecks.push({ file: s.file, label: s.label, required: s.required, status, expected: expectFp, actual: actualFp });

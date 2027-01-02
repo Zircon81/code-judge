@@ -44,7 +44,8 @@
 - 生产环境保持 `PYEXAM_SEAL_STRICT=1`、`PYEXAM_VAULT_STRICT=1` 与默认安全响应头；不要关闭 CSP 或安全头；
 - 仅在可信反向代理之后设置 `TRUST_PROXY=1`，否则保持默认直连取地址；
 - 不要提交 `data/` 下的运行时数据、证书、`vault.key`、`pepper.key`、`.env*`；`vault.key` 与 `pepper.key` 需离线单独保管，丢失 `vault.key` 将无法解密已加密提交、备份与完整性清单；
-- 自动备份默认整包加密；导出或迁移备份时请连同密钥一并妥善保管，避免明文备份在第三方网盘长期留存；
+- 自动备份与后台导出默认整包加密；不要用 `?encrypted=0` / `?decrypted=1` 长期关闭加密。迁移或导出备份时请连同 `vault.key` 一并离线保管，避免明文备份在第三方网盘留存；升级后首次启动会自动执行历史明文迁移（也可停服后运行 `node tools/migrate-plaintext.js`），请确认 `vault.key` 已备份再升级；
+- 客户端令牌按要求保存在浏览器 `sessionStorage`，勾选「记住我」时会写入 `localStorage` —— 这是在不安全自签证书环境下仍可用的折中；请依赖 CSP、保持浏览器与扩展可信，共享设备上不要勾选记住我并主动退出登录；
 - 移动端发布包必须使用 release keystore 签名（通过 `CODEJUDGE_KEYSTORE`、`CODEJUDGE_KEYSTORE_PASSWORD`、`CODEJUDGE_KEY_ALIAS`、`CODEJUDGE_KEY_PASSWORD` 注入），不要分发 debug 签名产物；
 - 定期执行后台备份，并升级到最新发布版本与依赖；
 - 容器部署时挂载独立数据卷，以非 root 用户（镜像默认 `node`）运行；

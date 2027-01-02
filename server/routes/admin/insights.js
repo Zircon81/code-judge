@@ -56,10 +56,10 @@ export function createAdminInsightsRoutes($ctx) {
       try {
         const buf = await readFile(file);
         /*
-         * 自动备份静态落盘为加密容器；后台下载默认还原为明文快照（便于校验/恢复工具使用，
-         * 传输仍受 HTTPS 与信封加密保护）。加 ?raw=1 可下载原始密文容器。
+         * 自动备份静态落盘为加密容器；默认原样下载密文容器（恢复接口/工具会自动解包，
+         * 避免完整明文数据被另存到不安全位置）。`?decrypted=1` 才还原为明文快照。
          */
-        if (url.searchParams.get('raw') !== '1') {
+        if (url.searchParams.get('decrypted') === '1') {
           try {
             const parsed = JSON.parse(buf.toString('utf8'));
             if (parsed?._meta?.format === 'code-judge-backup-enc-v1') {

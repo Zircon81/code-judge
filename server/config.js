@@ -212,11 +212,16 @@ export const VAULT = Object.freeze({
   allowPepperReset: envBool('PYEXAM_ALLOW_PEPPER_RESET', false),
 });
 
+export const WS = Object.freeze({
+  /** 是否仍接受 `?token=` 查询参数完成 WebSocket 鉴权（默认关闭，前端已改用 Sec-WebSocket-Protocol 子协议）。 */
+  allowQueryToken: envBool('PYEXAM_WS_ALLOW_QUERY_TOKEN', false),
+});
+
 export const BACKUP = Object.freeze({
   /** 自动备份落盘加密（密钥由 vault 主密钥派生，丢失 vault.key 将无法恢复）。 */
   encryptAuto: envBool('PYEXAM_BACKUP_ENCRYPT', true),
-  /** 后台导出下载默认是否加密（?encrypted=1 可单独开启）。 */
-  encryptDownload: envBool('PYEXAM_BACKUP_ENCRYPT_DOWNLOAD', false),
+  /** 后台导出下载默认加密（含全部用户数据与答案，不可明文外传；`?encrypted=0` 仅供兼容/调试显式关闭）。 */
+  encryptDownload: envBool('PYEXAM_BACKUP_ENCRYPT_DOWNLOAD', true),
 });
 
 export const RECOVERY = Object.freeze({
@@ -490,6 +495,8 @@ export const CERT = Object.freeze({
   renewBeforeDays: envInt('PYEXAM_SERVER_CERT_RENEW_BEFORE_DAYS', 7, { min: 0, max: 365 }),
   maxSanHosts: envInt('PYEXAM_MAX_SAN_HOSTS', 40, { min: 1, max: 200 }),
   commandTimeoutMs: envInt('PYEXAM_CERT_COMMAND_TIMEOUT_MS', 30 * SECOND, { min: SECOND }),
+  /** 本地 CA / 服务器 PFX 的保护口令；默认值仅用于兼容既有证书，建议新部署用环境变量覆盖。 */
+  pfxPassphrase: envString('PYEXAM_CERT_PASSPHRASE', 'pyexam-local'),
 });
 
 /* ---------------- 后台告警与自动备份 ---------------- */

@@ -88,7 +88,7 @@ try {
   };
 
   /* ---------------- 数据备份 ---------------- */
-  const res = await fetch(BASE + '/api/admin/backup', {
+  const res = await fetch(BASE + '/api/admin/backup?encrypted=0', {
     headers: { Authorization: 'Bearer ' + token },
   });
   const buf = Buffer.from(await res.arrayBuffer());
@@ -123,7 +123,7 @@ try {
   out.containedFiles = keysInBackup;
 
   /* 整站快照：在用户数据之上还要带平台 AI 配置等，才能在空目录重建等价服务 */
-  const fullRes = await fetch(BASE + '/api/admin/backup?mode=full', {
+  const fullRes = await fetch(BASE + '/api/admin/backup?mode=full&encrypted=0', {
     headers: { Authorization: 'Bearer ' + token },
   });
   let full = null;

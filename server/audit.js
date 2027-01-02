@@ -19,6 +19,7 @@ import { createGate } from './gate.js';
 import { chainHash } from './seal.js';
 import { mine, verifyPow, POW_BITS } from './pow.js';
 import { redactText } from './redact.js';
+import { sealText, openText } from './vault.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.join(__dirname, '..');
@@ -95,6 +96,8 @@ export async function record({
 } = {}) {
   if (!action) return null;
 
+  const plainDetail = redactText(String(detail || '')).slice(0, MAX_DETAIL);
+  const plainIp = String(ip || '').slice(0, 60);
   const entry = {
     id: 'a' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
     ts: Date.now(),
@@ -102,9 +105,13 @@ export async function record({
     actorName: String(actor.name || ''),
     action,
     target: redactText(String(target || '')).slice(0, 120),
-    detail: redactText(String(detail || '')).slice(0, MAX_DETAIL),
+    /*
+     * 详情与来源 IP 属于敏感内容，落盘前用 vault 密钥加密（enc:v1:…）。
+     * 读取时在 list() 里统一解密；哈希链不覆盖这两个字段，不影响链校验。
+     */
+    detail: plainDetail ? sealText(plainDetail) : '',
     ok: ok !== false,
-    ip: String(ip || '').slice(0, 60),
+    ip: plainIp ? sealText(plainIp) : '',
   };
 
   try {
@@ -145,7 +152,8 @@ export async function record({
     return null;
   }
 
-  return entry;
+  /* 返回值保持明文语义（含脱敏后的详情），磁盘上是密文 */
+  return { ...entry, detail: plainDetail, ip: plainIp };
 }
 
 /**
@@ -227,10 +235,14 @@ export async function list({ limit = 100, offset = 0, action = '', actor = '', o
   const start = Math.max(0, Math.trunc(Number(offset)) || 0);
   if (ok === true || ok === false) out = out.filter(e => e.ok === ok);
 
+  /* 行数据输出前解密详情与 IP；老记录若仍是明文，openText 原样返回 */
+  const rows = out.slice(start, start + Math.max(1, Math.min(500, Number(limit) || 100)));
   return {
     total: all.length,
     matched: out.length, count, failed,
-    rows: limit === null ? out : out.slice(start, start + Math.max(1, Math.min(500, Number(limit) || 100))),
+    rows: limit === null
+      ? out.map(item => ({ ...item, detail: item.detail ? openText(item.detail) : '', ip: item.ip ? openText(item.ip) : '' }))
+      : rows.map(item => ({ ...item, detail: item.detail ? openText(item.detail) : '', ip: item.ip ? openText(item.ip) : '' })),
   };
 }
 

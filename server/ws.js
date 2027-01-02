@@ -15,7 +15,7 @@
  * 安全：握手时校验 token，校验不过直接 401 ——
  * 不带鉴权的 WebSocket 等于给所有人开了一条绕过登录的通道。
  */
-import { RUNTIME } from './config.js';
+import { RUNTIME, WS } from './config.js';
 import { levelOf } from './admin-permissions.js';
 import crypto from 'node:crypto';
 
@@ -234,7 +234,8 @@ export async function handleUpgrade(req, socket, verify) {
     const fromProtocol = authProto ? authProto.slice('auth.'.length) : '';
     if (protocols.includes('codejudge')) selectedProtocol = 'codejudge';
 
-    const fromQuery = url.searchParams.get('token') || '';
+    /* query token 会把令牌写进 URL/代理日志，默认关闭；仅兼容旧客户端时可显式开启 */
+    const fromQuery = WS.allowQueryToken ? (url.searchParams.get('token') || '') : '';
     const fromCookie = (() => {
       const raw = String(req.headers.cookie || '');
       const hit = raw.split(';').map(s => s.trim())

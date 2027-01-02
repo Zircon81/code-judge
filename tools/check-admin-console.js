@@ -365,7 +365,15 @@ try {
     assert.ok(Array.isArray(run.data.items) && run.data.items.length >= 1);
     assert.ok(existsSync(path.join(srvDir, 'backups', 'auto', run.data.result.name)), '自动备份应写入 data/backups/auto');
 
-    const file = await fetch(BASE + '/api/admin/backups/file?name=' + encodeURIComponent(run.data.result.name), {
+    const rawFile = await fetch(BASE + '/api/admin/backups/file?name=' + encodeURIComponent(run.data.result.name), {
+      headers: { Authorization: 'Bearer ' + adminToken },
+    });
+    assert.equal(rawFile.status, 200, '应能下载自动备份');
+    const rawContainer = await rawFile.json();
+    assert.equal(rawContainer?._meta?.format, 'code-judge-backup-enc-v1', '自动备份默认下载应为加密容器');
+    assert.ok(rawContainer.sealed?.ct && !rawContainer.files, '加密容器不应泄露明文快照');
+
+    const file = await fetch(BASE + '/api/admin/backups/file?name=' + encodeURIComponent(run.data.result.name) + '&decrypted=1', {
       headers: { Authorization: 'Bearer ' + adminToken },
     });
     assert.equal(file.status, 200, '应能下载自动备份');
@@ -385,7 +393,7 @@ try {
     const WS = globalThis.WebSocket;
     if (typeof WS === 'function') {
       const openWs = token => new Promise((resolve, reject) => {
-        const ws = new WS(`ws://127.0.0.1:${port}/ws?token=${encodeURIComponent(token)}`);
+        const ws = new WS(`ws://127.0.0.1:${port}/ws`, ['codejudge', 'auth.' + token]);
         const timer = setTimeout(() => { try { ws.close(); } catch { /* ignore */ } reject(new Error('WebSocket 连接超时')); }, 6000);
         ws.addEventListener('open', () => { clearTimeout(timer); resolve(ws); });
         ws.addEventListener('error', () => { clearTimeout(timer); reject(new Error('WebSocket 连接失败')); });

@@ -98,7 +98,7 @@ try {
   });
 
   /* ① 造快照 */
-  const snapRes = await fetch(BASE + '/api/admin/backup?mode=full', {
+  const snapRes = await fetch(BASE + '/api/admin/backup?mode=full&encrypted=0', {
     headers: { Authorization: 'Bearer ' + adminToken },
   });
   const snapshot = JSON.parse(await snapRes.text());

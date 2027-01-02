@@ -475,7 +475,9 @@ stop.bat --all               停止所有匹配实例（需确认）
 | `PYEXAM_ADMIN_CONFIRM_MAX_FAILS` / `PYEXAM_ADMIN_CONFIRM_LOCK_MS` | `5` / `900000` | 危险操作管理员密码连续输错上限与锁定时间 |
 | `PYEXAM_TLS_MIN_VERSION` / `PYEXAM_TLS_MAX_VERSION` / `PYEXAM_TLS_CIPHERS` | `TLSv1.2` / `TLSv1.3` / AEAD 套件列表 | 内置 HTTPS 服务的最低/最高 TLS 版本与套件顺序（服务端优先） |
 | `PYEXAM_VAULT_STRICT` / `PYEXAM_ALLOW_PEPPER_RESET` | `1` / `0` | 密钥严格模式（密钥损坏/无法写入时拒绝启动，不降级明文）与显式允许重建 pepper |
-| `PYEXAM_BACKUP_ENCRYPT` / `PYEXAM_BACKUP_ENCRYPT_DOWNLOAD` | `1` / `0` | 自动备份整包加密落盘（AES-256-GCM，vault 派生密钥）与后台导出默认加密 |
+| `PYEXAM_BACKUP_ENCRYPT` / `PYEXAM_BACKUP_ENCRYPT_DOWNLOAD` | `1` / `1` | 自动备份整包加密落盘（AES-256-GCM，vault 派生密钥）与后台导出默认加密（`?encrypted=0` 显式关闭） |
+| `PYEXAM_WS_ALLOW_QUERY_TOKEN` | `0` | 是否允许 WebSocket 用 `?token=` 查询参数鉴权（默认关闭，前端使用 `Sec-WebSocket-Protocol` 子协议） |
+| `PYEXAM_CERT_PASSPHRASE` | `pyexam-local` | 本地 CA / 服务器 PFX 保护口令（新部署建议覆盖；修改后旧证书需重新生成） |
 | `PYEXAM_NICKNAME_COOLDOWN_MS` | `2592000000` | 昵称修改冷却时间（毫秒） |
 | `SECURITY_GEO_LOOKUP` | 未设置 | 设为 `0` 关闭在线 IP 地理查询；测试模式下设为 `1` 才启用 |
 
@@ -680,7 +682,8 @@ stop.bat --all               停止所有匹配实例（需确认）
 
 - **信封加密**：浏览器与服务端协商临时会话密钥，请求与响应以 AES-256-GCM 加密。信封携带 AAD（方向 + 方法 + 原始 URL + 会话 id）与每次随机 nonce：密文被改路径/方法/方向或重放同一份密文都会被拒；时间戳窗口防过期重放。严格模式（`PYEXAM_SEAL_STRICT=1`）下带请求体的 `/api` 写请求必须使用有效信封，禁止明文降级。
 - **安全响应头**：所有响应统一附加 CSP（`PYEXAM_CSP_MODE` 可切 `report-only`/`off`）、`X-Frame-Options: DENY`、`X-Content-Type-Options: nosniff`、`Referrer-Policy: no-referrer`、COOP/CORP 与 `Permissions-Policy`；HTTPS 下附加 HSTS。内置 HTTPS 服务显式限定 TLS 1.2–1.3 与 AEAD 套件并优先服务端顺序。
-- **存储加密**：提交源码、个人 API Key 等敏感字段以 `enc:v1:` 前缀存储，由 `server/vault.js` 统一解密；备份导出保留密文形态。
+- **存储加密**：提交源码、草稿、考试/作业作答、笔记与个人题解、AI 对话/记忆/知识库、个人 API Key 等落盘前以 `enc:v1:` 加密；审计记录的详情与来源 IP、管理事件详情加密存储；安全状态文件（IP/UA/设备指纹与封禁记录）整文件用 vault 派生密钥加密；`seal-key.json` 的 RSA 私钥与 `tencent-map.key` 同样由 vault 密钥包裹，磁盘上不保留明文私钥/地图 Key。`vault.key`、`pepper.key`、`session.key` 为根密钥文件，权限收紧为仅当前用户可读（POSIX `600` / Windows `icacls`）。
+- **历史明文自动迁移**：启动时（也可手动执行 `node tools/migrate-plaintext.js`）自动扫描旧版明文数据并原地加密——提交（含 SQLite，迁移后 `secure_delete` + WAL checkpoint + `VACUUM` 清理残留页）、归档提交、草稿、考试/作业作答、笔记、审计详情/IP、管理事件、安全状态、旧版自动备份、地图 Key 与 RSA 私钥；迁移幂等且只在确实存在明文时写入。
 - **完整性清单**：`data/manifest.json` 记录受保护文件（`questions.json`、`solutions.json`）的 SHA-256 与 HMAC 签名，服务端定期或按需校验，后台可重签（需二次确认）；有密钥时缺失签名同样判定为无效。
 - **提交签名**：判题记录使用 ECDSA P-256 签名，支持结果核验与防篡改。
 - **健康检查最小化**：`GET /api/health` 公开面仅返回可用性、前端限制与隔离方式标签；版本号、解释器路径、题量等环境指纹仅对已登录管理员返回。
@@ -693,7 +696,7 @@ stop.bat --all               停止所有匹配实例（需确认）
 
 - **审计哈希链**：每条审计记录携带前序哈希，支持整链校验与断点定位；审计保留最近 2000 条，失败操作同样记录，详情落盘前经敏感信息脱敏。
 - **手动与自动备份**：备份为整站快照，包含题库、用户、提交、考试、作业、班级、配置、审计与密钥指纹；不包含明文密钥。快照附带 HMAC-SHA256 签名（由 vault 派生密钥），篡改文件清单或校验和会导致签名校验失败。
-- **自动备份轮转**：按 `PYEXAM_AUTO_BACKUP_INTERVAL_MS` 周期生成，自动备份默认整包 AES-256-GCM 加密落盘（密钥由 vault 派生，丢失 `vault.key` 无法恢复），保存在 `data/backups/auto/`，保留最近 `PYEXAM_AUTO_BACKUP_KEEP` 份；后台下载默认还原为明文快照（`?raw=1` 下载密文容器），后台导出支持 `?encrypted=1` 加密。
+- **自动备份轮转**：按 `PYEXAM_AUTO_BACKUP_INTERVAL_MS` 周期生成，自动备份默认整包 AES-256-GCM 加密落盘（密钥由 vault 派生，丢失 `vault.key` 无法恢复），保存在 `data/backups/auto/`，保留最近 `PYEXAM_AUTO_BACKUP_KEEP` 份；后台下载默认返回密文容器（`?decrypted=1` 才还原明文，仅用于兼容/人工查看）。后台手动导出默认同样加密（`?encrypted=0` 显式关闭，仅用于调试与兼容旧脚本）。
 - **恢复流程**：先校验快照结构与完整性（自动识别并解密加密容器），再确认应用；恢复会替换数据文件并关闭相关连接，操作要求管理员密码与确认词。移动端发布支持经环境变量注入 release keystore 签名（`CODEJUDGE_KEYSTORE` 等），不再依赖调试签名。
 
 ---
