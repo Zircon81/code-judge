@@ -751,25 +751,97 @@
 .cp-arrow { color: var(--fg-dim); font-size: 11.5px; }
 .campus-policy .note { margin: 0; font-size: 11.5px; line-height: 1.55; color: var(--fg-dim); }
 
-.campus-map { margin-top: 0; border-radius: 14px; border-color: var(--line-soft); background: var(--bg-soft); }
-.campus-map-frame { position: relative; background: var(--bg-soft); line-height: 0; }
-.campus-map-frame img {
-  display: block;
-  width: 100%;
-  height: auto;
-  aspect-ratio: 16 / 9;
-  object-fit: cover;
-  cursor: zoom-in;
+/* 校区操作反馈条（保存/校验结果，数秒后自动收起并恢复常态说明） */
+#campusStatus.campus-status {
+  margin-top: 2px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+  transition: opacity .2s ease, transform .2s ease;
 }
+#campusStatus.campus-status.is-leaving { opacity: 0; transform: translateY(-3px); }
+.campus-status.is-flash {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 9px 11px;
+  border: 1px solid var(--line-soft);
+  border-radius: 11px;
+  background: var(--bg-soft);
+  color: var(--fg-label);
+  font-size: 12px;
+  line-height: 1.5;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, .12);
+  animation: campusStatusIn .22s ease;
+}
+@keyframes campusStatusIn {
+  from { opacity: 0; transform: translateY(-4px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .campus-status.is-flash { animation: none; }
+  #campusStatus.campus-status { transition: none; }
+}
+.campus-status.is-flash.is-ok {
+  border-color: color-mix(in srgb, var(--ok) 42%, var(--line-soft));
+  background: color-mix(in srgb, var(--ok) 8%, var(--bg-soft));
+}
+.campus-status.is-flash.is-bad {
+  border-color: color-mix(in srgb, var(--bad) 45%, var(--line-soft));
+  background: color-mix(in srgb, var(--bad) 9%, var(--bg-soft));
+}
+.campus-status .cs-dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  margin-top: 5px;
+  border-radius: 50%;
+  background: var(--fg-dim);
+}
+.campus-status.is-ok .cs-dot { background: var(--ok); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ok) 18%, transparent); }
+.campus-status.is-bad .cs-dot { background: var(--bad); box-shadow: 0 0 0 3px color-mix(in srgb, var(--bad) 18%, transparent); }
+.campus-status .cs-body { display: grid; gap: 6px; min-width: 0; }
+.campus-status .cs-lead { color: var(--fg); font-weight: 650; line-height: 1.5; overflow-wrap: anywhere; }
+.campus-status .cs-chips { display: flex; flex-wrap: wrap; gap: 4px 5px; }
+.campus-status .cs-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--bg-chip);
+  color: var(--fg-label);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.6;
+  white-space: nowrap;
+}
+.campus-status.is-ok .cs-chip { background: color-mix(in srgb, var(--ok) 12%, var(--bg-chip)); }
+
+.campus-map { margin-top: 0; border-radius: 14px; border-color: var(--line-soft); background: var(--bg-soft); }
+.campus-map-frame { position: relative; background: #e7ecf2; line-height: 0; }
+.campus-map-host { position: relative; width: 100%; height: clamp(270px, 34vw, 420px); }
 .campus-map-zoom {
   position: absolute;
-  right: 10px;
-  bottom: 10px;
-  background: color-mix(in srgb, var(--bg-elev) 88%, transparent);
+  left: 10px;
+  top: 42px;
+  z-index: 5;
+  line-height: 1.3;
+  background: color-mix(in srgb, var(--bg-elev) 90%, transparent);
   box-shadow: 0 2px 10px rgba(0, 0, 0, .24);
   backdrop-filter: blur(6px);
 }
-.campus-map figcaption { padding: 8px 12px; color: var(--fg-dim); font-size: 11.5px; line-height: 1.5; overflow-wrap: anywhere; }
+.campus-map figcaption {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 12px;
+  flex-wrap: wrap;
+  padding: 8px 12px;
+  color: var(--fg-dim);
+  font-size: 11.5px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.campus-map-tips { color: var(--fg-dim); font-size: 11px; }
 .campus-map-empty {
   display: grid;
   gap: 4px;
@@ -785,43 +857,259 @@
 }
 .campus-map-empty strong { color: var(--fg-label); font-size: 13px; }
 
-/* 高清地图大图查看 */
+/* 交互式地图组件（campus-map.js） */
+.campus-map-live { position: relative; width: 100%; line-height: normal; }
+.cm-stage {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: #e7ecf2;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  outline: none;
+  line-height: 1.45;
+}
+.cm-stage:focus-visible { box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--brand) 75%, transparent); }
+.cm-stage.is-dragging { cursor: grabbing; }
+.cm-surface { position: absolute; inset: 0; will-change: transform; }
+.cm-tiles { position: absolute; inset: 0; }
+.campus-map .cm-tile {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 256px;
+  height: 256px;
+  aspect-ratio: auto;
+  max-width: none;
+  object-fit: fill;
+  opacity: 0;
+  transition: opacity .18s ease;
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-drag: none;
+}
+.campus-map .cm-tile.is-ready { opacity: 1; }
+.campus-map .cm-fallback {
+  position: absolute;
+  inset: 0;
+  display: none;
+  width: 100%;
+  height: 100%;
+  aspect-ratio: auto;
+  max-width: none;
+  object-fit: cover;
+  pointer-events: none;
+}
+.cm-stage.is-fallback .cm-fallback { display: block; }
+.cm-stage.is-fallback .cm-tiles,
+.cm-stage.is-fallback .cm-overlay { display: none; }
+.cm-overlay {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+}
+.cm-circle { vector-effect: non-scaling-stroke; }
+.cm-circle-allow {
+  fill: color-mix(in srgb, var(--ok) 14%, transparent);
+  stroke: var(--ok);
+  stroke-width: 2;
+}
+.cm-circle-warn {
+  fill: color-mix(in srgb, var(--warn) 7%, transparent);
+  stroke: var(--warn);
+  stroke-width: 2;
+  stroke-dasharray: 7 5;
+}
+.cm-circle-submit {
+  fill: color-mix(in srgb, var(--bad) 6%, transparent);
+  stroke: var(--bad);
+  stroke-width: 2.2;
+  stroke-dasharray: 3 4;
+}
+.cm-pin-halo { fill: color-mix(in srgb, var(--brand) 20%, transparent); }
+.cm-pin-ring { fill: #ffffff; stroke: var(--brand); stroke-width: 2.5; filter: drop-shadow(0 2px 4px rgba(0, 0, 0, .32)); }
+.cm-pin-dot { fill: var(--brand); }
+.cm-toolbar {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  z-index: 4;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  overflow: hidden;
+  background: color-mix(in srgb, var(--bg-elev) 92%, transparent);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, .22);
+  backdrop-filter: blur(6px);
+}
+.cm-btn {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--fg);
+  cursor: pointer;
+}
+.cm-btn + .cm-btn { border-top: 1px solid var(--line-soft); }
+.cm-btn:hover:not(:disabled) { background: color-mix(in srgb, var(--brand) 14%, transparent); color: var(--brand); }
+.cm-btn:disabled { opacity: .38; cursor: not-allowed; }
+.cm-btn svg { display: block; width: 18px; height: 18px; }
+.cm-legend {
+  position: absolute;
+  left: 10px;
+  bottom: 10px;
+  z-index: 3;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  max-width: calc(100% - 96px);
+  pointer-events: none;
+}
+.cm-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 8px;
+  border: 1px solid rgba(0, 0, 0, .08);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, .92);
+  color: #1f2937;
+  font-size: 11px;
+  font-weight: 650;
+  line-height: 1.4;
+  white-space: nowrap;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, .15);
+}
+.cm-legend-item i { flex: none; width: 8px; height: 8px; border-radius: 50%; }
+.cm-legend-item.is-allow i { background: var(--ok); }
+.cm-legend-item.is-warn i { background: var(--warn); }
+.cm-legend-item.is-submit i { background: var(--bad); }
+.cm-scale {
+  position: absolute;
+  left: 10px;
+  top: 10px;
+  z-index: 3;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 8px;
+  border: 1px solid rgba(0, 0, 0, .08);
+  border-radius: 8px;
+  background: rgba(255, 255, 255, .9);
+  color: #1f2937;
+  font-size: 10.5px;
+  font-weight: 650;
+  line-height: 1.4;
+  pointer-events: none;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, .12);
+  font-variant-numeric: tabular-nums;
+}
+.cm-scale i { display: block; height: 5px; min-width: 12px; border: 1.5px solid #1f2937; border-top: 0; }
+.cm-attrib {
+  position: absolute;
+  right: 8px;
+  bottom: 7px;
+  z-index: 3;
+  padding: 2px 6px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, .84);
+  color: #374151;
+  font-size: 10px;
+  line-height: 1.4;
+  pointer-events: none;
+}
+.cm-notice {
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  bottom: 46px;
+  z-index: 6;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 9px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--bg-elev) 93%, transparent);
+  color: var(--fg);
+  font-size: 12px;
+  line-height: 1.5;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, .25);
+  backdrop-filter: blur(6px);
+}
+.cm-notice[hidden] { display: none; }
+.cm-retry {
+  flex: none;
+  padding: 3px 10px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--bg);
+  color: var(--fg);
+  font: inherit;
+  font-size: 11.5px;
+  cursor: pointer;
+}
+.cm-retry:hover { border-color: var(--brand); color: var(--brand); }
+
+/* 交互地图大图弹层 */
 .campus-map-dialog {
   position: fixed;
   inset: 0;
   margin: auto;
   padding: 0;
   border: 1px solid var(--line);
-  border-radius: 14px;
+  border-radius: 16px;
   background: var(--bg);
+  color: var(--fg);
   box-shadow: 0 30px 80px rgba(0, 0, 0, .55);
+  width: min(1120px, 94vw);
   max-width: 94vw;
   max-height: 94vh;
   overflow: hidden;
 }
+.campus-map-dialog:not([open]) { display: none; }
+.campus-map-dialog[open] { display: flex; flex-direction: column; }
 .campus-map-dialog::backdrop { background: rgba(4, 8, 18, .78); backdrop-filter: blur(4px); }
-.campus-map-dialog img {
-  display: block;
-  max-width: 94vw;
-  max-height: 90vh;
-  width: auto;
-  height: auto;
-  object-fit: contain;
+.campus-map-dialog-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--line-soft);
   background: var(--bg-soft);
 }
+.cmd-title { display: grid; gap: 2px; min-width: 0; }
+.cmd-title strong { color: var(--fg); font-size: 13.5px; line-height: 1.45; overflow-wrap: anywhere; }
+.cmd-hint { color: var(--fg-dim); font-size: 11px; line-height: 1.45; }
+.campus-map-dialog-host {
+  position: relative;
+  width: 100%;
+  height: min(68vh, 660px);
+  min-height: 280px;
+  background: #e7ecf2;
+}
 .campus-map-close {
-  position: absolute;
-  top: 10px;
-  right: 10px;
+  flex: none;
   padding: 5px 12px;
   border: 1px solid var(--line);
   border-radius: 999px;
-  background: color-mix(in srgb, var(--bg-elev) 90%, transparent);
+  background: var(--bg);
   color: var(--fg);
   font: inherit;
   font-size: 12px;
   cursor: pointer;
-  backdrop-filter: blur(6px);
 }
 .campus-map-close:hover { border-color: var(--brand); color: var(--brand); }
 
@@ -830,6 +1118,12 @@
   .campus-fields .campus-address { grid-column: auto; }
   .campus-actions #campusClear { margin-left: 0; }
   .campus-facts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .campus-map-host { height: 240px; }
+  .campus-map-dialog-host { height: 62vh; }
+  .cmd-hint { display: none; }
+  .cm-legend { max-width: calc(100% - 20px); bottom: 8px; }
+  .cm-attrib { display: none; }
+  .cm-notice { bottom: 10px; }
 }
 .sec-status { margin: 0 0 6px; padding: 9px 12px; border: 1px solid var(--line-soft); border-radius: 10px; background: var(--bg); color: var(--fg-dim); font-size: 12px; line-height: 1.7; }
 .sec-status:empty { display: none; }

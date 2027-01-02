@@ -38,6 +38,25 @@ state.server = http.createServer((req, res) => {
       isp: '中国电信', org: '中国电信', as: 'AS4134', mobile: false, proxy: false, hosting: false,
     });
   }
+  if (url.pathname === '/tile') {
+    state.tileHits = (state.tileHits || 0) + 1;
+    state.lastTileQuery = {
+      z: url.searchParams.get('z'), x: url.searchParams.get('x'), y: url.searchParams.get('y'),
+      styleid: url.searchParams.get('styleid'), version: url.searchParams.get('version'),
+    };
+    const z = url.searchParams.get('z');
+    const x = url.searchParams.get('x');
+    if (z === '5' && x === '10') {
+      res.writeHead(200, { 'content-type': 'application/octet-stream' });
+      return res.end(PNG);
+    }
+    if (z === '5' && x === '11') {
+      res.writeHead(200, { 'content-type': 'text/html' });
+      return res.end('<html>upstream error</html>');
+    }
+    res.writeHead(404, { 'content-type': 'text/plain' });
+    return res.end('not found');
+  }
   if (url.pathname === '/ws/staticmap/v2/') {
     if (key !== state.expectedKey) return sendJson(res, { status: 311, message: 'key 参数错误' });
     res.writeHead(200, { 'content-type': 'image/png' });
@@ -92,6 +111,9 @@ process.env.PYEXAM_DATA_DIR = dir;
 process.env.PYEXAM_TEST_MODE = '1';
 process.env.TENCENT_MAP_API_BASE = base;
 process.env.TENCENT_MAP_TIMEOUT_MS = '2000';
+process.env.TENCENT_MAP_TILE_HOST = base;
+process.env.TENCENT_MAP_TILE_STYLE_ID = '7';
+process.env.TENCENT_MAP_TILE_VERSION = '257';
 process.env.SECURITY_GEO_LOOKUP = '1';
 process.env.SECURITY_GEO_API = base + '/ip-api/json/';
 delete process.env.TENCENT_MAP_KEY;
@@ -99,6 +121,7 @@ writeFileSync(path.join(dir, 'tencent-map.key'), 'file-key', 'utf8');
 
 try {
   const map = await import('../server/tencent-map.js');
+  const tiles = await import('../server/map-tiles.js');
   const campus = await import('../server/campus-location.js');
   const intel = await import('../server/ip-intel.js');
   const sec = await import('../server/security.js');
@@ -140,6 +163,29 @@ try {
   assert.ok(mapA.startsWith('data:image/png;base64,'), '静态地图应返回 data URL');
   assert.equal(mapA, mapB);
   assert.equal(state.hits.filter(h => h.path === '/ws/staticmap/v2/').length, mapHitsBefore + 1, '相同坐标的静态地图应命中缓存');
+
+  /* ②-2 交互地图瓦片代理：XYZ → TMS 翻转、魔数校验、缓存与坐标校验 */
+  const tileA = await tiles.fetchTile(5, 10, 4);
+  assert.equal(tileA.type, 'image/png');
+  assert.equal(tileA.cached, false);
+  assert.equal(state.lastTileQuery.y, '27', '标准 XYZ 瓦片应翻转为上游 TMS 的 y（2^5-1-4）');
+  assert.equal(state.lastTileQuery.styleid, '7');
+  assert.equal(state.lastTileQuery.version, '257');
+  const tileHits = state.tileHits;
+  const tileB = await tiles.fetchTile(5, 10, 4);
+  assert.equal(tileB.cached, true);
+  assert.equal(state.tileHits, tileHits, '相同瓦片应命中服务端缓存');
+  assert.ok(tiles.tileCacheStats().entries >= 1 && tiles.tileCacheStats().bytes > 0);
+  for (const [z, x, y] of [[3, 0, 0], [19, 0, 0], [5, -1, 0], [5, 32, 0], [5, 'a', 0]]) {
+    const err = await tiles.fetchTile(z, x, y).then(() => null, e => e);
+    assert.equal(err?.status, 400, `非法瓦片坐标 ${z}/${x}/${y} 应返回 400`);
+  }
+  const badHtml = await tiles.fetchTile(5, 11, 4).then(() => null, e => e);
+  assert.equal(badHtml?.status, 502, '上游返回非图片内容应拒绝');
+  const badUpstream = await tiles.fetchTile(5, 12, 4).then(() => null, e => e);
+  assert.equal(badUpstream?.status, 502, '上游 404 应降级为 502');
+  tiles.clearTileCache();
+  assert.equal(tiles.tileCacheStats().entries, 0);
 
   /* ③ 校区位置：保存 / 公开信息 / 天气缓存 / 清除 */
   assert.equal((await campus.campusStatus()).configured, false, '初始未配置校区位置');
@@ -187,6 +233,8 @@ try {
   const read = rel => readFileSync(path.join(ROOT, rel), 'utf8');
   const adminRoute = read('server/routes/admin/location.js');
   assert.ok(adminRoute.includes("act === 'save'") && adminRoute.includes("act === 'clear'") && adminRoute.includes("location.campus.save"));
+  assert.ok(adminRoute.includes("parts[2] === 'tile'") && adminRoute.includes('fetchTile') && adminRoute.includes("'X-Tile-Cache'"));
+  assert.ok(read('public/js/api.js').includes('export async function adminLocationTile'));
   assert.ok(read('server/routes/admin/index.js').includes('createAdminLocationRoutes'));
   assert.ok(read('server/routes/system.js').includes("route === 'location'"));
   const adminHtml = read('public/admin.html');
@@ -208,7 +256,7 @@ try {
 
   console.log(JSON.stringify({
     ok: true,
-    checks: ['key-source', 'ip-location', 'geocode', 'weather', 'static-map-cache', 'campus-save-public-clear', 'lookup-merge-map', 'no-key-fallback', 'wiring'],
+    checks: ['key-source', 'ip-location', 'geocode', 'weather', 'static-map-cache', 'tile-proxy', 'campus-save-public-clear', 'lookup-merge-map', 'no-key-fallback', 'wiring'],
   }));
 } finally {
   await new Promise(resolve => state.server.close(resolve));

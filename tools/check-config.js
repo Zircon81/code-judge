@@ -196,6 +196,15 @@ const overridden = readConfig({
   PYEXAM_CAMPUS_MAP_SCALE: '1',
   TENCENT_MAP_STATIC_SIZE: '500*300',
   TENCENT_MAP_STATIC_SCALE: '1',
+  TENCENT_MAP_TILE_HOST: 'http://127.0.0.1:9999',
+  TENCENT_MAP_TILE_STYLE_ID: '3',
+  TENCENT_MAP_TILE_VERSION: '999',
+  TENCENT_MAP_TILE_MIN_ZOOM: '3',
+  TENCENT_MAP_TILE_MAX_ZOOM: '17',
+  TENCENT_MAP_TILE_CACHE_ENTRIES: '64',
+  TENCENT_MAP_TILE_CACHE_BYTES: '1048576',
+  TENCENT_MAP_TILE_TIMEOUT_MS: '3000',
+  TENCENT_MAP_TILE_MAX_BYTES: '131072',
   PYEXAM_CLIENT_MONITOR_GEO_MAP_MS: '15000',
 });
 assert.equal(overridden.port, 5123);
@@ -216,6 +225,15 @@ assert.equal(overridden.presence.onlineWindowMs, 45000);
 assert.equal(overridden.screen.maxBytes, 123456);
 assert.equal(overridden.map.timeoutMs, 2500);
 assert.equal(overridden.map.staticTtlMs, 900000);
+assert.equal(overridden.map.tileHost, 'http://127.0.0.1:9999');
+assert.equal(overridden.map.tileStyleId, 3);
+assert.equal(overridden.map.tileVersion, '999');
+assert.equal(overridden.map.tileMinZoom, 3);
+assert.equal(overridden.map.tileMaxZoom, 17);
+assert.equal(overridden.map.tileCacheEntries, 64);
+assert.equal(overridden.map.tileCacheBytes, 1048576);
+assert.equal(overridden.map.tileTimeoutMs, 3000);
+assert.equal(overridden.map.tileMaxBytes, 131072);
 assert.equal(overridden.runtime.downloadPort, 9123);
 assert.equal(overridden.offline.maxSnapshotChars, 123456);
 assert.equal(overridden.files.count, 5);
@@ -271,6 +289,7 @@ const invalidCases = [
   ['PYEXAM_JUDGE_TIMEOUT_MS', '20', '100–60000'],
   ['PYEXAM_DOWNLOAD_PORT', '99999', '1–65535'],
   ['TENCENT_MAP_TIMEOUT_MS', '10', '500–15000'],
+  ['TENCENT_MAP_TILE_MAX_ZOOM', '99', '1–20'],
   ['PYEXAM_SESSION_TTL_MS', '0', '不小于 60000'],
   ['PYEXAM_CLIENT_SCREEN_JPEG_QUALITY', '2', '0.1–1'],
   ['PYEXAM_JUDGE_QUEUE_MAX_PENDING', '1.5', '整数'],
@@ -324,6 +343,10 @@ for (const [rel, needle] of [
   ['server/campus-location.js', 'CAMPUS.mapSize'],
   ['server/campus-location.js', 'CAMPUS.mapScale'],
   ['server/tencent-map.js', 'MAP.staticScale'],
+  ['server/map-tiles.js', 'MAP.tileHost'],
+  ['server/map-tiles.js', 'MAP.tileMaxZoom'],
+  ['server/map-tiles.js', 'MAP.tileCacheBytes'],
+  ['server/routes/admin/location.js', 'fetchTile'],
   ['server/file-input.js', 'FILE_LIMITS.zipMaxOutputBytes'],
   ['server/offline-sync.js', 'OFFLINE.maxSnapshotChars'],
   ['server/reminder.js', 'REMINDER.tickMs'],

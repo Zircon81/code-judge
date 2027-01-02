@@ -305,6 +305,16 @@ export const MAP = Object.freeze({
   staticMaxBytes: envInt('TENCENT_MAP_STATIC_MAX_BYTES', 4 * MiB, { min: 4 * KiB, max: 8 * MiB }),
   addressMaxLength: envInt('TENCENT_MAP_ADDRESS_MAX_LENGTH', 120, { min: 1, max: 1000 }),
   nameMaxLength: envInt('TENCENT_MAP_NAME_MAX_LENGTH', 60, { min: 1, max: 1000 }),
+  /** 交互地图瓦片：服务端代取腾讯瓦片并缓存（不向浏览器暴露 Key，支持本机离线局域网访问）。 */
+  tileHost: envString('TENCENT_MAP_TILE_HOST', 'https://rt{s}.map.gtimg.com').replace(/\/+$/, ''),
+  tileStyleId: envInt('TENCENT_MAP_TILE_STYLE_ID', 7, { min: 1, max: 100 }),
+  tileVersion: envString('TENCENT_MAP_TILE_VERSION', '257'),
+  tileMinZoom: envInt('TENCENT_MAP_TILE_MIN_ZOOM', 4, { min: 1, max: 18 }),
+  tileMaxZoom: envInt('TENCENT_MAP_TILE_MAX_ZOOM', 18, { min: 1, max: 20 }),
+  tileCacheEntries: envInt('TENCENT_MAP_TILE_CACHE_ENTRIES', 600, { min: 16, max: 5000 }),
+  tileCacheBytes: envInt('TENCENT_MAP_TILE_CACHE_BYTES', 8 * MiB, { min: 128 * KiB, max: 128 * MiB }),
+  tileTimeoutMs: envInt('TENCENT_MAP_TILE_TIMEOUT_MS', 5 * SECOND, { min: 500, max: 15 * SECOND }),
+  tileMaxBytes: envInt('TENCENT_MAP_TILE_MAX_BYTES', 512 * KiB, { min: 4 * KiB, max: 4 * MiB }),
 });
 
 export const CAMPUS = Object.freeze({

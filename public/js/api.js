@@ -1459,6 +1459,30 @@ export function adminLocationAction(body) {
   return request('/admin/location', { method: 'POST', body, timeoutMs: 20000 });
 }
 
+/** 校区交互地图瓦片（管理员；服务端代理腾讯地图瓦片并缓存，返回 Blob）。 */
+export async function adminLocationTile(z, x, y, signal) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 12000);
+  const onAbort = () => controller.abort();
+  if (signal) {
+    if (signal.aborted) controller.abort();
+    else signal.addEventListener('abort', onAbort, { once: true });
+  }
+  try {
+    const token = getToken();
+    const res = await fetch(CONFIG.apiBase + '/admin/location/tile/'
+      + encodeURIComponent(String(z)) + '/' + encodeURIComponent(String(x)) + '/' + encodeURIComponent(String(y)), {
+      headers: token ? { Authorization: 'Bearer ' + token } : undefined,
+      signal: controller.signal,
+    });
+    if (!res.ok) throw new Error('读取地图瓦片失败（HTTP ' + res.status + '）');
+    return await res.blob();
+  } finally {
+    clearTimeout(timer);
+    if (signal) signal.removeEventListener('abort', onAbort);
+  }
+}
+
 /** 公开的校区位置与天气（未配置时返回 { configured: false }）。 */
 export function getCampusLocation() {
   return request('/location', { timeoutMs: 10000 });

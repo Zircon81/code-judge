@@ -44,7 +44,7 @@ const LOCATIONS = {
   /* 距粤海校区约 5.5 公里、距丽湖校区约 13 公里：最近为粤海校区，超过 5000 米交卷线 */
   '7.7.7.7': { province: '广东省', city: '深圳市', district: '南山区', adcode: 440305, lat: 22.4827, lng: 113.936696 },
 };
-const state = { staticCalls: [], geocodeHits: 0 };
+const state = { staticCalls: [], geocodeHits: 0, tileCalls: [] };
 
 function sendJson(res, value) {
   res.writeHead(200, { 'content-type': 'application/json; charset=utf-8' });
@@ -102,6 +102,17 @@ const mock = http.createServer((req, res) => {
       size: url.searchParams.get('size'),
       scale: url.searchParams.get('scale'),
       markers: url.searchParams.getAll('markers'),
+    });
+    res.writeHead(200, { 'content-type': 'image/png' });
+    return res.end(PNG);
+  }
+  if (url.pathname === '/tile') {
+    state.tileCalls.push({
+      z: url.searchParams.get('z'),
+      x: url.searchParams.get('x'),
+      y: url.searchParams.get('y'),
+      styleid: url.searchParams.get('styleid'),
+      version: url.searchParams.get('version'),
     });
     res.writeHead(200, { 'content-type': 'image/png' });
     return res.end(PNG);
@@ -295,6 +306,7 @@ try {
       PYEXAM_DATA_DIR: srvDir, PYEXAM_DISABLE_DOCKER: '1', PYEXAM_TEST_MODE: '1', PYEXAM_AI_WARMUP: '0',
       SECURITY_GEO_LOOKUP: '0', TRUST_PROXY: '1',
       TENCENT_MAP_KEY: 'campus-test-key', TENCENT_MAP_API_BASE: mockBase, TENCENT_MAP_TIMEOUT_MS: '2000',
+      TENCENT_MAP_TILE_HOST: mockBase, TENCENT_MAP_TILE_STYLE_ID: '7', TENCENT_MAP_TILE_VERSION: '257',
       PYEXAM_GEO_CAMPUS_RADIUS_KM: '2', PYEXAM_GEO_WARN_COOLDOWN_MS: '60000',
       PYEXAM_GEO_JUMP_KM: '200', PYEXAM_GEO_JUMP_WINDOW_MS: '3600000',
     },
@@ -326,6 +338,36 @@ try {
   const adminToken = admin.data?.token;
   assert.ok(adminToken);
 
+  const callRaw = async (token, p) => {
+    const r = await fetch(base + p, { headers: token ? { Authorization: 'Bearer ' + token } : {} });
+    return {
+      status: r.status,
+      type: r.headers.get('content-type') || '',
+      cache: r.headers.get('x-tile-cache') || '',
+      buffer: Buffer.from(await r.arrayBuffer()),
+    };
+  };
+
+  /* 管理端瓦片代理：鉴权、TMS 翻转、缓存与坐标校验 */
+  const tileNoAuth = await callRaw(null, '/api/admin/location/tile/5/10/4');
+  assert.equal(tileNoAuth.status, 401, '未登录不应读取地图瓦片');
+  const tileOne = await callRaw(adminToken, '/api/admin/location/tile/5/10/4');
+  assert.equal(tileOne.status, 200, '管理员应可读取地图瓦片');
+  assert.equal(tileOne.type, 'image/png');
+  assert.equal(tileOne.cache, 'miss');
+  assert.ok(tileOne.buffer.subarray(0, 8).equals(PNG.subarray(0, 8)), '瓦片应返回图片二进制');
+  assert.equal(state.tileCalls.length, 1, '首次瓦片请求应回源一次');
+  assert.equal(state.tileCalls[0].y, '27', '标准 XYZ 的 y 应翻转为上游 TMS（2^5-1-4）');
+  assert.equal(state.tileCalls[0].styleid, '7');
+  const tileTwo = await callRaw(adminToken, '/api/admin/location/tile/5/10/4');
+  assert.equal(tileTwo.status, 200);
+  assert.equal(tileTwo.cache, 'hit');
+  assert.equal(state.tileCalls.length, 1, '重复瓦片请求应命中服务端缓存');
+  for (const badPath of ['/api/admin/location/tile/5/32/0', '/api/admin/location/tile/x/0/0', '/api/admin/location/tile/19/0/0', '/api/admin/location/tile/5/1/2/3']) {
+    const badTile = await callRaw(adminToken, badPath);
+    assert.equal(badTile.status, 400, `非法瓦片请求 ${badPath} 应返回 400`);
+  }
+
   /* 管理端校区接口：按 campusId 查看详情、切换主校区 */
   const adminLocLihu = await call(adminToken, '/api/admin/location?campusId=c-lihu');
   assert.equal(adminLocLihu.status, 200, '管理端校区状态接口应可用：' + JSON.stringify(adminLocLihu.data).slice(0, 160));
@@ -347,6 +389,8 @@ try {
     assert.equal(reg.status, 200, '注册应成功：' + JSON.stringify(reg.data));
     registered[name] = { token: reg.data.token, id: reg.data.user.id };
   }
+  const tileStudent = await callRaw(registered.warn.token, '/api/admin/location/tile/5/10/4');
+  assert.equal(tileStudent.status, 403, '学生不应读取后台地图瓦片');
   const bank = JSON.parse(readFileSync(path.join(srvDir, 'questions.json'), 'utf8'));
   const list = Array.isArray(bank) ? bank : bank.questions;
   const q0 = list.find(q => q.published !== false) || list[0];
@@ -463,9 +507,24 @@ try {
   const adminJs = read('public/js/admin.js');
   assert.ok(adminJs.includes('renderCampusList') && adminJs.includes('campusRuleText')
     && adminJs.includes('openCampusMapDialog') && adminJs.includes('查看大图'), '后台应支持校区列表、规则预览与高清大图查看');
+  assert.ok(adminJs.includes('createCampusMap') && adminJs.includes('showCampusStatus')
+    && adminJs.includes('resetCampusStatus') && adminJs.includes('campusStatusTimer')
+    && adminJs.includes('syncCampusMapPreview'), '后台应接入交互地图与自动消失的校区状态提示');
+  const mapJs = read('public/js/campus-map.js');
+  assert.ok(mapJs.includes('export function createCampusMap')
+    && mapJs.includes("addEventListener('wheel'") && mapJs.includes("addEventListener('pointerdown'")
+    && mapJs.includes("addEventListener('dblclick'") && mapJs.includes('adminLocationTile')
+    && mapJs.includes('cm-circle-allow') && mapJs.includes('cm-circle-warn') && mapJs.includes('cm-circle-submit')
+    && mapJs.includes('cm-toolbar') && mapJs.includes('cm-legend') && mapJs.includes('cm-scale'),
+  '交互地图应支持拖拽/滚轮/双击/缩放按钮，并绘制允许、警告、直接交卷范围圈');
   const recordsCss = read('public/css/records.css');
   assert.ok(recordsCss.includes('.campus-layout') && recordsCss.includes('.campus-map-dialog')
     && recordsCss.includes('.campus-card.is-active'), '校区面板应有新版布局与高清地图样式');
+  assert.ok(recordsCss.includes('.cm-stage') && recordsCss.includes('.cm-toolbar')
+    && recordsCss.includes('.cm-circle-allow') && recordsCss.includes('.cm-circle-warn')
+    && recordsCss.includes('.cm-circle-submit') && recordsCss.includes('.campus-status.is-flash'),
+  '样式应覆盖交互地图控件、范围圈与状态提示条');
+  assert.ok(read('public/js/api.js').includes('export async function adminLocationTile'));
   const examRoute = read('server/routes/exam.js');
   assert.ok(examRoute.includes('applyGeoEnforcement') && examRoute.includes("audit(req, 'exam.geoWarn'")
     && examRoute.includes("audit(req, 'exam.geoSubmit'"), '心跳应执行超距处置并记录审计');
@@ -489,7 +548,7 @@ try {
     ok: true,
     checks: [
       'legacy-campus', 'multi-campus-crud', 'campus-validation', 'map-hd',
-      'nearest-campus', 'warn-distance', 'submit-distance', 'monitor-map',
+      'tile-proxy', 'tile-cache', 'nearest-campus', 'warn-distance', 'submit-distance', 'monitor-map',
       'server-warn', 'server-submit', 'events', 'wiring',
     ],
   }));

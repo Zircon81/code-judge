@@ -2,12 +2,34 @@
  * 后台 · 校区位置与天气（腾讯位置服务）。
  *
  *   GET  /api/admin/location[?refresh=1&campusId=]  校区列表与选中校区的位置、天气、高清地图
+ *   GET  /api/admin/location/tile/:z/:x/:y          交互地图瓦片（服务端代理腾讯地图并缓存）
  *   POST /api/admin/location              { action: 'save' | 'delete' | 'primary' | 'clear', ... }
  */
+import { fetchTile } from '../../map-tiles.js';
+
 export function createAdminLocationRoutes($ctx) {
   const { sendJson, readBody, audit } = $ctx;
   return async function adminLocationRoutes(req, res, url, parts, route, method, action) {
     if (action !== 'location') return;
+
+    /* 交互地图瓦片：标准 XYZ 坐标，返回二进制图片（不套 JSON 信封） */
+    if (parts[2] === 'tile') {
+      if (method !== 'GET') return sendJson(res, 405, { error: 'Method Not Allowed' });
+      if (parts.length !== 6) return sendJson(res, 400, { error: '瓦片坐标无效' });
+      try {
+        const tile = await fetchTile(parts[3], parts[4], parts[5]);
+        res.writeHead(200, {
+          'Content-Type': tile.type,
+          'Content-Length': tile.buffer.length,
+          'Cache-Control': 'private, max-age=86400',
+          'X-Tile-Cache': tile.cached ? 'hit' : 'miss',
+        });
+        res.end(tile.buffer);
+      } catch (err) {
+        return sendJson(res, err.status || 502, { error: err.message });
+      }
+      return;
+    }
 
     const mod = await import('../../campus-location.js');
 

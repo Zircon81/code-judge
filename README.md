@@ -105,6 +105,7 @@ Code Judge 采用「浏览器前端 + Node.js 服务端 + 本地存储」的单�
 | `server/backup.js`、`auto-backup.js`、`integrity.js`、`audit.js` | 备份与恢复、自动备份轮转、完整性清单、审计哈希链 |
 | `server/seal.js`、`vault.js`、`signing.js`、`watermark.js` | 信封加密、静态加密、提交签名与水印溯源 |
 | `server/tencent-map.js` | 腾讯位置服务：IP 定位、地理编码、天气与静态地图 |
+| `server/map-tiles.js` | 腾讯地图栅格瓦片服务端代理、坐标校验与内存 LRU 缓存 |
 | `server/offline-sync.js` | 离线学习数据云同步（按用户加密存储） |
 | `server/ws.js` | WebSocket 连接管理、在线推送与员工事件推送 |
 
@@ -289,7 +290,7 @@ stop.bat --all               停止所有匹配实例（需确认）
 - **管理事件中心**：考试发布 / 收卷 / 交卷、地理异常、多端进入、安全处置、定时任务结果汇总为事件时间线，支持未读标记与 Webhook 推送（`json` / `wecom` / `feishu` / `dingtalk`）。
 - **数据大屏**：按日统计提交量、通过率、活跃用户、新增用户与考试场次，支持 7 / 14 / 30 天切换。
 - **题库质量**：统计每题提交次数、通过率、作答与通过人数、通过者平均尝试次数，标记偏难 / 偏易 / 无人作答题目并导出 CSV。
-- **校区位置与考勤范围**：支持多校区（主校区、启用 / 停用、增删改），每个校区可设置允许范围、警告距离与直接交卷距离（单位米）；保存地址时自动解析行政区与坐标，展示实时天气与高清 2 倍静态地图（支持点击查看大图），并作为考试地理反作弊的判定依据。
+- **校区位置与考勤范围**：支持多校区（主校区、启用 / 停用、增删改），每个校区可设置允许范围、警告距离与直接交卷距离（单位米）；保存地址时自动解析行政区与坐标，展示实时天气与交互式位置地图（服务端代理腾讯地图瓦片，支持拖拽移动、滚轮 / 双击 / 双指 / 按钮 / 键盘缩放与复位，并绘制允许范围、警告距离、直接交卷三个范围圈，可切换大图弹层；瓦片失败时回退静态预览），并作为考试地理反作弊的判定依据。校区保存 / 校验提示以结构化反馈条显示，数秒后自动收起并恢复 Key 来源等常态信息。
 - **自动备份**：按配置周期生成整站快照到 `data/backups/auto/`，保留指定份数并支持下载；也可在系统状态页手动备份。
 - **操作审计**：所有写操作（含失败）写入带哈希链的审计日志，支持按操作、操作人、结果与日期筛选、分页与导出，并可校验哈希链完整性。
 - **用户管理**：账号列表、检索、分页、班级归属、角色切换、批量操作、重置密码、删除用户与在线设备下线。
@@ -362,6 +363,9 @@ stop.bat --all               停止所有匹配实例（需确认）
 | `TENCENT_MAP_API_BASE` | `https://apis.map.qq.com` | 腾讯位置服务接口地址 |
 | `TENCENT_MAP_TIMEOUT_MS` | `3000` | 位置服务请求超时（毫秒） |
 | `TENCENT_MAP_STATIC_SIZE` / `TENCENT_MAP_STATIC_SCALE` / `TENCENT_MAP_STATIC_MAX_BYTES` | `640*360` / `2` / `4194304` | 默认静态图尺寸、清晰度倍数（2 为二倍高清）与单图体积上限（字节） |
+| `TENCENT_MAP_TILE_HOST` / `TENCENT_MAP_TILE_STYLE_ID` / `TENCENT_MAP_TILE_VERSION` | `https://rt{s}.map.gtimg.com` / `7` / `257` | 交互地图瓦片上游模板（`{s}` 为 0–3 子域）、样式与版本 |
+| `TENCENT_MAP_TILE_MIN_ZOOM` / `TENCENT_MAP_TILE_MAX_ZOOM` | `4` / `18` | 允许代理的瓦片缩放级别范围 |
+| `TENCENT_MAP_TILE_CACHE_ENTRIES` / `TENCENT_MAP_TILE_CACHE_BYTES` / `TENCENT_MAP_TILE_TIMEOUT_MS` / `TENCENT_MAP_TILE_MAX_BYTES` | `600` / `8388608` / `5000` / `524288` | 瓦片内存缓存条数与字节上限、上游超时与单瓦片体积上限 |
 | `PYEXAM_CAMPUS_WEATHER_TTL_MS` | `600000` | 校区天气缓存时间（毫秒） |
 | `PYEXAM_CAMPUS_MAX` | `20` | 校区数量上限（1–100） |
 | `PYEXAM_CAMPUS_RADIUS_M` / `PYEXAM_CAMPUS_WARN_M` / `PYEXAM_CAMPUS_SUBMIT_M` | `1000` / `0` / `0` | 新增校区默认允许范围、警告距离（0 同允许范围）与直接交卷距离（0 不启用），单位米 |
@@ -556,7 +560,7 @@ stop.bat --all               停止所有匹配实例（需确认）
 | GET / POST | `/api/admin/security`、`/api/admin/security/lookup` | 安全快照、处置与 IP 情报查询 |
 | GET | `/api/admin/audit`、`/api/admin/audit/verify`、`/api/admin/audit/export` | 审计查询、哈希链校验与导出 |
 | GET / POST | `/api/admin/backups/*`、`/api/admin/backup`、`/api/admin/restore/*` | 自动备份、手动备份、校验与恢复 |
-| GET / POST | `/api/admin/integrity/*`、`/api/admin/system`、`/api/admin/config`、`/api/admin/location` | 完整性清单、系统状态、配置与校区位置 |
+| GET / POST | `/api/admin/integrity/*`、`/api/admin/system`、`/api/admin/config`、`/api/admin/location`、`/api/admin/location/tile/:z/:x/:y` | 完整性清单、系统状态、配置、校区位置与交互地图瓦片（校验坐标、代理腾讯地图并缓存） |
 | GET / POST | `/api/admin/ai-*` | AI 用量、评测批次、配额与模型管理 |
 | GET | `/api/admin/leaderboard`、`/api/admin/submissions`、`/api/admin/trace`、`/api/admin/watermark` | 排行榜、提交检索、访问追溯与水印反查 |
 

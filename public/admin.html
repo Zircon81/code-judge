@@ -1199,7 +1199,7 @@
       <div class="campus-head">
         <div class="campus-head-copy">
           <h3 class="ov-title">校区位置、天气与考勤范围</h3>
-          <p class="note">支持多校区：按最近的启用校区判定距离。超出警告距离会提醒考生，超出直接交卷距离会自动交卷。地图与天气来自腾讯位置服务，Key 仅保存在服务端。</p>
+          <p class="note">支持多校区：按最近的启用校区判定距离。超出警告距离会提醒考生，超出直接交卷距离会自动交卷。交互地图支持拖拽、缩放与大图查看，并标出允许范围、警告距离与直接交卷范围圈；地图与天气来自腾讯位置服务，Key 仅保存在服务端。</p>
         </div>
         <div class="campus-head-actions">
           <button id="campusNew" class="btn small" type="button">新增校区</button>
@@ -1209,7 +1209,7 @@
       <div class="campus-layout">
         <div class="campus-side">
           <div id="campusList" class="campus-list" aria-live="polite"></div>
-          <p id="campusStatus" class="note" role="status"></p>
+          <p id="campusStatus" class="note campus-status" role="status"></p>
         </div>
         <div class="campus-main">
           <div class="campus-form">
