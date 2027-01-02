@@ -564,7 +564,6 @@ function paintStatus(info) {
   state.status = info;
   const service = !!info?.service;
   const host = !!info?.host;
-  if (info?.version) $('version').textContent = 'v' + info.version;
   $('role').textContent = host ? '服务器端 · 可托管本机服务' : '客户端';
   $('local').hidden = !host || !state.config?.local;
   $('host').hidden = !host;

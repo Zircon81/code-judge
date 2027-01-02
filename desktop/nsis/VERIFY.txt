@@ -1,5 +1,5 @@
-﻿Code Judge 桌面客户端 v0.10.11 安装校验与发布者签名说明
-Code Judge Desktop v0.10.11 — Verification & Publisher Trust
+﻿Code Judge 桌面客户端 v0.10.12 安装校验与发布者签名说明
+Code Judge Desktop v0.10.12 — Verification & Publisher Trust
 ================================================================
 
 一、验证安装文件 / Verify the files
@@ -39,7 +39,7 @@ CodeJudge-Publisher.cer 只包含公钥证书；私钥保留在构建者的用�
   并自动沿用当前开机自启与离线快捷方式状态。安装目录会写入 CodeJudge-Install.log 记录版本、
   目录、系统、语言与全部选项，卸载时自动清理。
 - 静默/预设安装开关（大写）：/CJ_AUTOSTART、/CJ_NOAUTOSTART、/CJ_NODESKTOP、/CJ_NOSTARTMENU、
-  /CJ_OFFLINE、/CJ_NOOFFLINE；例如静默安装并启用自启："Code Judge_0.10.11_x64-setup.exe" /S /CJ_AUTOSTART。
+  /CJ_OFFLINE、/CJ_NOOFFLINE；例如静默安装并启用自启："Code Judge_0.10.12_x64-setup.exe" /S /CJ_AUTOSTART。
 - 完成页可直接勾选「立即启动 Code Judge 桌面客户端（全屏）」，并可点击链接打开本校验说明。
 - 安装器仅对当前用户安装，默认目录为 %LOCALAPPDATA%\Code Judge，无需管理员权限，
   不修改系统服务、驱动、防火墙、环境变量或 hosts。
