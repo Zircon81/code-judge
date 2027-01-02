@@ -1,6 +1,6 @@
 import { savedNetwork, findServer, probeNetwork } from './pwa-network.js';
 import { DRAFT_TEMPLATES } from './offline-data.js';
-import { KEYS as OFFLINE_KEYS, normalizeDraftStore } from './offline-store.js';
+import { KEYS as OFFLINE_KEYS, normalizeDraftStore, readStorage, writeStorage, removeStorage } from './offline-store.js';
 
 (() => {
   const $ = id => document.getElementById(id);
@@ -87,8 +87,7 @@ import { KEYS as OFFLINE_KEYS, normalizeDraftStore } from './offline-store.js';
   }
   function persist() {
     try {
-      localStorage.setItem(STORE_KEY, JSON.stringify({ version: 3, activeId, drafts, deleted }));
-      return true;
+      return writeStorage(STORE_KEY, JSON.stringify({ version: 3, activeId, drafts, deleted }));
     } catch { return false; }
   }
   function bootDrafts() {
@@ -96,7 +95,7 @@ import { KEYS as OFFLINE_KEYS, normalizeDraftStore } from './offline-store.js';
     let restored = false;
     let recovered = false;
     let rawText = null;
-    try { rawText = localStorage.getItem(STORE_KEY); } catch { rawText = null; }
+    try { rawText = readStorage(STORE_KEY); } catch { rawText = null; }
     if (rawText) {
       try {
         const store = normalizeDraftStore(JSON.parse(rawText));
@@ -107,12 +106,12 @@ import { KEYS as OFFLINE_KEYS, normalizeDraftStore } from './offline-store.js';
       } catch { recovered = true; }
       if (recovered) {
         /* 保留损坏原文，避免静默覆盖后无法人工恢复 */
-        try { localStorage.setItem(STORE_KEY + ':corrupt', rawText.slice(0, 400000)); } catch { /* 忽略 */ }
+        try { writeStorage(STORE_KEY + ':corrupt', rawText.slice(0, 400000)); } catch { /* 忽略 */ }
       }
     }
     if (!loaded) {
       try {
-        const legacy = JSON.parse(localStorage.getItem(LEGACY_KEY) || 'null');
+        const legacy = JSON.parse(readStorage(LEGACY_KEY) || 'null');
         if (legacy && Object.hasOwn(EXTENSIONS, legacy.language) && typeof legacy.code === 'string') {
           const at = Number(legacy.savedAt) || Date.now();
           const draft = newDraftRecord({ title: '', language: legacy.language, code: legacy.code });
@@ -130,7 +129,7 @@ import { KEYS as OFFLINE_KEYS, normalizeDraftStore } from './offline-store.js';
     drafts = loaded.drafts;
     deleted = Array.isArray(loaded.deleted) ? loaded.deleted : [];
     activeId = drafts.some(item => item.id === loaded.activeId) ? loaded.activeId : drafts[0].id;
-    try { if (localStorage.getItem(LEGACY_KEY) !== null) localStorage.removeItem(LEGACY_KEY); } catch { /* 忽略 */ }
+    try { if (readStorage(LEGACY_KEY) !== null) removeStorage(LEGACY_KEY); } catch { /* 忽略 */ }
     savedAt = current().updatedAt;
     persist();
     return { restored, recovered };

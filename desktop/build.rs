@@ -13,6 +13,8 @@ fn main() {
     for file in [
         "../public/offline.html",
         "../public/css/pwa.css",
+        "../public/js/offline-boot.js",
+        "../public/js/offline-vault.js",
         "../public/js/offline-workspace.js",
         "../public/js/offline-study.js",
         "../public/js/offline-data.js",

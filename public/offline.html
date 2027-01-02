@@ -13,7 +13,31 @@
 </head>
 <body class="pwa-offline">
 <a class="skip-link" href="#offlineMain">跳到主要内容</a>
-<main id="offlineMain" class="pwa-offline-card pwa-desk" tabindex="-1">
+<section id="offlineGate" class="pwa-gate" aria-labelledby="offlineGateTitle">
+  <div class="pwa-gate-card" role="dialog" aria-modal="true">
+    <div class="pwa-offline-brand">
+      <img src="/icons/icon-192.png" width="48" height="48" alt="">
+      <div>
+        <p class="pwa-offline-kicker">程序设计判题平台 · 离线工作台</p>
+        <h1 id="offlineGateTitle">解锁离线工作台</h1>
+      </div>
+    </div>
+    <p id="offlineGateLead" class="pwa-gate-lead">本机草稿、自测成绩与记忆卡已使用离线口令加密（PBKDF2 + AES-256-GCM）。请输入离线口令解锁。</p>
+    <form id="offlineGateForm" novalidate>
+      <label for="offlinePassphrase">离线口令</label>
+      <input id="offlinePassphrase" class="pwa-input" type="password" minlength="8" autocomplete="current-password" required aria-describedby="offlineGateHint offlineGateError">
+      <label id="offlineConfirmLabel" for="offlinePassphraseConfirm" hidden>确认离线口令</label>
+      <input id="offlinePassphraseConfirm" class="pwa-input" type="password" minlength="8" autocomplete="new-password" hidden>
+      <p id="offlineGateHint" class="pwa-gate-hint">口令只保存在内存中，不会上传服务器；忘记口令将无法恢复本机离线数据，只能清空重设。</p>
+      <p id="offlineGateError" class="pwa-gate-error" role="alert" aria-live="assertive"></p>
+      <div class="pwa-gate-actions">
+        <button id="offlineGateSubmit" class="pwa-btn is-primary" type="submit">解锁</button>
+        <button id="offlineGateReset" class="pwa-btn is-danger" type="button" hidden>忘记口令？清空本地离线数据</button>
+      </div>
+    </form>
+  </div>
+</section>
+<main id="offlineMain" class="pwa-offline-card pwa-desk" tabindex="-1" hidden>
   <header class="pwa-offline-top">
     <div class="pwa-offline-brand">
       <img src="/icons/icon-192.png" width="56" height="56" alt="">
@@ -130,9 +154,6 @@
   <p class="pwa-offline-note">你的账号数据保留在服务器上。离线状态下无法提交正式判题或进行考试操作；离线草稿、自测成绩、错题本、记忆卡与同步标记保存在当前设备浏览器，可在「同步」页导出备份或联网登录后同步到本人账号。</p>
 </main>
 <script type="module" src="/js/a11y.js"></script>
-<script type="module" src="/js/offline-workspace.js"></script>
-<script type="module" src="/js/offline-study.js"></script>
-<script type="module" src="/js/offline-cards.js"></script>
-<script type="module" src="/js/offline-sync.js"></script>
+<script type="module" src="/js/offline-boot.js"></script>
 </body>
 </html>

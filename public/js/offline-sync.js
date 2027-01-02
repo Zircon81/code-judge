@@ -6,7 +6,7 @@
  * 未登录时所有本机功能仍可用，仅禁用云同步并给出提示。
  */
 import {
-  KEYS, OFFLINE_DATA_KEYS, readJson, writeJson, removeKey,
+  KEYS, OFFLINE_DATA_KEYS, readJson, writeJson, removeKey, readStorage, writeStorage,
   readSettings, writeSettings,
   normalizeDraftStore, normalizeQuizStore, normalizeCardsStore, normalizeSnapshot,
   captureLocalSnapshot, applySnapshot, mergeSnapshots, snapshotFingerprint,
@@ -51,7 +51,7 @@ import {
     let total = 0;
     try {
       for (const key of OFFLINE_DATA_KEYS) {
-        const raw = localStorage.getItem(key);
+        const raw = readStorage(key);
         if (raw) total += raw.length + key.length;
       }
     } catch { /* 忽略 */ }

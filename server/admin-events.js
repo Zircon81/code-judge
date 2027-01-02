@@ -175,6 +175,18 @@ export async function clearAdminEvents() {
   return { removed };
 }
 
+/** 按留存天数清理过期管理事件。 */
+export async function pruneAdminEventsOlderThan(cutoffTs) {
+  await ensureLoaded();
+  const cut = Number(cutoffTs);
+  if (!Number.isFinite(cut)) return 0;
+  const before = events.length;
+  events = events.filter(item => (Number(item?.at) || 0) >= cut);
+  const removed = before - events.length;
+  if (removed > 0) await persist();
+  return removed;
+}
+
 /** 测试/诊断用：丢弃内存状态（下次访问重新读盘）。 */
 export function resetAdminEventsCache() {
   events = [];

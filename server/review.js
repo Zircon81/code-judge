@@ -120,3 +120,20 @@ export async function saveReviewReason(userId, questionId, reason) {
     return { reason: effective, focus: reviewFocus[effective] || '' };
   });
 }
+
+/** 删除某用户的复习标记（账号注销时调用）。 */
+export async function deleteReviewsForUser(userId) {
+  if (!userId) return 0;
+  return gate.run(async () => {
+    const tags = await readTags();
+    const next = (Array.isArray(tags) ? tags : []).filter(tag => tag?.userId !== userId);
+    const removed = (Array.isArray(tags) ? tags.length : 0) - next.length;
+    if (removed > 0) {
+      await mkdir(dataDir, { recursive: true });
+      const tmp = file + '.tmp';
+      await writeFile(tmp, JSON.stringify(next, null, 2), 'utf8');
+      await rename(tmp, file);
+    }
+    return removed;
+  });
+}

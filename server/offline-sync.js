@@ -16,7 +16,7 @@ import { sealText, openText } from './vault.js';
 import { onReload } from './recovery.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-import { DATA_DIR as DIRECTORY } from './config.js';
+import { DATA_DIR as DIRECTORY, OFFLINE } from './config.js';
 const FILE = path.join(DIRECTORY, 'offline-sync.json');
 const writes = createGate(1, { maxPending: 8, waitMs: 120000 });
 export const SNAPSHOT_KIND = 'code-judge-offline-workspace';

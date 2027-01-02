@@ -156,6 +156,43 @@ export function createSystemRoutes($ctx) {
     }
   }
 
+  /* ---------------- 隐私：个人数据导出与账号注销 ---------------- */
+  if (route === 'privacy') {
+    const action = parts[1] || '';
+    if (!req.user) return sendJson(res, 401, { error: '请先登录', needLogin: true });
+    if (action === 'export' && method === 'GET') {
+      try {
+        const { exportUserData } = await import('../privacy.js');
+        const data = await exportUserData(req.user.id);
+        audit(req, 'privacy.export', req.user.username, `导出个人数据（提交 ${data.submissions.length} 条 · 对话 ${data.aiChats.length} 条）`);
+        return sendJson(res, 200, data);
+      } catch (err) {
+        return sendJson(res, err.status || 500, { error: err.message || '导出失败' });
+      }
+    }
+    if (action === 'delete' && method === 'POST') {
+      const body = await readBody(req);
+      try {
+        const { confirmAccountDeletion, anonymizeAccount } = await import('../privacy.js');
+        await confirmAccountDeletion(req.user.id, { password: body?.password, confirm: body?.confirm });
+        const username = req.user.username;
+        const result = await anonymizeAccount(req.user.id);
+        audit(req, 'privacy.delete', username, '本人注销账号（匿名化保留成绩）');
+        return sendJson(res, 200, { ok: true, anonymized: true, removed: result.removed }, {
+          'Set-Cookie': clearSessionCookie(),
+        });
+      } catch (err) {
+        audit(req, 'privacy.delete', req.user?.username || '', err.message, false);
+        return sendJson(res, err.status || 400, {
+          error: err.message,
+          ...(err.code ? { code: err.code } : {}),
+          ...(err.retryAfterMs ? { retryAfterMs: err.retryAfterMs } : {}),
+        });
+      }
+    }
+    return sendJson(res, 404, { error: '未知的隐私接口' });
+  }
+
   if (route === 'auth') {
     const action = parts[1];
 

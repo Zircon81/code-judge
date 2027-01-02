@@ -42,6 +42,7 @@ export const TIERS = {
     'check-security-boundaries.js',
     'check-security-hardening.js',
     'check-totp.js',
+    'check-privacy.js',
     'check-account-security.js',
     'check-tencent-map.js',
     'check-exam-geo.js',
@@ -278,6 +279,7 @@ export const TIERS = {
 
   env: [
     'check-posix-runtime.js',
+    'check-desktop-secure.js',
     'check-docs.js',
     'check-ca.js',
     'check-ca-browser.js',

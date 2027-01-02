@@ -1442,3 +1442,16 @@ export async function saveDraft(userId, key, { code = '', stdin = '' } = {}) {
     return true;
   });
 }
+
+/** 删除某用户的全部服务端草稿（账号注销时调用）。 */
+export async function deleteDraftsForUser(userId) {
+  if (!userId) return false;
+  return writeGate.run(async () => {
+    const all = await readDrafts();
+    if (!Object.hasOwn(all, userId)) return false;
+    const next = { ...all };
+    delete next[userId];
+    await writeDrafts(next);
+    return true;
+  });
+}

@@ -20,6 +20,7 @@ import { auditLabel } from '../public/js/audit-labels.js';
 import { roleLabelOf } from './admin-permissions.js';
 import { startAutoBackup } from './auto-backup.js';
 import { startScheduler } from './exam-scheduler.js';
+import { startRetentionLoop } from './privacy.js';
 import { recordAdminEvent } from './admin-events.js';
 import { internalId, questionCode } from '../public/js/question-codes.js';
 import { registerInstance } from './windows-instance.js';
@@ -1358,6 +1359,9 @@ server.listen(PORT, HOST, async () => {
 
   /* 考试定时任务：到点自动发布 / 收卷，并把结果写入任务历史与事件中心 */
   startScheduler({ startExam, endExam, expandExamAudience, recordEvent: recordAdminEvent });
+
+  /* 数据留存清理：审计 / 管理事件 / AI 会话按留存天数定时裁剪 */
+  startRetentionLoop();
 
   startReminderLoop({
     /*

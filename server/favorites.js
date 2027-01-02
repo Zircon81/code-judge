@@ -101,3 +101,16 @@ export async function toggleFavorite(userId, questionId) {
     return { favorited, count: arr.length };
   });
 }
+
+/** 清空某用户的收藏（账号注销时调用）。 */
+export async function clearFavorites(userId) {
+  if (!userId) return false;
+  return writeGate.run(async () => {
+    const all = await readAll();
+    if (!Object.hasOwn(all, userId)) return false;
+    const next = { ...all };
+    delete next[userId];
+    await writeAll(next);
+    return true;
+  });
+}

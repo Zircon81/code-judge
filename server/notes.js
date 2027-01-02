@@ -206,3 +206,20 @@ async function saveNoteUnlocked({ userId, questionId, note, solution } = {}) {
   }
   return { note: nextNote, solution: nextSolution, updatedAt: record.updatedAt };
 }
+
+/** 删除某用户的全部笔记（账号注销时调用）。 */
+export async function deleteNotesForUser(userId) {
+  if (!userId) return 0;
+  return writes.run(async () => {
+    const db = await database();
+    if (db) {
+      const info = db.prepare('DELETE FROM notes WHERE user_id=?').run(userId);
+      return Number(info?.changes || 0);
+    }
+    const all = await readAll();
+    const next = all.filter(item => item.userId !== userId);
+    const removed = all.length - next.length;
+    if (removed > 0) await writeAll(next);
+    return removed;
+  });
+}

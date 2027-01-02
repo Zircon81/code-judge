@@ -4,11 +4,39 @@
  */
 import { ASSIGNABLE_ROLES } from '../../admin-permissions.js';
 import { requireDanger } from '../../admin-guard.js';
+import { anonymizeAccount, exportUserData } from '../../privacy.js';
 
 export function createAdminUsersRoutes($ctx) {
   const { listClasses, classesOfUser, pruneMember, listUsers, setRole, removeUser, resetPassword, sendJson, readBody, roleLabel, audit } = $ctx;
   return async function adminUsersRoutes(req, res, url, parts, route, method, action) {
     {
+
+    /* 管理员代导出个人数据 / 代注销（匿名化保留成绩） */
+    if (action === 'users' && parts[2] && parts[3] === 'export' && method === 'GET') {
+      if (req.user?.role !== 'admin') return sendJson(res, 403, { error: '仅管理员可导出他人数据' });
+      try {
+        const data = await exportUserData(parts[2]);
+        audit(req, 'user.privacy.export', data.profile?.username || parts[2], '管理员代导出个人数据');
+        return sendJson(res, 200, data);
+      } catch (err) {
+        return sendJson(res, err.status || 400, { error: err.message });
+      }
+    }
+
+    if (action === 'users' && parts[2] && parts[3] === 'anonymize' && method === 'POST') {
+      await requireDanger(req, 'users.anonymize');
+      const target = (await listUsers()).find(u => u.id === parts[2]);
+      if (!target) return sendJson(res, 404, { error: '用户不存在' });
+      try {
+        const result = await anonymizeAccount(parts[2]);
+        audit(req, 'user.privacy.anonymize', target.username,
+          '管理员注销并匿名化（保留成绩）' + (req.adminReason ? ` · 原因：${req.adminReason}` : ''));
+        return sendJson(res, 200, { ok: true, ...result });
+      } catch (err) {
+        audit(req, 'user.privacy.anonymize', target.username, err.message, false);
+        return sendJson(res, err.status || 400, { error: err.message });
+      }
+    }
 
     if (action === 'users' && method === 'GET') {
       const users = await listUsers();

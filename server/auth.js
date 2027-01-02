@@ -397,6 +397,7 @@ function publicUser(u) {
      */
     nickname: u.nickname || u.username,
     role: u.role,
+    anonymized: !!u.anonymized,
     /** 是否已开启 TOTP 双因子（仅超级管理员可用） */
     totpEnabled: !!u.totp?.enabled,
     /*
@@ -1120,6 +1121,46 @@ async function removeUserUnlocked(userId) {
   return true;
 }
 
+/**
+ * 注销并匿名化用户（保留成绩与提交记录，对接匿名账号）。
+ *
+ * 不删除用户记录：提交、考试成绩等通过 userId 关联，直接删会丢失成绩归属。
+ * 改为就地脱敏：替换为不可登录的匿名账号、移除口令/TOTP/会话/个人资料，
+ * 个人内容（草稿/笔记/收藏/对话/记忆/密钥）由隐私模块统一清理。
+ */
+async function anonymizeUserUnlocked(userId) {
+  const list = structuredClone(await loadUsers());
+  const user = list.find(u => u.id === userId);
+  if (!user) throw Object.assign(new Error('用户不存在'), { status: 404 });
+  if (isSuperRaw(user)) throw Object.assign(new Error('超级管理员不可注销'), { status: 403 });
+  if (user.role === 'admin' && list.filter(u => u.role === 'admin').length <= 1) {
+    throw Object.assign(new Error('不能注销最后一个管理员'), { status: 409 });
+  }
+  if (user.anonymized) return { user: publicUser(user), already: true };
+
+  const taken = new Set(list.map(u => String(u.username || '').toLowerCase()));
+  let anonymous = `deleted-${user.id}`;
+  while (taken.has(anonymous.toLowerCase())) anonymous += '-x';
+  const keepSignPublic = user.signKey?.public || '';
+  const now = Date.now();
+  /* 白名单重建：除保留字段外，其余 PII（邮箱、设备、偏好等）一律不保留 */
+  const cleaned = {
+    id: user.id,
+    username: anonymous,
+    nickname: '已注销用户',
+    role: 'student',
+    createdAt: user.createdAt || now,
+    anonymized: true,
+    anonymizedAt: now,
+    sessions: [],
+  };
+  if (keepSignPublic) cleaned.signKey = { public: keepSignPublic };
+  const index = list.findIndex(u => u.id === userId);
+  list[index] = cleaned;
+  await saveUsers(list);
+  return { user: publicUser(cleaned), already: false };
+}
+
 export async function countUsers() {
   return (await loadUsers()).length;
 }
@@ -1430,6 +1471,7 @@ export const resetPassword = (...args) => userWrites.run(() => resetPasswordUnlo
 export const changePassword = (...args) => userWrites.run(() => changePasswordUnlocked(...args));
 export const setRole = (...args) => userWrites.run(() => setRoleUnlocked(...args));
 export const removeUser = (...args) => userWrites.run(() => removeUserUnlocked(...args));
+export const anonymizeUser = (...args) => userWrites.run(() => anonymizeUserUnlocked(...args));
 
 /**
  * 给没有签名密钥的用户补一对。

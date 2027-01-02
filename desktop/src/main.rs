@@ -808,6 +808,109 @@ fn trust_publisher_cert(
     add_cert_store(&cert_path, "TrustedPublisher")?;
     Ok(signature_status_value())
 }
+/* ---------------- Windows 原生安全存储（DPAPI，当前用户加密） ---------------- */
+
+#[cfg(windows)]
+use windows_sys::Win32::Foundation::LocalFree;
+#[cfg(windows)]
+use windows_sys::Win32::Security::Cryptography::{
+    CryptProtectData, CryptUnprotectData, CRYPTPROTECT_UI_FORBIDDEN, CRYPT_INTEGER_BLOB,
+};
+
+#[cfg(windows)]
+fn dpapi_protect(data: &[u8]) -> Result<Vec<u8>, String> {
+    unsafe {
+        let input = CRYPT_INTEGER_BLOB { cbData: data.len() as u32, pbData: data.as_ptr() as *mut u8 };
+        let mut output = CRYPT_INTEGER_BLOB { cbData: 0, pbData: std::ptr::null_mut() };
+        let ok = CryptProtectData(
+            &input,
+            std::ptr::null(),
+            std::ptr::null(),
+            std::ptr::null(),
+            std::ptr::null(),
+            CRYPTPROTECT_UI_FORBIDDEN,
+            &mut output,
+        );
+        if ok == 0 { return Err("系统 DPAPI 加密失败".into()); }
+        let bytes = std::slice::from_raw_parts(output.pbData, output.cbData as usize).to_vec();
+        LocalFree(output.pbData as _);
+        Ok(bytes)
+    }
+}
+
+#[cfg(windows)]
+fn dpapi_unprotect(data: &[u8]) -> Result<Vec<u8>, String> {
+    unsafe {
+        let input = CRYPT_INTEGER_BLOB { cbData: data.len() as u32, pbData: data.as_ptr() as *mut u8 };
+        let mut output = CRYPT_INTEGER_BLOB { cbData: 0, pbData: std::ptr::null_mut() };
+        let mut description: *mut u16 = std::ptr::null_mut();
+        let ok = CryptUnprotectData(
+            &input,
+            &mut description,
+            std::ptr::null(),
+            std::ptr::null(),
+            std::ptr::null(),
+            CRYPTPROTECT_UI_FORBIDDEN,
+            &mut output,
+        );
+        if !description.is_null() { LocalFree(description as _); }
+        if ok == 0 { return Err("系统 DPAPI 解密失败（凭据可能属于其他用户或已损坏）".into()); }
+        let bytes = std::slice::from_raw_parts(output.pbData, output.cbData as usize).to_vec();
+        LocalFree(output.pbData as _);
+        Ok(bytes)
+    }
+}
+
+#[cfg(not(windows))]
+fn dpapi_protect(_data: &[u8]) -> Result<Vec<u8>, String> { Err("原生安全存储仅支持 Windows".into()) }
+#[cfg(not(windows))]
+fn dpapi_unprotect(_data: &[u8]) -> Result<Vec<u8>, String> { Err("原生安全存储仅支持 Windows".into()) }
+
+fn secure_store_valid_key(key: &str) -> bool {
+    !key.is_empty() && key.len() <= 64
+        && key.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_' || b == b'.')
+}
+
+fn secure_store_file(app: &tauri::AppHandle, key: &str) -> Result<PathBuf, String> {
+    if !secure_store_valid_key(key) { return Err("无效的凭据键名".into()); }
+    let dir = app.path().app_data_dir().map_err(|e| e.to_string())?.join("secure-store");
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    Ok(dir.join(format!("{key}.bin")))
+}
+
+#[tauri::command]
+fn secure_store_get(app: tauri::AppHandle, key: String) -> Result<Option<String>, String> {
+    let file = secure_store_file(&app, &key)?;
+    let raw = match std::fs::read(&file) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(format!("读取安全存储失败：{error}")),
+    };
+    let plain = dpapi_unprotect(&raw)?;
+    let text = String::from_utf8(plain).map_err(|_| "安全存储内容编码无效".to_string())?;
+    Ok(Some(text))
+}
+
+#[tauri::command]
+fn secure_store_set(app: tauri::AppHandle, key: String, value: String) -> Result<(), String> {
+    let file = secure_store_file(&app, &key)?;
+    let sealed = dpapi_protect(value.as_bytes())?;
+    let tmp = file.with_extension(format!("{}.tmp", std::process::id()));
+    std::fs::write(&tmp, &sealed).map_err(|e| format!("写入安全存储失败：{e}"))?;
+    std::fs::rename(&tmp, &file).map_err(|e| format!("保存安全存储失败：{e}"))?;
+    Ok(())
+}
+
+#[tauri::command]
+fn secure_store_delete(app: tauri::AppHandle, key: String) -> Result<(), String> {
+    let file = secure_store_file(&app, &key)?;
+    match std::fs::remove_file(&file) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(format!("删除安全存储失败：{error}")),
+    }
+}
+
 #[tauri::command]
 fn clear_webview_cache(
     app: tauri::AppHandle,
@@ -1753,6 +1856,9 @@ fn main() {
             signature_status,
             save_publisher_cert,
             trust_publisher_cert,
+            secure_store_get,
+            secure_store_set,
+            secure_store_delete,
             clear_webview_cache,
             disconnect_platform,
             focus_platform,
@@ -1775,6 +1881,32 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dpapi_roundtrip() {
+        let plain = b"code-judge-secure-store-selftest";
+        let sealed = dpapi_protect(plain).expect("DPAPI encrypt");
+        assert_ne!(&sealed[..], &plain[..], "DPAPI output must be ciphertext");
+        let opened = dpapi_unprotect(&sealed).expect("DPAPI decrypt");
+        assert_eq!(&opened[..], &plain[..]);
+        let tampered = {
+            let mut copy = sealed.clone();
+            let last = copy.len() - 1;
+            copy[last] ^= 0xff;
+            copy
+        };
+        assert!(dpapi_unprotect(&tampered).is_err(), "tampered ciphertext must be rejected");
+    }
+
+    #[test]
+    fn secure_store_key_validation() {
+        assert!(secure_store_valid_key("remember_token"));
+        assert!(secure_store_valid_key("offline-token.v1"));
+        assert!(!secure_store_valid_key(""));
+        assert!(!secure_store_valid_key("../escape"));
+        assert!(!secure_store_valid_key("a/b"));
+        assert!(!secure_store_valid_key(&"x".repeat(65)));
+    }
 
     #[test]
     #[ignore = "requires a running local HTTPS judge and multicast"]

@@ -422,6 +422,40 @@ async function pruneOld() {
   });
 }
 
+/**
+ * 导出某用户的全部 AI 会话（明文，用于个人数据导出，仅本人或管理员调用）。
+ */
+export async function exportUserChats(userId) {
+  if (!userId) return [];
+  const rows = (await readAll()).filter(row => own(row, { id: userId }));
+  return rows.map(row => chatOf(row, { role: 'admin' }));
+}
+
+/** 删除某用户的全部 AI 会话（账号注销/匿名化时调用）。 */
+export async function deleteChatsForUser(userId) {
+  if (!userId) return 0;
+  return writes.run(async () => {
+    const current = await readAll();
+    const next = current.filter(row => row.owner !== userId);
+    const removed = current.length - next.length;
+    if (removed > 0) await writeAll(next);
+    return removed;
+  });
+}
+
+/** 按留存天数清理长期未更新的非置顶会话。 */
+export async function pruneChatsOlderThan(cutoffTs) {
+  const cut = Number(cutoffTs);
+  if (!Number.isFinite(cut)) return 0;
+  return writes.run(async () => {
+    const current = await readAll();
+    const next = current.filter(row => row.pinned || (row.updatedAt || row.createdAt || 0) >= cut);
+    const removed = current.length - next.length;
+    if (removed > 0) await writeAll(next);
+    return removed;
+  });
+}
+
 /* ---------- 引用其他话题 ---------- */
 async function resolveRefs(user, rawRefs, currentChatId) {
   if (!Array.isArray(rawRefs) || !rawRefs.length) return { refsMeta: [], refsBlock: '' };

@@ -141,6 +141,19 @@ try {
     } catch { /* 忽略 */ }
   }, uiToken);
   await page.goto(BASE + '/offline.html', { waitUntil: 'networkidle0' });
+  await page.waitForFunction(() => {
+    const gate = document.getElementById('offlineGate');
+    return gate && !gate.hidden && document.getElementById('offlineGateTitle');
+  }, { timeout: 8000 });
+  await page.type('#offlinePassphrase', 'offline-sync-pass-1');
+  await page.type('#offlinePassphraseConfirm', 'offline-sync-pass-1');
+  await page.click('#offlineGateSubmit');
+  await page.waitForFunction(() => !document.getElementById('offlineMain')?.hidden, { timeout: 8000 });
+  await page.evaluate(async () => {
+    const vault = await import('/js/offline-vault.js');
+    window.__storeJson = key => { const raw = vault.readRaw(key); if (raw === null || raw === undefined || raw === '') return null; try { return JSON.parse(raw); } catch { return null; } };
+  });
+  await sleep(350);
   await page.waitForSelector('#offlineTabSync');
 
   // 在离线工作台生成本机草稿
@@ -148,7 +161,7 @@ try {
   await page.type('#offlineCode', 'print("local-first")');
   await page.type('#offlineTitle', '本机草稿甲');
   await sleep(950);
-  const localDraft = await page.evaluate(() => JSON.parse(localStorage.getItem('code-judge:offline-drafts') || 'null'));
+  const localDraft = await page.evaluate(() => window.__storeJson('code-judge:offline-drafts'));
   check('浏览器本机草稿已保存', localDraft?.drafts?.length === 1 && localDraft.drafts[0].title === '本机草稿甲', JSON.stringify(localDraft).slice(0, 160));
 
   await page.click('#offlineTabSync');
@@ -159,8 +172,8 @@ try {
     status: document.getElementById('offlineSyncStatus')?.textContent || '',
     text: document.getElementById('offlineSync').innerText,
     dotHidden: document.getElementById('offlineTabSyncDot')?.hidden,
-    meta: JSON.parse(localStorage.getItem('code-judge:offline-sync-meta') || 'null'),
-    base: JSON.parse(localStorage.getItem('code-judge:offline-sync-base') || 'null'),
+    meta: window.__storeJson('code-judge:offline-sync-meta'),
+    base: window.__storeJson('code-judge:offline-sync-base'),
   }));
   const serverAfter1 = await snapshotOf(uiToken);
   check('手动同步上传本机草稿并记录版本与指纹', afterFirstSync.status.includes('同步完成（云端版本 1）') && afterFirstSync.meta?.revision === 1
@@ -190,9 +203,9 @@ try {
   const afterMerge = await page.evaluate(() => ({
     status: document.getElementById('offlineSyncStatus')?.textContent || '',
     text: document.getElementById('offlineSync').innerText,
-    drafts: JSON.parse(localStorage.getItem('code-judge:offline-drafts') || 'null'),
-    quiz: JSON.parse(localStorage.getItem('code-judge:offline-quiz') || 'null'),
-    cards: JSON.parse(localStorage.getItem('code-judge:offline-cards') || 'null'),
+    drafts: window.__storeJson('code-judge:offline-drafts'),
+    quiz: window.__storeJson('code-judge:offline-quiz'),
+    cards: window.__storeJson('code-judge:offline-cards'),
   }));
   const serverAfter4 = await snapshotOf(uiToken);
   check('二次同步合并云端草稿、成绩、收藏与记忆卡进度', afterMerge.status.includes('接收 1 份草稿') && afterMerge.status.includes('合并 1 条成绩')
@@ -233,8 +246,8 @@ try {
   await page.waitForFunction(() => (document.getElementById('offlineSyncStatus')?.textContent || '').includes('冲突'), { timeout: 20000 });
   const afterConflict = await page.evaluate(() => ({
     status: document.getElementById('offlineSyncStatus')?.textContent || '',
-    conflicts: JSON.parse(localStorage.getItem('code-judge:offline-conflicts') || 'null'),
-    drafts: JSON.parse(localStorage.getItem('code-judge:offline-drafts') || 'null'),
+    conflicts: window.__storeJson('code-judge:offline-conflicts'),
+    drafts: window.__storeJson('code-judge:offline-drafts'),
     rows: document.querySelectorAll('#offlineSync .pwa-conflict-row').length,
     text: document.getElementById('offlineSync').innerText,
   }));
@@ -248,13 +261,13 @@ try {
   // 移除冲突记录
   await page.evaluate(() => document.querySelector('#offlineSync .pwa-conflict-row button')?.click());
   await sleep(150);
-  const afterDismiss = await page.evaluate(() => ({ rows: document.querySelectorAll('#offlineSync .pwa-conflict-row').length, conflicts: JSON.parse(localStorage.getItem('code-judge:offline-conflicts') || '[]') }));
+  const afterDismiss = await page.evaluate(() => ({ rows: document.querySelectorAll('#offlineSync .pwa-conflict-row').length, conflicts: window.__storeJson('code-judge:offline-conflicts') }));
   check('可移除冲突记录', afterDismiss.rows === 0 && afterDismiss.conflicts.length === 0, JSON.stringify(afterDismiss));
 
   /* ---------- 4. 恢复联网自动同步 ---------- */
   await page.click('#offlineSyncAuto');
   await sleep(120);
-  const autoEnabled = await page.evaluate(() => JSON.parse(localStorage.getItem('code-judge:offline-settings') || 'null')?.autoSync);
+  const autoEnabled = await page.evaluate(() => window.__storeJson('code-judge:offline-settings')?.autoSync);
   check('可在同步页开启恢复联网自动同步', autoEnabled === true);
   // 新建一份本机草稿后模拟网络恢复事件
   await page.evaluate(() => document.getElementById('offlineTabDrafts').click());
@@ -266,7 +279,7 @@ try {
   const beforeOnlineRev = (await snapshotOf(uiToken)).data.revision;
   await page.evaluate(() => window.dispatchEvent(new Event('online')));
   await page.waitForFunction(revision => {
-    const meta = JSON.parse(localStorage.getItem('code-judge:offline-sync-meta') || 'null');
+    const meta = window.__storeJson('code-judge:offline-sync-meta');
     return meta && meta.revision > revision;
   }, { timeout: 20000 }, beforeOnlineRev);
   const afterOnline = await snapshotOf(uiToken);

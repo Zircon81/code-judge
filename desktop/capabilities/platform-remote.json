@@ -14,5 +14,7 @@
   "permissions": [
     "core:window:allow-is-fullscreen",
     "core:window:allow-set-fullscreen"
+  ,
+    "secure-store"
   ]
 }

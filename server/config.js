@@ -229,6 +229,20 @@ export const BACKUP = Object.freeze({
   encryptDownload: envBool('PYEXAM_BACKUP_ENCRYPT_DOWNLOAD', true),
 });
 
+/** 数据留存与隐私：按天清理过期记录，个人数据导出与账号注销（匿名化保留成绩）。 */
+export const PRIVACY = Object.freeze({
+  /** 是否开启定时留存清理。 */
+  retentionEnabled: envBool('PYEXAM_RETENTION_ENABLED', true),
+  /** 留存清理轮询间隔（毫秒）。 */
+  retentionIntervalMs: envInt('PYEXAM_RETENTION_INTERVAL_MS', 6 * HOUR, { min: MINUTE }),
+  /** 操作审计保留天数（起点较旧的记录会被裁剪，哈希链仍可校验剩余部分）。 */
+  auditKeepDays: envInt('PYEXAM_AUDIT_KEEP_DAYS', 180, { min: 1, max: 3650 }),
+  /** 管理事件保留天数。 */
+  adminEventKeepDays: envInt('PYEXAM_ADMIN_EVENT_KEEP_DAYS', 180, { min: 1, max: 3650 }),
+  /** AI 会话保留天数（按最近更新时间，置顶会话不清理）。 */
+  aiChatKeepDays: envInt('PYEXAM_AI_CHAT_KEEP_DAYS', 90, { min: 1, max: 3650 }),
+});
+
 export const RECOVERY = Object.freeze({
   drainTimeoutMs: envInt('PYEXAM_DRAIN_TIMEOUT_MS', 15 * SECOND, { min: SECOND }),
   reloadTimeoutMs: envInt('PYEXAM_RELOAD_TIMEOUT_MS', 20 * SECOND, { min: SECOND }),

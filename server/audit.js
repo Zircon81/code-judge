@@ -173,7 +173,7 @@ export async function verifyChain() {
   /* 数组是新的在前，从末尾往前 = 从旧到新 */
   // 日志达到保留上限后，最旧条目的前驱可能已轮出。该条目自身仍须通过 HMAC 和 PoW 校验。
   const oldest = all.at(-1);
-  const rotated = all.length === KEEP && oldest.alg === CHAIN_ALG && !!oldest.prev;
+  const rotated = all.length > 0 && oldest.alg === CHAIN_ALG && !!oldest.prev;
   let prev = rotated ? oldest.prev : '';
 
   for (let i = all.length - 1; i >= 0; i--) {
@@ -269,6 +269,23 @@ export async function rechain() {
     }
     await writeAll(list);
     return count;
+  });
+}
+
+/**
+ * 按留存天数裁剪过期审计（自动留存策略调用）。
+ * 只移除数组尾部（较旧）的记录，保留记录的哈希链关系；
+ * verifyChain 会把剩余最旧一条视为轮转锚点（其前驱已按策略移除）。
+ */
+export async function pruneOlderThan(cutoffTs) {
+  const cut = Number(cutoffTs);
+  if (!Number.isFinite(cut)) return 0;
+  return gate.run(async () => {
+    const all = await readAll();
+    const kept = all.filter(e => (Number(e?.ts) || 0) >= cut);
+    const removed = all.length - kept.length;
+    if (removed > 0) await writeAll(kept);
+    return removed;
   });
 }
 

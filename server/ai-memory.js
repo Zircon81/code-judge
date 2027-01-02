@@ -281,3 +281,16 @@ export async function autoExtract(user, questionText, answer) {
     return candidates;
   } catch { return null; }
 }
+
+/** 删除某用户的全部长期记忆与偏好（账号注销时调用）。 */
+export async function deleteMemoryForUser(userId) {
+  if (!userId) return false;
+  return writes.run(async () => {
+    const data = await readAll();
+    if (!Object.hasOwn(data, userId)) return false;
+    const next = { ...data };
+    delete next[userId];
+    await writeAll(next);
+    return true;
+  });
+}

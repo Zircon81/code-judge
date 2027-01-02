@@ -48,8 +48,33 @@ try {
   page.on('console', message => { if (message.type() === 'error' && !message.text().includes('Failed to load resource')) errors.push('console:' + message.text()); });
   page.on('dialog', dialog => dialog.accept().catch(() => {}));
   await page.setViewport({ width: 1440, height: 1000 });
+  async function unlockOffline(target, { setup = false, pass = 'offline-test-pass-1' } = {}) {
+    await target.waitForFunction(() => {
+      const gate = document.getElementById('offlineGate');
+      return gate && !gate.hidden && document.getElementById('offlineGateTitle');
+    }, { timeout: 8000 });
+    const title = await target.evaluate(() => document.getElementById('offlineGateTitle')?.textContent || '');
+    if (setup) {
+      if (!title.includes('设置')) throw new Error('首次进入应显示设置离线口令：' + title);
+      await target.type('#offlinePassphrase', pass);
+      await target.type('#offlinePassphraseConfirm', pass);
+      await target.click('#offlineGateSubmit');
+    } else {
+      if (!title.includes('解锁')) throw new Error('再次进入应显示解锁离线口令：' + title);
+      await target.type('#offlinePassphrase', pass);
+      await target.click('#offlineGateSubmit');
+    }
+    await target.waitForFunction(() => !document.getElementById('offlineMain')?.hidden, { timeout: 8000 });
+    await target.evaluate(async () => {
+      const vault = await import('/js/offline-vault.js');
+      window.__storeJson = key => { const raw = vault.readRaw(key); if (raw === null || raw === undefined || raw === '') return null; try { return JSON.parse(raw); } catch { return null; } };
+      window.__storeRaw = key => vault.readRaw(key);
+    });
+  }
   await page.goto(base + '/offline.html', { waitUntil: 'networkidle0' });
-  await sleep(350);
+  await sleep(200);
+  await unlockOffline(page, { setup: true });
+  await sleep(250);
 
   /* 初始布局 */
   const initial = await page.evaluate(() => ({
@@ -76,7 +101,7 @@ try {
   check('列表标题按首行显示', typed.listTitle === 'def main():', typed.listTitle);
   await sleep(900);
   const saved = await page.evaluate(() => {
-    const raw = JSON.parse(localStorage.getItem('code-judge:offline-drafts') || 'null');
+    const raw = window.__storeJson('code-judge:offline-drafts');
     return { version: raw?.version, activeCode: raw?.drafts?.find(d => d.id === raw.activeId)?.code, meta: document.getElementById('offlineDraftMeta').textContent };
   });
   check('输入后防抖自动保存到本机', saved.version === 3 && saved.activeCode.includes('def main():') && saved.activeCode.includes('print("hi")') && saved.meta.includes('已保存'), JSON.stringify(saved));
@@ -135,6 +160,7 @@ try {
 
   /* 重载恢复 */
   await page.reload({ waitUntil: 'networkidle0' });
+  await unlockOffline(page);
   await sleep(300);
   const reloaded = await page.evaluate(() => ({ count: document.querySelectorAll('#offlineDraftList .pwa-draft-item').length, activeTitle: document.getElementById('offlineTitle').value, meta: document.getElementById('offlineDraftMeta').textContent, status: document.getElementById('offlineStatus').textContent }));
   check('刷新后草稿与当前选择保持', reloaded.count === 3 && reloaded.activeTitle === 'C 主程序' && reloaded.status.includes('已恢复本机草稿'), JSON.stringify(reloaded).slice(0, 200));
@@ -246,14 +272,14 @@ try {
   /* 成绩历史 */
   await page.evaluate(() => { const btn = [...document.querySelectorAll('.pwa-quiz-actions .pwa-btn')].find(b => b.textContent.trim() === '返回设置'); btn?.click(); });
   await page.waitForSelector('#offlineQuizStart');
-  const homeAgain = await page.evaluate(() => ({ text: document.getElementById('offlineQuiz').innerText, rows: document.querySelectorAll('.pwa-history-list li').length, stored: JSON.parse(localStorage.getItem('code-judge:offline-quiz') || 'null')?.history?.length }));
+  const homeAgain = await page.evaluate(() => ({ text: document.getElementById('offlineQuiz').innerText, rows: document.querySelectorAll('.pwa-history-list li').length, stored: window.__storeJson('code-judge:offline-quiz')?.history?.length }));
   check('成绩历史落盘并在首页展示', homeAgain.rows === 3 && homeAgain.stored === 3 && homeAgain.text.includes('最近成绩'), JSON.stringify({ rows: homeAgain.rows, stored: homeAgain.stored }));
 
   /* 自测 2.0：累计统计、错题本、收藏、答题卡、计时、会话恢复与退出 */
   const quizHome2 = await page.evaluate(() => ({
     text: document.getElementById('offlineQuiz').innerText,
     wrong: document.querySelectorAll('.pwa-wrongbook .pwa-wrong-row').length,
-    stored: JSON.parse(localStorage.getItem('code-judge:offline-quiz') || 'null'),
+    stored: window.__storeJson('code-judge:offline-quiz'),
   }));
   check('自测首页展示累计统计与错题本', quizHome2.text.includes('累计作答 17 题') && quizHome2.text.includes('正确率 94%') && quizHome2.wrong === 1
     && quizHome2.stored?.version === 2 && Object.keys(quizHome2.stored.stats?.wrongBook || {}).length === 1, JSON.stringify({ text: quizHome2.text.slice(0, 180), wrong: quizHome2.wrong }).slice(0, 240));
@@ -267,7 +293,7 @@ try {
   const q3Item = QUIZ.find(item => item.question === q3First.question);
   check('答题页展示计时器与题目', /^用时 \d{2}:\d{2}$/.test(q3First.timer || '') && !!q3Item, JSON.stringify(q3First).slice(0, 120));
   await page.click('#offlineQuizStar');
-  const starState = await page.evaluate(() => ({ pressed: document.getElementById('offlineQuizStar').getAttribute('aria-pressed'), text: document.getElementById('offlineQuizStar').textContent, favorites: JSON.parse(localStorage.getItem('code-judge:offline-quiz'))?.stats?.favorites }));
+  const starState = await page.evaluate(() => ({ pressed: document.getElementById('offlineQuizStar').getAttribute('aria-pressed'), text: document.getElementById('offlineQuizStar').textContent, favorites: window.__storeJson('code-judge:offline-quiz')?.stats?.favorites }));
   check('收藏当前题目写入收藏列表', starState.pressed === 'true' && starState.text.includes('已收藏') && (starState.favorites || []).includes(q3Item.id), JSON.stringify(starState));
   await page.evaluate(() => document.querySelector('#offlineQuiz .pwa-quiz-option[data-option="0"]').click());
   await page.evaluate(() => document.querySelector('.pwa-quiz-sheet .pwa-sheet-num[data-goto="2"]').click());
@@ -275,8 +301,9 @@ try {
   const sheetState = await page.evaluate(() => ({ current: document.querySelector('.pwa-sheet-num.is-current')?.textContent, answered: document.querySelectorAll('.pwa-sheet-num.is-answered').length }));
   check('答题卡支持跳题并标记已作答', sheetState.current === '3' && sheetState.answered === 1, JSON.stringify(sheetState));
   await page.reload({ waitUntil: 'networkidle0' });
+  await unlockOffline(page);
   await sleep(350);
-  const resumeView = await page.evaluate(() => ({ panelQuizHidden: document.getElementById('panelQuiz').hidden, resume: document.getElementById('offlineQuizResume')?.textContent || '', text: document.getElementById('offlineQuiz')?.innerText || '', session: JSON.parse(localStorage.getItem('code-judge:offline-quiz') || 'null')?.session }));
+  const resumeView = await page.evaluate(() => ({ panelQuizHidden: document.getElementById('panelQuiz').hidden, resume: document.getElementById('offlineQuizResume')?.textContent || '', text: document.getElementById('offlineQuiz')?.innerText || '', session: window.__storeJson('code-judge:offline-quiz')?.session }));
   check('刷新后首页出现继续上次练习入口', resumeView.panelQuizHidden === false && resumeView.resume === '继续答题' && resumeView.text.includes('上次练习尚未提交') && resumeView.session?.index === 2, JSON.stringify({ hidden: resumeView.panelQuizHidden, session: resumeView.session }).slice(0, 200));
   await page.click('#offlineQuizResume');
   await page.waitForFunction(() => document.querySelector('.pwa-quiz-progress')?.innerText.includes('第 3 / 6 题'));
@@ -284,7 +311,7 @@ try {
   check('恢复会话回到中断题目并继续计时', resumed.options === 4 && /^用时 \d{2}:\d{2}$/.test(resumed.timer || ''), JSON.stringify(resumed));
   await page.click('#offlineQuizExit');
   await page.waitForSelector('#offlineQuizStart');
-  const exited = await page.evaluate(() => ({ notice: document.querySelector('.pwa-notice')?.textContent || '', stored: JSON.parse(localStorage.getItem('code-judge:offline-quiz') || 'null'), resume: !!document.getElementById('offlineQuizResume'), fav: !!document.getElementById('offlineQuizFavorites') }));
+  const exited = await page.evaluate(() => ({ notice: document.querySelector('.pwa-notice')?.textContent || '', stored: window.__storeJson('code-judge:offline-quiz'), resume: !!document.getElementById('offlineQuizResume'), fav: !!document.getElementById('offlineQuizFavorites') }));
   check('退出练习清除未完成会话并保留收藏', exited.notice.includes('已退出未完成的练习') && exited.stored?.session === null && exited.resume === false && exited.fav === true, JSON.stringify({ notice: exited.notice, session: exited.stored?.session, fav: exited.fav }));
 
   await page.click('#offlineQuizFavorites');
@@ -307,7 +334,7 @@ try {
     btn?.click();
   });
   await sleep(120);
-  const wrongAfter = await page.evaluate(() => ({ details: !!document.querySelector('.pwa-wrongbook'), quick: !!document.getElementById('offlineQuizWrong'), stored: Object.keys(JSON.parse(localStorage.getItem('code-judge:offline-quiz') || 'null')?.stats?.wrongBook || {}).length }));
+  const wrongAfter = await page.evaluate(() => ({ details: !!document.querySelector('.pwa-wrongbook'), quick: !!document.getElementById('offlineQuizWrong'), stored: Object.keys(window.__storeJson('code-judge:offline-quiz')?.stats?.wrongBook || {}).length }));
   check('移出错题本后同步更新界面与存储', wrongAfter.details === false && wrongAfter.quick === false && wrongAfter.stored === 0, JSON.stringify(wrongAfter));
 
   /* 记忆卡：分组、复习、评分、键盘、进度与历史 */
@@ -332,7 +359,7 @@ try {
   check('显示答案后展示解析与三档评分', cardBack.back.includes('答案') && cardBack.ratings === 3, JSON.stringify(cardBack).slice(0, 200));
   await page.click('#offlineCards [data-rating="again"]');
   await page.waitForFunction(() => document.querySelector('#offlineCards .pwa-quiz-progress')?.innerText.includes('第 2 / 8 张'));
-  const afterAgain = await page.evaluate(() => JSON.parse(localStorage.getItem('code-judge:offline-cards') || 'null'));
+  const afterAgain = await page.evaluate(() => window.__storeJson('code-judge:offline-cards'));
   check('评分「不熟」写入进度并按 10 分钟间隔安排', Object.keys(afterAgain?.progress || {}).length === 1
     && Object.values(afterAgain.progress)[0].box === 1 && Object.values(afterAgain.progress)[0].lastResult === 'again', JSON.stringify(afterAgain).slice(0, 200));
   for (let index = 1; index < 8; index += 1) {
@@ -342,7 +369,7 @@ try {
     await sleep(40);
   }
   await page.waitForSelector('#offlineCardsStart');
-  const cardsDone = await page.evaluate(() => ({ text: document.getElementById('offlineCards').innerText, cards: JSON.parse(localStorage.getItem('code-judge:offline-cards') || 'null'), startDisabled: document.getElementById('offlineCardsStart')?.disabled }));
+  const cardsDone = await page.evaluate(() => ({ text: document.getElementById('offlineCards').innerText, cards: window.__storeJson('code-judge:offline-cards'), startDisabled: document.getElementById('offlineCardsStart')?.disabled }));
   check('完成一轮复习记录历史并更新掌握/到期状态', cardsDone.text.includes('本轮复习完成') && cardsDone.text.includes('最近复习记录')
     && cardsDone.startDisabled === true && cardsDone.cards?.history?.length === 1 && Object.keys(cardsDone.cards.progress).length === 8, JSON.stringify({ disabled: cardsDone.startDisabled }).slice(0, 120));
   await page.evaluate(() => document.querySelector('#offlineCards [data-deck="c-pointer"]').click());
@@ -353,7 +380,7 @@ try {
   await page.waitForSelector('#offlineCards [data-rating="again"]');
   await page.keyboard.press('1');
   await page.waitForFunction(() => document.querySelector('#offlineCards .pwa-quiz-progress')?.innerText.includes('第 2 / 8 张'));
-  const cardsKeyboard = await page.evaluate(() => ({ count: Object.keys(JSON.parse(localStorage.getItem('code-judge:offline-cards') || 'null')?.progress || {}).length, backHidden: !document.getElementById('offlineCardBack') }));
+  const cardsKeyboard = await page.evaluate(() => ({ count: Object.keys(window.__storeJson('code-judge:offline-cards')?.progress || {}).length, backHidden: !document.getElementById('offlineCardBack') }));
   check('记忆卡支持空格显示答案与数字键评分', cardsKeyboard.count === 9 && cardsKeyboard.backHidden, JSON.stringify(cardsKeyboard));
   await page.evaluate(() => { const btn = [...document.querySelectorAll('#offlineCards button')].find(item => item.textContent.trim() === '退出复习'); btn?.click(); });
   await page.waitForSelector('#offlineCardsStart');
@@ -371,7 +398,7 @@ try {
   check('未登录时同步页给出登录提示并展示本机数据统计', syncInit.text.includes('未登录') && syncInit.text.includes('本机数据') && syncInit.text.includes('导出本机备份') && syncInit.dotHidden === false, JSON.stringify({ dot: syncInit.dotHidden, text: syncInit.text.slice(0, 120) }).slice(0, 220));
   await page.select('#offlineSyncPolicy', 'local');
   await sleep(100);
-  const settings1 = await page.evaluate(() => ({ settings: JSON.parse(localStorage.getItem('code-judge:offline-settings') || 'null'), text: document.getElementById('offlineSyncStatus')?.textContent || '' }));
+  const settings1 = await page.evaluate(() => ({ settings: window.__storeJson('code-judge:offline-settings'), text: document.getElementById('offlineSyncStatus')?.textContent || '' }));
   check('冲突策略选择持久化到本机设置', settings1.settings?.conflictPolicy === 'local' && settings1.text.includes('以本地为准'), JSON.stringify(settings1));
   await page.click('#offlineSyncNow');
   await sleep(150);
@@ -397,7 +424,7 @@ try {
   const importSyncHandle = await page.$('#offlineSyncImportFile');
   await importSyncHandle.uploadFile(path.join(downloadDir, backupName));
   await page.waitForFunction(() => (document.getElementById('offlineSyncStatus')?.textContent || '').includes('已导入备份'), { timeout: 10000 });
-  const importedSync = await page.evaluate(() => ({ status: document.getElementById('offlineSyncStatus')?.textContent || '', drafts: JSON.parse(localStorage.getItem('code-judge:offline-drafts') || 'null')?.drafts?.length }));
+  const importedSync = await page.evaluate(() => ({ status: document.getElementById('offlineSyncStatus')?.textContent || '', drafts: window.__storeJson('code-judge:offline-drafts')?.drafts?.length }));
   check('导入备份文件合并本机数据并提示', importedSync.status.includes('已导入备份') && importedSync.drafts >= 3, JSON.stringify(importedSync).slice(0, 200));
 
   /* 键盘切换页签 */
@@ -446,8 +473,9 @@ try {
     localStorage.setItem('code-judge:offline-draft', JSON.stringify({ code: 'legacy code', language: 'c', savedAt: Date.now() }));
   });
   await page2.goto(base + '/offline.html', { waitUntil: 'networkidle0' });
+  await unlockOffline(page2);
   await sleep(300);
-  const migrated = await page2.evaluate(() => ({ code: document.getElementById('offlineCode').value, lang: document.getElementById('offlineLanguage').value, legacy: localStorage.getItem('code-judge:offline-draft'), store: JSON.parse(localStorage.getItem('code-judge:offline-drafts') || 'null')?.version, status: document.getElementById('offlineStatus').textContent }));
+  const migrated = await page2.evaluate(() => ({ code: document.getElementById('offlineCode').value, lang: document.getElementById('offlineLanguage').value, legacy: localStorage.getItem('code-judge:offline-draft'), store: window.__storeJson('code-judge:offline-drafts')?.version, status: document.getElementById('offlineStatus').textContent }));
   check('旧版单草稿自动迁移为新仓库', migrated.code === 'legacy code' && migrated.lang === 'c' && migrated.legacy === null && migrated.store === 3 && migrated.status.includes('已恢复本机草稿'), JSON.stringify(migrated));
 
   const failed = results.filter(item => !item.ok);

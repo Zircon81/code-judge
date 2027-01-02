@@ -374,7 +374,7 @@ stop.bat --all               停止所有匹配实例（需确认）
 | 记忆卡 | 知识卡片分组、间隔复习、三档评分与浏览搜索 |
 | 同步 | 本地数据统计、账号云同步、三方合并、冲突策略与备份导入导出 |
 
-离线云同步通过 `GET / POST /api/offline-sync` 完成，服务端按用户加密保存快照并限制体积；离线页面缓存与版本由 Service Worker 管理。
+离线数据使用「离线口令」加密：首次进入需设置至少 8 位口令（PBKDF2-SHA256，310000 次迭代 + AES-256-GCM），之后每次打开离线工作台都需输入口令解锁；草稿、自测成绩、记忆卡、同步基线与冲突记录在 localStorage 中只保存密文（`cjenc1:` 前缀），旧版明文数据在首次解锁时自动迁移加密。口令只保存在内存中、不上传服务器，忘记口令只能清空本机离线数据后重设。离线云同步通过 `GET / POST / api/offline-sync` 完成，服务端按用户加密保存快照并限制体积；离线页面缓存与版本由 Service Worker 管理。
 
 ### 4.8 多端客户端
 
@@ -483,6 +483,8 @@ stop.bat --all               停止所有匹配实例（需确认）
 | `PYEXAM_BACKUP_ENCRYPT` / `PYEXAM_BACKUP_ENCRYPT_DOWNLOAD` | `1` / `1` | 自动备份整包加密落盘（AES-256-GCM，vault 派生密钥）与后台导出默认加密（`?encrypted=0` 显式关闭） |
 | `PYEXAM_WS_ALLOW_QUERY_TOKEN` | `0` | 是否允许 WebSocket 用 `?token=` 查询参数鉴权（默认关闭，前端使用 `Sec-WebSocket-Protocol` 子协议） |
 | `PYEXAM_CERT_PASSPHRASE` | `pyexam-local` | 本地 CA / 服务器 PFX 保护口令（新部署建议覆盖；修改后旧证书需重新生成） |
+| `PYEXAM_RETENTION_ENABLED` / `PYEXAM_RETENTION_INTERVAL_MS` | `1` / `21600000` | 数据留存清理开关与轮询间隔（毫秒） |
+| `PYEXAM_AUDIT_KEEP_DAYS` / `PYEXAM_ADMIN_EVENT_KEEP_DAYS` / `PYEXAM_AI_CHAT_KEEP_DAYS` | `180` / `180` / `90` | 审计、管理事件与 AI 会话的留存天数（置顶会话不清理；超期记录自动裁剪） |
 | `PYEXAM_NICKNAME_COOLDOWN_MS` | `2592000000` | 昵称修改冷却时间（毫秒） |
 | `SECURITY_GEO_LOOKUP` | 未设置 | 设为 `0` 关闭在线 IP 地理查询；测试模式下设为 `1` 才启用 |
 
@@ -583,6 +585,8 @@ stop.bat --all               停止所有匹配实例（需确认）
 | POST | `/api/auth/register`、`/api/auth/login`、`/api/auth/logout` | 注册、登录（支持安全验证挑战与记住我）、退出 |
 | GET | `/api/auth/me`、`/api/auth/sessions` | 当前用户信息、在线设备列表 |
 | POST | `/api/auth/password`、`/api/auth/nickname`、`/api/auth/sessions/:id` | 修改口令、修改昵称、下线指定设备 |
+| GET | `/api/privacy/export` | 导出本人个人数据（资料、提交、草稿、笔记、收藏、AI 对话与设置） |
+| POST | `/api/privacy/delete` | 注销本人账号（当前密码 + `DELETE` 确认词；匿名化保留成绩，清除个人内容） |
 | POST | `/api/security/telemetry` | 登录后环境遥测上报 |
 | GET / POST | `/api/crypto/pubkey`、`/api/crypto/handshake`、`/api/crypto/bye` | 信封加密公钥、会话握手与释放 |
 
@@ -632,7 +636,7 @@ stop.bat --all               停止所有匹配实例（需确认）
 | GET / POST / PATCH / DELETE | `/api/admin/exams/*`、`/api/exam/list`、`/api/exam/end` | 考试记录、详情、修改、删除、收卷、成绩、重判、查重、投屏与地理地图 |
 | GET / POST | `/api/admin/proctor-review` | 异常线索队列与复核结论 |
 | GET / POST / DELETE | `/api/admin/assignments/*`、`/api/admin/classes/*` | 作业、班级与成员 |
-| GET / POST / DELETE | `/api/admin/users/*` | 用户列表、分页检索、角色、批量操作、重置密码与删除 |
+| GET / POST / DELETE | `/api/admin/users/*` | 用户列表、分页检索、角色、批量操作、重置密码与删除；`GET .../:id/export` 代导出个人数据、`POST .../:id/anonymize` 代注销（需危险操作二次确认） |
 | GET / POST | `/api/admin/security`、`/api/admin/security/lookup` | 安全快照、处置与 IP 情报查询 |
 | GET | `/api/admin/audit`、`/api/admin/audit/verify`、`/api/admin/audit/export` | 审计查询、哈希链校验与导出 |
 | GET / POST | `/api/admin/backups/*`、`/api/admin/backup`、`/api/admin/restore/*` | 自动备份、手动备份、校验与恢复 |
@@ -691,6 +695,8 @@ stop.bat --all               停止所有匹配实例（需确认）
 - **历史明文自动迁移**：启动时（也可手动执行 `node tools/migrate-plaintext.js`）自动扫描旧版明文数据并原地加密——提交（含 SQLite，迁移后 `secure_delete` + WAL checkpoint + `VACUUM` 清理残留页）、归档提交、草稿、考试/作业作答、笔记、审计详情/IP、管理事件、安全状态、旧版自动备份、地图 Key 与 RSA 私钥；迁移幂等且只在确实存在明文时写入。
 - **完整性清单**：`data/manifest.json` 记录受保护文件（`questions.json`、`solutions.json`）的 SHA-256 与 HMAC 签名，服务端定期或按需校验，后台可重签（需二次确认）；有密钥时缺失签名同样判定为无效。
 - **提交签名**：判题记录使用 ECDSA P-256 签名，支持结果核验与防篡改。
+- **桌面端原生安全存储**：Windows 桌面端勾选「记住我」后的长期令牌由系统 DPAPI（用户级加密）托管在应用数据目录 `secure-store/`，明文不写入 localStorage；旧版明文令牌启动时自动迁移并清除。非 Windows / 浏览器环境保持原有存储策略。
+- **数据留存与隐私**：审计（180 天）、管理事件（180 天）、AI 会话（90 天，置顶不清理）按天自动清理（`PYEXAM_*_KEEP_DAYS` 可调，`startRetentionLoop` 定时执行）；用户可在账号详情导出个人数据（JSON）或注销账号——注销采用匿名化保留成绩：原账号转为不可登录的匿名用户，提交与考试成绩保留归属，个人资料、草稿、笔记、收藏、AI 对话/记忆/个人密钥、通知偏好、界面设置与班级成员关系被清除；管理员可通过 `GET /api/admin/users/:id/export` 与 `POST /api/admin/users/:id/anonymize`（需 `ANONYMIZE` 确认词、原因与管理员密码）代为操作。
 - **健康检查最小化**：`GET /api/health` 公开面仅返回可用性、前端限制与隔离方式标签；版本号、解释器路径、题量等环境指纹仅对已登录管理员返回。
 - **敏感信息脱敏**：服务端错误日志与审计详情在落盘前对 Bearer 令牌、PEM 私钥、query 中的 `token`/`password`/`secret`/`wrapped` 等敏感字段打码。
 - **位置数据**：地理监测仅使用来源 IP 与考生在考试期间经浏览器定位主动上报的设备坐标；设备定位仅在考试期间采集并随心跳上报，服务端仅在内存保留最近判定状态，不保存精确坐标历史，审计、管理事件与备份不包含原始坐标。
@@ -765,16 +771,16 @@ stop.bat --all               停止所有匹配实例（需确认）
 
 ### 9.1 测试分级
 
-`tools/` 下共 277 个 `check-*.js`，覆盖服务端模块、接口契约、无头浏览器界面、环境与诊断。按改动影响面分为四级，登记表位于 `tools/test-tiers.mjs`：
+`tools/` 下共 279 个 `check-*.js`，覆盖服务端模块、接口契约、无头浏览器界面、环境与诊断。按改动影响面分为四级，登记表位于 `tools/test-tiers.mjs`：
 
 | 级别 | 数量 | 说明 |
 |:--|:--|:--|
-| core | 103 | 服务端模块、路由契约、数据一致性、权限与安全、题库与判题、AI 与离线 |
+| core | 104 | 服务端模块、路由契约、数据一致性、权限与安全、题库与判题、AI 与离线 |
 | ui | 143 | 无头浏览器端到端交互与回归（学生端、管理后台、客户端页面） |
-| env | 17 | 环境、依赖、容器、证书、跨平台执行与客户端构建产物检查 |
+| env | 18 | 环境、依赖、容器、证书、跨平台执行与客户端构建产物检查 |
 | diag | 14 | 诊断与辅助检查脚本 |
 
-四个级别条目合计 277 个。默认执行 core、ui、env 三级，共 263 个用例。每个脚本自带隔离数据目录或独立服务实例，互不干扰。
+四个级别条目合计 279 个。默认执行 core、ui、env 三级，共 265 个用例。每个脚本自带隔离数据目录或独立服务实例，互不干扰。
 
 ### 9.2 运行测试
 

@@ -102,3 +102,19 @@ export async function workspace(user,body){const s=await state(),action=body.act
  if(action==='schedule'){if(user.role!=='admin')fail('仅管理员可设置',403);if(body.enabled===true){const models=modelChoices(user,body.models);const interval=Number(body.interval);if(![24,168].includes(interval))fail('请选择每日或每周');s.schedule[user.id]={enabled:true,models,interval,limit:Math.max(1,Math.min(29,Number(body.limit)||5)),nextAt:Date.now()+interval*3600000};}else delete s.schedule[user.id];await save();return {schedule:s.schedule[user.id]||null};}
  const job=s.jobs.find(j=>j.id===body.id&&j.owner===user.id);if(!job)fail('任务不存在',404);if(action==='get')return {job:view(job,true)};if(action==='pause'){if(!active.has(job.id)||!['queued','running'].includes(job.status))fail('任务当前不可暂停');job.status='paused';await save();return {job:view(job)};}if(action==='resume'){if(!active.has(job.id)||job.status!=='paused')fail('任务当前不可继续');job.status='running';await save();return {job:view(job)};}if(action==='cancel'){active.get(job.id)?.abort();if(active.has(job.id)){job.status='cancelling';await save();}return {job:view(job)};}if(action==='retry'){if(active.has(job.id))fail('任务仍在运行');return {job:await launch(user,read(job.payload))};}if(action==='remove'){if(active.has(job.id))fail('请先取消正在运行的任务');s.jobs.splice(s.jobs.indexOf(job),1);await save();return {ok:true};}fail('未知操作');}
 export async function tickWorkspace(){const s=await state();for(const [id,config] of Object.entries(s.schedule)){if(!config.enabled||config.nextAt>Date.now())continue;const {findUserById}=await import('./auth.js');const user=await findUserById(id);if(!user||user.role!=='admin'){delete s.schedule[id];await save();continue;}config.nextAt=Date.now()+config.interval*3600000;await save();try{await launch(user,{kind:'benchmark',models:config.models,limit:config.limit});}catch(error){console.warn('[AI scheduled benchmark]',error.message);}}}
+
+/** 删除某用户在 AI 工作台的任务与旧版记忆（账号注销时调用）。 */
+export async function deleteWorkspaceForUser(userId) {
+  if (!userId) return false;
+  return writes.run(async () => {
+    const s = await state();
+    const beforeJobs = s.jobs.length;
+    s.jobs = s.jobs.filter(job => job.owner !== userId);
+    const hadMemory = Object.hasOwn(s.memory || {}, userId);
+    if (s.memory) delete s.memory[userId];
+    const hadSchedule = Object.hasOwn(s.schedule || {}, userId);
+    if (s.schedule) delete s.schedule[userId];
+    if (beforeJobs !== s.jobs.length || hadMemory || hadSchedule) await save();
+    return { jobs: beforeJobs - s.jobs.length, memory: hadMemory, schedule: hadSchedule };
+  });
+}

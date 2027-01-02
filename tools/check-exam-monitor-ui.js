@@ -277,7 +277,7 @@ try {
   const rtResult = await rtPage.evaluate(async () => {
     const instances = [];
     class FakeWS {
-      constructor(url) { this.url = url; this.listeners = {}; this.readyState = 1; instances.push(this); }
+      constructor(url, protocols) { this.url = url; this.protocols = protocols || []; this.listeners = {}; this.readyState = 1; instances.push(this); }
       addEventListener(type, fn) { (this.listeners[type] ||= []).push(fn); }
       emit(type, event) { for (const fn of this.listeners[type] || []) fn(event); }
       close() { this.readyState = 3; this.closed = true; }
@@ -298,16 +298,17 @@ try {
     realtime.startRealtime('token-c');
     await new Promise(r => setTimeout(r, 120));
     const lastUrl = instances[instances.length - 1]?.url || '';
+    const lastProtocols = instances[instances.length - 1]?.protocols || [];
     const total = instances.length;
     realtime.stopRealtime();
-    return { first, second, afterLateClose, total, lastUrl, closedB: !!b.closed };
+    return { first, second, afterLateClose, total, lastUrl, lastProtocols, closedB: !!b.closed };
   });
   await rtPage.close();
   assert.equal(rtResult.first, 1, '首次连接应建立一个 WebSocket');
   assert.equal(rtResult.second, 2, '重新登录应建立新连接');
   assert.equal(rtResult.afterLateClose, 2, '旧连接的 close 晚到不应触发幽灵重连：' + JSON.stringify(rtResult));
   assert.ok(rtResult.closedB, '切换令牌前应关闭旧连接');
-  assert.ok(rtResult.lastUrl.includes('token=token-c'), '换令牌应重连到新令牌：' + JSON.stringify(rtResult));
+  assert.ok(rtResult.lastProtocols.includes('auth.token-c') && !rtResult.lastUrl.includes('token='), '换令牌应通过子协议重连到新令牌：' + JSON.stringify(rtResult));
 
   // 窄屏适配
   await adm.setViewport({ width: 390, height: 900 });

@@ -1274,6 +1274,43 @@ function bindAuth() {
     e.preventDefault();
     submitAuth(authMode);
   });
+  const exportBtn = $('acctExport');
+  if (exportBtn) exportBtn.addEventListener('click', async () => {
+    exportBtn.disabled = true;
+    try {
+      const data = await api.privacyExport();
+      const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `code-judge-privacy-${new Date().toISOString().slice(0, 10)}.json`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 2000);
+      if ($('acctNote')) $('acctNote').textContent = '个人数据已导出为 JSON 文件。';
+    } catch (err) {
+      if ($('acctNote')) $('acctNote').textContent = '导出失败：' + (err?.message || '未知错误');
+    } finally { exportBtn.disabled = false; }
+  });
+  const deleteBtn = $('acctDelete');
+  if (deleteBtn) deleteBtn.addEventListener('click', async () => {
+    if (!window.confirm('确定注销当前账号？\n注销后账号将被匿名化，成绩与提交记录保留，个人资料、草稿、笔记、收藏与 AI 对话将被清除，且无法恢复。')) return;
+    const password = window.prompt('请输入当前账号密码以确认注销：');
+    if (!password) return;
+    const confirm = window.prompt('请输入 DELETE 以最终确认注销：');
+    if (!confirm) return;
+    deleteBtn.disabled = true;
+    try {
+      await api.privacyDelete(password, confirm.trim().toUpperCase());
+      try { api.clearAuth?.(); } catch { /* 忽略 */ }
+      window.alert('账号已注销并匿名化，即将退出登录。');
+      location.reload();
+    } catch (err) {
+      window.alert('注销失败：' + (err?.message || '未知错误'));
+      deleteBtn.disabled = false;
+    }
+  });
   $('logoutBtn').addEventListener('click', async () => {
     /* 先断开实时连接：它带着 token，登出后不该继续挂着 */
         stopRealtime();
@@ -6759,7 +6796,8 @@ startExamPolling();
 
 // 先拉语言列表再启动：编辑器栏的默认语言、判题时带哪个 language 都取决于它。
 // 拿不到时 initLanguages 内部会静默退回「只有 Python」，不影响登录与判题。
-initLanguages().finally(() => boot());
+/* 桌面端先从系统安全存储恢复长期登录令牌，再校验登录态与加载题库 */
+api.initSecureStore().catch(() => {}).finally(() => initLanguages().finally(() => boot()));
 
 /* ---------------- 会话中途失效 / 多标签页退出同步 ---------------- */
 

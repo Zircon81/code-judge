@@ -1,0 +1,4 @@
+[[permission]]
+identifier = "secure-store"
+description = "允许读写由 Windows DPAPI 加密的设备登录凭据"
+commands.allow = ["secure_store_get", "secure_store_set", "secure_store_delete"]

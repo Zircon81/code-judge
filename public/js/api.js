@@ -16,6 +16,8 @@ import {
  * 表现是登录接口返回 200，但紧接着 /api/auth/me 就是 401，界面反复退回登录页。
  * 令牌放 sessionStorage、走 Authorization 头，不受这条限制。
  */
+import { hasNativeSecureStore, secureGet, secureSet, secureDelete } from './secure-store.js';
+
 const TOKEN_KEY = 'pyexam_token';
 const REMEMBER_KEY = 'pyexam_remember';
 const REMEMBER_PREF = 'pyexam:remember';
@@ -27,10 +29,45 @@ const LAST_USER = 'pyexam:last-user';
  * 新开标签页/重新打开浏览器/重启客户端时自动恢复登录，无需再次输入账号密码。
  * 注意：平台只持久化会话令牌与用户名，不在任何地方保存明文密码。
  */
+/* Windows 桌面端「记住我」令牌由系统 DPAPI 原生安全存储托管（明文不落 localStorage）。 */
+const SECURE_TOKEN_KEY = 'remember_token';
+let nativeRemembered = '';
+let nativeHydrated = false;
+
+/**
+ * 启动时初始化桌面安全存储：读取 DPAPI 托管的长期令牌；若发现旧版明文
+ * localStorage 令牌则迁移进安全存储并删除明文。非桌面环境为空操作。
+ */
+export async function initSecureStore() {
+  if (!hasNativeSecureStore()) { nativeHydrated = true; return false; }
+  try {
+    const stored = await secureGet(SECURE_TOKEN_KEY);
+    let legacy = '';
+    try { legacy = localStorage.getItem(REMEMBER_KEY) || ''; } catch { legacy = ''; }
+    if (stored) nativeRemembered = stored;
+    else if (legacy) {
+      nativeRemembered = legacy;
+      await secureSet(SECURE_TOKEN_KEY, legacy);
+    }
+    if (legacy) {
+      try { localStorage.removeItem(REMEMBER_KEY); } catch { /* 忽略 */ }
+    }
+    nativeHydrated = true;
+    return !!nativeRemembered;
+  } catch { nativeHydrated = true; return false; }
+}
+
 export function getToken() {
   try {
     const live = sessionStorage.getItem(TOKEN_KEY) || '';
     if (live) return live;
+    if (hasNativeSecureStore()) {
+      if (nativeRemembered) {
+        try { sessionStorage.setItem(TOKEN_KEY, nativeRemembered); } catch { /* 忽略 */ }
+        return nativeRemembered;
+      }
+      return '';
+    }
     const saved = localStorage.getItem(REMEMBER_KEY) || '';
     if (saved) sessionStorage.setItem(TOKEN_KEY, saved);
     return saved;
@@ -42,6 +79,17 @@ function setToken(token, remember = false) {
     if (token) sessionStorage.setItem(TOKEN_KEY, token);
     else sessionStorage.removeItem(TOKEN_KEY);
   } catch { /* 隐私模式忽略 */ }
+  if (hasNativeSecureStore()) {
+    try { localStorage.removeItem(REMEMBER_KEY); } catch { /* 忽略旧明文 */ }
+    if (token && remember) {
+      nativeRemembered = token;
+      void secureSet(SECURE_TOKEN_KEY, token);
+    } else {
+      nativeRemembered = '';
+      void secureDelete(SECURE_TOKEN_KEY);
+    }
+    return;
+  }
   try {
     if (token && remember) localStorage.setItem(REMEMBER_KEY, token);
     else localStorage.removeItem(REMEMBER_KEY);
@@ -74,10 +122,15 @@ export function rememberUsername(username) {
 export function clearAuth() {
   try { sessionStorage.removeItem(TOKEN_KEY); } catch { /* 忽略 */ }
   try { localStorage.removeItem(REMEMBER_KEY); } catch { /* 忽略 */ }
+  if (hasNativeSecureStore()) {
+    nativeRemembered = '';
+    void secureDelete(SECURE_TOKEN_KEY);
+  }
 }
 
 /** 当前是否持有「记住我」持久令牌（启动页显示自动登录提示用）。 */
 export function hasRememberedToken() {
+  if (hasNativeSecureStore()) return !!nativeRemembered;
   try { return !!localStorage.getItem(REMEMBER_KEY); } catch { return false; }
 }
 
@@ -1721,3 +1774,11 @@ export const adminJudgeLab=body=>request('/admin/judge-lab',{method:'POST',body}
 export const aiWorkspace=body=>request('/ai-workspace',{method:'POST',body,timeoutMs:30000});
 export const aiMemory=body=>request('/ai-memory',body?{method:'POST',body,timeoutMs:120000}:undefined);
 export const aiLanding=body=>request('/ai-landing',{method:'POST',body,timeoutMs:180000});
+
+/* ---------------- 隐私：个人数据导出与账号注销 ---------------- */
+export async function privacyExport() {
+  return request('/privacy/export', { timeoutMs: 60000 });
+}
+export async function privacyDelete(password, confirm) {
+  return request('/privacy/delete', { method: 'POST', body: { password, confirm }, timeoutMs: 60000 });
+}

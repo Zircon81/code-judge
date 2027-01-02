@@ -1,5 +1,5 @@
-const CACHE = 'code-judge-pwa-v9';
-const SHELL = ['/offline.html', '/css/pwa.css', '/css/a11y.css', '/js/a11y.js', '/js/offline-workspace.js', '/js/offline-study.js', '/js/offline-data.js', '/js/offline-store.js', '/js/offline-cards.js', '/js/offline-sync.js', '/js/pwa-network.js', '/favicon.svg', '/icons/icon-192.png', '/icons/icon-512.png'];
+const CACHE = 'code-judge-pwa-v10';
+const SHELL = ['/offline.html', '/css/pwa.css', '/css/a11y.css', '/js/a11y.js', '/js/offline-boot.js', '/js/offline-vault.js', '/js/offline-workspace.js', '/js/offline-study.js', '/js/offline-data.js', '/js/offline-store.js', '/js/offline-cards.js', '/js/offline-sync.js', '/js/pwa-network.js', '/favicon.svg', '/icons/icon-192.png', '/icons/icon-512.png'];
 async function cacheIdentity(cache,response){
   try{const prior=await cache.match('/api/pwa-network');const info=await response.clone().json();const saved=await prior?.json();if(/^[a-f0-9]{24}$/.test(info.id||'')&&(!saved||saved.id===info.id))await cache.put('/api/pwa-network',response.clone());}catch{/* Invalid identity is not cached. */}
 }

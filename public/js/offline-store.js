@@ -36,27 +36,43 @@ const clampText = (value, max) => String(value ?? '').slice(0, max);
 const finiteNumber = (value, fallback = 0) => (Number.isFinite(Number(value)) ? Number(value) : fallback);
 
 /* ================= 存储包装 ================= */
+import { isProtectedKey, readRaw, writeRaw, removeRaw } from './offline-vault.js';
+
 function storage() {
   try { return typeof localStorage !== 'undefined' ? localStorage : null; } catch { return null; }
 }
-export function readJson(key, fallback = null) {
+/** 读取存储原文：受保护键来自已解锁的内存明文，其余走 localStorage。 */
+export function readStorage(key) {
+  if (isProtectedKey(key)) return readRaw(key);
   const store = storage();
-  if (!store) return fallback;
+  if (!store) return null;
+  try { return store.getItem(key); } catch { return null; }
+}
+/** 写入存储原文：受保护键加密落盘（异步），其余直接写 localStorage。 */
+export function writeStorage(key, value) {
+  if (isProtectedKey(key)) return writeRaw(key, value);
+  const store = storage();
+  if (!store) return false;
+  try { store.setItem(key, String(value)); return true; } catch { return false; }
+}
+export function removeStorage(key) {
+  if (isProtectedKey(key)) return removeRaw(key);
+  const store = storage();
+  if (!store) return false;
+  try { store.removeItem(key); return true; } catch { return false; }
+}
+export function readJson(key, fallback = null) {
   try {
-    const raw = store.getItem(key);
+    const raw = readStorage(key);
     if (raw === null || raw === undefined || raw === '') return fallback;
     return JSON.parse(raw);
   } catch { return fallback; }
 }
 export function writeJson(key, value) {
-  const store = storage();
-  if (!store) return false;
-  try { store.setItem(key, JSON.stringify(value)); return true; } catch { return false; }
+  try { return writeStorage(key, JSON.stringify(value)); } catch { return false; }
 }
 export function removeKey(key) {
-  const store = storage();
-  if (!store) return false;
-  try { store.removeItem(key); return true; } catch { return false; }
+  return removeStorage(key);
 }
 export function ensureDeviceId() {
   let id = '';

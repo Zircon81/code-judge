@@ -52,6 +52,7 @@ function clearPasswordFails(userId) {
 export const DANGER_POLICIES = Object.freeze({
   'users.delete': Object.freeze({ label: '删除用户', word: 'DELETE', reason: true, password: true }),
   'users.bulk-delete': Object.freeze({ label: '批量删除用户', word: 'DELETE', reason: true, password: true }),
+  'users.anonymize': Object.freeze({ label: '注销并匿名化用户', word: 'ANONYMIZE', reason: true, password: true }),
   'users.role': Object.freeze({ label: '修改用户角色', word: 'ROLE', reason: true, password: true }),
   'users.password': Object.freeze({ label: '重置用户密码', word: 'RESET', reason: false, password: true }),
   'security.policy': Object.freeze({ label: '修改安全策略', word: 'POLICY', reason: true, password: true }),

@@ -295,10 +295,20 @@ check('页签具备无障碍角色与关联（5 个）', /role="tablist"/.test(h
 check('页签按钮初始状态仅草稿选中', /data-offline-tab="drafts"[^>]*aria-selected="true"/.test(html)
   && !/data-offline-tab="reference"[^>]*aria-selected="true"/.test(html)
   && !/data-offline-tab="cards"[^>]*aria-selected="true"/.test(html));
-check('离线页加载样式、清单与四个工作台模块', html.includes('href="/css/pwa.css"')
+check('离线页加载样式、清单与口令门禁启动脚本', html.includes('href="/css/pwa.css"')
   && html.includes('href="/manifest.webmanifest"') && html.includes('href="/favicon.svg"')
-  && ['offline-workspace.js', 'offline-study.js', 'offline-cards.js', 'offline-sync.js']
-    .every(file => html.includes(`src="/js/${file}"`)));
+  && html.includes('src="/js/offline-boot.js"') && html.includes('id="offlineGate"')
+  && html.includes('id="offlinePassphrase"') && html.includes('aria-modal="true"'));
+const boot = read('public/js/offline-boot.js');
+const vault = read('public/js/offline-vault.js');
+for (const file of ['offline-workspace.js', 'offline-study.js', 'offline-cards.js', 'offline-sync.js']) {
+  check(`启动脚本在解锁后加载 ${file}`, boot.includes(`import('./${file}')`));
+}
+check('离线保险库使用 PBKDF2 + AES-256-GCM 并加密全部敏感键', vault.includes("'PBKDF2'") && vault.includes("'AES-GCM'") && vault.includes('length: 256')
+  && vault.includes('310000') && ['offline-drafts', 'offline-quiz', 'offline-cards', 'offline-sync-base']
+    .every(key => vault.includes(`code-judge:${key}`)) && vault.includes("'cjenc1:'"));
+check('离线保险库支持首次设置、解锁、锁定与忘记口令清空', vault.includes('setupOfflineVault') && vault.includes('unlockOfflineVault')
+  && vault.includes('lockOfflineVault') && vault.includes('resetOfflineVault') && vault.includes('flushOfflineVault'));
 check('离线页不引用外部网络资源', !/(?:src|href)="https?:\/\//.test(html) && !html.includes('<script src="http'));
 check('离线页保留旧版关键标识以兼容既有脚本', ['offlineCode', 'offlineSave', 'offlineDownload', 'offlineClear'].every(id => html.includes(`id="${id}"`)));
 check('离线页包含状态区与草稿区无障碍属性', /id="offlineStatus"[^>]*role="status"/.test(html)
@@ -310,7 +320,8 @@ const sw = read('public/sw.js');
 const version = Number((sw.match(/const CACHE = 'code-judge-pwa-v(\d+)'/) || [])[1]);
 check('离线缓存版本已升至 v8 及以上', Number.isInteger(version) && version >= 8, String(version));
 const shell = (sw.match(/const SHELL = \[([^\]]+)\]/) || [])[1] || '';
-for (const asset of ['/offline.html', '/css/pwa.css', '/js/offline-workspace.js', '/js/offline-study.js',
+for (const asset of ['/offline.html', '/css/pwa.css', '/js/offline-boot.js', '/js/offline-vault.js',
+  '/js/offline-workspace.js', '/js/offline-study.js',
   '/js/offline-data.js', '/js/offline-store.js', '/js/offline-cards.js', '/js/offline-sync.js',
   '/js/pwa-network.js', '/favicon.svg', '/icons/icon-192.png', '/icons/icon-512.png']) {
   check(`安装缓存包含 ${asset}`, shell.includes(`'${asset}'`));
@@ -331,7 +342,7 @@ const css = read('public/css/pwa.css');
 check('草稿模块从数据与仓库模块导入', workspace.includes("import { DRAFT_TEMPLATES } from './offline-data.js'")
   && workspace.includes("from './offline-store.js'") && workspace.includes('normalizeDraftStore'));
 check('草稿模块使用 v3 仓库、删除墓碑与损坏备份', workspace.includes('version: 3') && workspace.includes('deleted')
-  && workspace.includes("STORE_KEY + ':corrupt'") && workspace.includes("localStorage.getItem(LEGACY_KEY)"));
+  && workspace.includes("STORE_KEY + ':corrupt'") && workspace.includes("readStorage(LEGACY_KEY)"));
 check('草稿模块实现防抖自动保存、复制与模板', workspace.includes('scheduleSave()')
   && workspace.includes("id', 'offlineCopy'") === false && workspace.includes("$('offlineCopy')")
   && workspace.includes("addEventListener('click', () => saveDraft({ silent: false }))"));

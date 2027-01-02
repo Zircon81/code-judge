@@ -48,6 +48,11 @@
 - 客户端令牌按要求保存在浏览器 `sessionStorage`，勾选「记住我」时会写入 `localStorage` —— 这是在不安全自签证书环境下仍可用的折中；请依赖 CSP、保持浏览器与扩展可信，共享设备上不要勾选记住我并主动退出登录；
 - 移动端发布包必须使用 release keystore 签名（通过 `CODEJUDGE_KEYSTORE`、`CODEJUDGE_KEYSTORE_PASSWORD`、`CODEJUDGE_KEY_ALIAS`、`CODEJUDGE_KEY_PASSWORD` 注入），不要分发 debug 签名产物；
 - 超级管理员建议在后台「安全中心」开启 TOTP 两步验证并离线保存一次性恢复码；轮换密钥请停服执行 `node tools/rotate-keys.js --vault --pepper` 并先备份 `data/` 与 `vault.key` / `pepper.key`；
+- 数据留存：默认审计与管理事件保留 180 天、AI 会话保留 90 天（可用 `PYEXAM_AUDIT_KEEP_DAYS` / `PYEXAM_ADMIN_EVENT_KEEP_DAYS` / `PYEXAM_AI_CHAT_KEEP_DAYS` 调整）；如需更严格隐私，请下调留存天数并定期执行用户数据导出归档；
+- 注销账号采用匿名化保留成绩（提交与考试记录保留归属，个人内容清除）；管理员代注销需 `ANONYMIZE` 确认词、原因与管理员密码；
+- 离线工作台数据使用离线口令（PBKDF2 + AES-GCM）加密，口令不可找回，请提醒使用者在安全位置记录或接受清空本机数据的后果；
+- Windows 桌面端的「记住我」令牌由系统 DPAPI 用户级加密存储，不要共享 Windows 账户或在共享设备上长期保留登录状态；
+- 浏览器环境（非桌面端）的「记住我」令牌仍写入 `localStorage`；共享设备上不要勾选记住我并及时退出登录；
 - 定期执行后台备份，并升级到最新发布版本与依赖；
 - 容器部署时挂载独立数据卷，以非 root 用户（镜像默认 `node`）运行；
 - 谨慎使用「记住我」：浏览器令牌保存在 `sessionStorage`（勾选记住我时额外写入 `localStorage`），在共享设备上使用后应主动退出登录；建议在托管环境中禁用浏览器扩展或仅使用受管浏览器。

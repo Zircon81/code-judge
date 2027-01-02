@@ -32,10 +32,8 @@ const ASSETS = [
 // 鸿蒙 rawfile / Android asset / Tauri 自定义协议下均不受模块脚本 CORS 限制。
 export const OFFLINE_ENTRIES = [
   'a11y.js',
-  'offline-workspace.js',
-  'offline-study.js',
-  'offline-cards.js',
-  'offline-sync.js',
+  'offline-boot.js',
+  'offline-vault.js',
 ];
 
 export const TARGETS = [
@@ -59,7 +57,7 @@ export function buildOfflinePage(source = readFileSync(join(ROOT, 'public/offlin
   html = html.replace(/[ \t]*<link rel="manifest"[^>]*>\r?\n?/g, '');
   html = html.replace(/[ \t]*<a href="\/(?:admin\.html)?">[^<]*<\/a>\r?\n?/g, '');
   // 站点的四个模块脚本替换为内置单文件经典脚本，避免 file/rawfile 协议下模块 CORS 限制。
-  if (!/type="module" src="\/js\/offline-workspace\.js"/.test(html)) throw new Error('离线页缺少离线工作台脚本入口');
+  if (!/type="module" src="\/js\/offline-boot\.js"/.test(html)) throw new Error('离线页缺少离线工作台启动脚本入口');
   html = html.replace(/[ \t]*<script type="module" src="\/js\/[^"]+"><\/script>\r?\n?/g, '');
   html = html.replace(/<\/body>/i, '<script src="js/offline-bundle.js"></script>\n</body>');
   const leftover = html.match(/(?:src|href)="\/(?!\/)[^"]*"/g);

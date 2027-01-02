@@ -105,3 +105,19 @@ export async function saveSettings(userId, patch) {
     return merged;
   });
 }
+
+/** 删除某用户的设置（账号注销时调用）。 */
+export async function deleteSettings(userId) {
+  if (!userId) return false;
+  return gate.run(async () => {
+    const all = await readAll();
+    if (!Object.hasOwn(all, userId)) return false;
+    const next = { ...all };
+    delete next[userId];
+    await mkdir(DATA_DIR, { recursive: true });
+    const tmp = FILE + '.tmp';
+    await writeFile(tmp, JSON.stringify(next, null, 2), 'utf8');
+    await rename(tmp, FILE);
+    return true;
+  });
+}
