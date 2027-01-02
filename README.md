@@ -925,6 +925,12 @@ pepper 丢失将导致全部口令无法验证。迁移环境时 `data/pepper.ke
 - **历史考试列表缺少 `questionIds` 空值保护（`server/exam.js`）**：旧数据缺 `questionIds` 时 `historyForUser` 直接读 `.length` 会抛错，导致「我的考试」列表 500。改为空值兜底。
 - **回归**：`check-draft-sync` 增加 stdin 跨地址恢复断言；`check-realtime` 验证送达才落标记与 `marksForUser`/`markReminded`；`check-assignment` 增加 PATCH classIds 收窄名单与拒绝失效名单；`check-assignment-remind` 增加前端回写服务端标记断言；`check-session-fixes` 增加上述接线断言；`check-csv-encoding`、`check-class-rate`、`check-admin-records`、`check-exam-admin`、`check-docs`、`check-harness` 通过；测试规模保持 259 个（core 87 / ui 142 / env 16 / diag 14），默认 245。
 
+**修复桌面端启动失败：实例核对的 PowerShell 退出码（2027-01-02）**
+
+- **根因**：`server/windows-instance.js` 的 `instances()` 用 PowerShell 列出存活实例的 node 进程时，没有强制退出码。`Get-Process -Id` 只要包含一个已消失的 PID（历史残留登记或 PID 被复用后退出），PowerShell 的 `$?` 即为假、进程以退出码 1 结束；启动器 `tools/launcher.mjs` 收到非零状态后抛「无法核对 Windows 服务进程」，在端口检查前中止，桌面端只显示「启动失败，请检查端口或运行 start.bat 查看日志」。实际 443 端口空闲，并非端口被占用。
+- **修复**：PowerShell 核对命令末尾强制 `; exit 0`；核对不可用（spawn 失败或仍返回非零）时降级为「无实例」返回空列表，不再阻塞启动——真实端口冲突仍由启动器的 `portFree` 探测拦截。清理当前项目实例目录 `%LOCALAPPDATA%\CodeJudge\run\<key>` 中 3 条 PID 被复用为 LZService / conhost 等非 node 进程的僵尸登记后，`launcher start lan https nobrowser` 通过端口检查并在 20.3 秒内就绪（监听 0.0.0.0:443，`/api/health` 返回 1260 题）。
+- **回归**：新增 `tools/check-windows-instance.js`（core：源码 `exit 0` 与降级断言、不存在 PID 的登记被忽略、当前 node 实例被识别、PATH 无 PowerShell 时降级返回空列表）；测试 267 个（core 95 / ui 142 / env 16 / diag 14），默认 253。
+
 **后台升级：权限分级、危险操作保护、界面重设计、事件中心与数据洞察（2027-01-02）**
 
 - **角色与权限（2.70）**：新增 `server/admin-permissions.js`：admin 全权；teacher（题库/考试/班级/AI 写、用户只读）、assistant（题库/用户只读、考试/班级写）、proctor（工作台只读 + 仅监考动作）按域分级。`server/routes/admin/index.js` 统一 `canAdmin` 校验，越权返回 403 并记 `admin.forbidden` 审计；新增 `GET /api/admin/permissions` 下发视图与 scope 级别，前端按权限隐藏导航与写按钮。`auth.js` 角色扩展为 student / admin / teacher / assistant / proctor（`setRole` 校验 `ASSIGNABLE_ROLES`），学生集合判定统一为 `role === 'student'`；`/api/exam/list` 对后台员工开放，`/api/exam/end` 按考试写权限放行（监考员不可）。
@@ -2722,18 +2728,18 @@ PYEXAM_DISABLE_DOCKER=1 npm start
 
 ### 16.1 用例分级
 
-`tools/` 下共 266 个 `check-*.js`，每个自带服务实例与无头浏览器，互不干扰。按改动影响面分为四级，登记表位于 `tools/test-tiers.mjs`：
+`tools/` 下共 267 个 `check-*.js`，每个自带服务实例与无头浏览器，互不干扰。按改动影响面分为四级，登记表位于 `tools/test-tiers.mjs`：
 
 | 级别 | 数量 | 适用场景 |
 |:--|--:|:--|
-| core | 94 | 判题、认证、沙箱、题库、组卷、考试状态、作业、班级、加密、编辑器接入、降级链、护栏自检、SQLite 后端、题版、班级学情、提交归档、增量备份、AI 工作台、外部 API 与个人 Key、智能检索与深度思考、路由契约、账号安全中心（IP 封禁/异常登录/会话漂移）、腾讯位置服务接入（IP 定位/地理编码/天气/静态地图/校区位置）、教学资料组织、评测批次归档、附件摘要、离线工作台静态数据、记住我会话与三端权限清单、客户端资源本地化与内置、面向对象建模检测（封装/继承/多态识别与建模要求核对）、文件操作专题（读写/定位/二进制/三语言答案）、考试在线监控（心跳/多端检测/接口鉴权）、会话与监考面板修复（名单 CSV/文件解析/接线断言）、统一配置（环境变量覆盖/非法值报错/前端注入/数据目录去重）、考试地理监控（IP 位置解析/校区偏离/跨城突变/位置分布地图）、2027 扩容专题（指针/结构体/链表/分治/异常生成器/字典树/正则文本）、编码与校验专题（进制/Base64/URL/校验码/游程与变长/UTF-8/莫斯/BCD）、2028 七大进阶专题（高精度/概率期望/矩阵/解析器/字符串匹配/树状数组线段树/网络流匹配）、后台权限与危险操作保护、管理事件中心、题库质量分析、数据大屏与自动备份。后端改动必执行 |
+| core | 95 | 判题、认证、沙箱、题库、组卷、考试状态、作业、班级、加密、编辑器接入、降级链、护栏自检、SQLite 后端、题版、班级学情、提交归档、增量备份、AI 工作台、外部 API 与个人 Key、智能检索与深度思考、路由契约、账号安全中心（IP 封禁/异常登录/会话漂移）、腾讯位置服务接入（IP 定位/地理编码/天气/静态地图/校区位置）、教学资料组织、评测批次归档、附件摘要、离线工作台静态数据、记住我会话与三端权限清单、客户端资源本地化与内置、面向对象建模检测（封装/继承/多态识别与建模要求核对）、文件操作专题（读写/定位/二进制/三语言答案）、考试在线监控（心跳/多端检测/接口鉴权）、会话与监考面板修复（名单 CSV/文件解析/接线断言）、统一配置（环境变量覆盖/非法值报错/前端注入/数据目录去重）、考试地理监控（IP 位置解析/校区偏离/跨城突变/位置分布地图）、2027 扩容专题（指针/结构体/链表/分治/异常生成器/字典树/正则文本）、编码与校验专题（进制/Base64/URL/校验码/游程与变长/UTF-8/莫斯/BCD）、2028 七大进阶专题（高精度/概率期望/矩阵/解析器/字符串匹配/树状数组线段树/网络流匹配）、后台权限与危险操作保护、管理事件中心、题库质量分析、数据大屏与自动备份、Windows 服务实例登记（启动核对退出码与降级）。后端改动必执行 |
 | ui | 142 | 布局、配色、文案、页头页脚、历史面板、分栏拖动、编辑器高度、后台知识库视图、AI 看板 2.0、附件摘要界面、离线工作台、离线云同步、题库扩容端到端、专题分层导航与题库领域分组、监考实时面板（在线状态/多端提示/自动刷新）。前端改动必执行 |
 | env | 16 | 证书、启动脚本、Docker、语言探测、文档数字核对。更换机器或调整部署时执行 |
 | diag | 14 | 特定缺陷的一次性复现。默认跳过 |
 
-四个级别的条目合计 266（另有 verify-scenario-py / check-new-questions / audit-bank / check-bank-expansion 四个 .mjs 沿用同一分级，不计入 check-*.js 口径），与磁盘文件数一致，无跨级重复、无未登记脚本。`check-harness.js` 会静态检查两件事：core 脚本必须带机读结论（退出码、`node:assert` 或 FAIL 标记），以及每个脚本都登记在分级表里。
+四个级别的条目合计 267（另有 verify-scenario-py / check-new-questions / audit-bank / check-bank-expansion 四个 .mjs 沿用同一分级，不计入 check-*.js 口径），与磁盘文件数一致，无跨级重复、无未登记脚本。`check-harness.js` 会静态检查两件事：core 脚本必须带机读结论（退出码、`node:assert` 或 FAIL 标记），以及每个脚本都登记在分级表里。
 
-默认执行 core、ui、env 三级，共 252 个用例。全量执行约 50 至 60 分钟，默认三级约 25 分钟。
+默认执行 core、ui、env 三级，共 253 个用例。全量执行约 50 至 60 分钟，默认三级约 25 分钟。
 
 ### 16.2 运行方式
 

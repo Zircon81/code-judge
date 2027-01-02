@@ -23,6 +23,7 @@ export const TIERS = {
   core: [
     'check-harness.js',
     'check-config.js',
+    'check-windows-instance.js',
     'check-admin-console.js',
     'check-sqlite-store.js',
     'check-submissions-archive.js',

@@ -36,11 +36,21 @@ export function instances() {
   if (process.platform !== 'win32' || !result.length) return result.sort((a,b) => a.port - b.port);
   // PID reuse must never make an unrelated Windows process look like a judge instance.
   const ids = [...new Set(result.map(item => item.pid))].join(',');
-  const command = `Get-Process -Id ${ids} -ErrorAction SilentlyContinue | ForEach-Object { if ($_.ProcessName -eq 'node') { try { '{0}|{1}' -f $_.Id,$_.StartTime.ToUniversalTime().Ticks } catch {} } }`;
+  /*
+   * 命令末尾必须 `exit 0`：
+   * PowerShell 的进程退出码取最后一个语句的 $?，而 Get-Process 只要有一个
+   * PID 已不存在（登记文件残留或 PID 被复用后消失）就会令 $? 为假并以 1 退出。
+   * 旧实现据此抛「无法核对 Windows 服务进程」，会让 launcher 在启动时直接失败
+   * （桌面端只看到「启动失败，请检查端口或运行 start.bat 查看日志」）。
+   */
+  const command = `Get-Process -Id ${ids} -ErrorAction SilentlyContinue | ForEach-Object { if ($_.ProcessName -eq 'node') { try { '{0}|{1}' -f $_.Id,$_.StartTime.ToUniversalTime().Ticks } catch {} } }; exit 0`;
   const probe = spawnSync('powershell.exe',['-NoLogo','-NoProfile','-NonInteractive','-Command',command],{encoding:'utf8',windowsHide:true,timeout:20000});
   if (probe.error || probe.status !== 0) {
-    const reason = probe.error ? probe.error.message : (probe.stderr || '').trim().split(/\r?\n/)[0] || ('退出码 ' + probe.status);
-    throw Error('无法核对 Windows 服务进程，请稍后重试（' + reason.slice(0, 120) + '）。');
+    /*
+     * 核对不可用时降级为「无实例」而不是抛错：
+     * 拿不到进程信息不应阻止启动服务；真实的端口冲突由启动器的端口探测拦截。
+     */
+    return [];
   }
   const nodeStarts = new Map((probe.stdout || '').split(/\r?\n/).flatMap(line => {
     const match = /^(\d+)\|(\d+)$/.exec(line.trim());
