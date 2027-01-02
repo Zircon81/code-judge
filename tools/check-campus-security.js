@@ -137,6 +137,10 @@ try {
   assert.equal(legacy[0].id, 'main');
   assert.equal(legacy[0].radiusM, 2000, '旧版未设置范围时应沿用公里配置');
   assert.equal(campus.readCampus().lat, CAMPUS_YUEHAI.lat);
+  const legacyStatus = await campus.campusStatus({ withMap: false });
+  assert.equal(legacyStatus.configured, true);
+  assert.equal(legacyStatus.campuses.length, 1);
+  assert.equal(legacyStatus.location.id, 'main');
 
   await campus.clearCampus();
   assert.equal((await campus.campusStatus({ withMap: false })).configured, false);
@@ -321,6 +325,20 @@ try {
   const admin = await call(null, '/api/auth/login', { username: 'administrator', password: adminPass });
   const adminToken = admin.data?.token;
   assert.ok(adminToken);
+
+  /* 管理端校区接口：按 campusId 查看详情、切换主校区 */
+  const adminLocLihu = await call(adminToken, '/api/admin/location?campusId=c-lihu');
+  assert.equal(adminLocLihu.status, 200, '管理端校区状态接口应可用：' + JSON.stringify(adminLocLihu.data).slice(0, 160));
+  assert.equal(adminLocLihu.data.location?.name, '丽湖校区');
+  assert.equal(adminLocLihu.data.campuses?.length, 2);
+  assert.ok(String(adminLocLihu.data.mapImage || '').startsWith('data:image/'), '管理端校区详情应返回高清地图');
+  const primarySwitch = await call(adminToken, '/api/admin/location', { action: 'primary', id: 'c-lihu' });
+  assert.equal(primarySwitch.status, 200);
+  assert.equal(primarySwitch.data.primaryId, 'c-lihu');
+  const primaryBack = await call(adminToken, '/api/admin/location', { action: 'primary', id: 'c-yuehai' });
+  assert.equal(primaryBack.status, 200);
+  assert.equal(primaryBack.data.primaryId, 'c-yuehai');
+
   const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36';
   const registered = {};
   const registerIp = { warn: '4.4.4.4', submit: '7.7.7.7', lihu: '2.2.2.2' };
