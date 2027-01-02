@@ -1105,5 +1105,3 @@ async function warmModels(all=false){
   }
   await Promise.all([warmCpu,searchWarm,similarityWarm]);
 }
-
-

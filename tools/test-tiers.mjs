@@ -223,7 +223,7 @@ export const TIERS = {
     'check-asg-picker.js',
     'check-classes.js',
     'check-exam-classes.js',
-    'check-roster.js',
+    'check-roster.js', // CSV 初始密码逐行校验，不返回密码
     'check-user-classes.js',
     'check-csv-encoding.js',
     'check-acct-classes.js',

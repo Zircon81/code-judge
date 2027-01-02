@@ -4,16 +4,16 @@
  * 一份 CSV 同时承载「创建账号」和「分班」两件事：
  *
  *   用户名,姓名,初始密码,班级
- *   zhangsan,张三,abc123,软件1班
- *   lisi,李四,abc123,软件1班
- *   wangwu,王五,abc123,软件2班
+ *   zhangsan,张三,,软件1班
+ *   lisi,李四,,软件1班
+ *   wangwu,王五,,软件2班
  *
  * 老师用 Excel / WPS 就能编辑，比 JSON 友好得多。
  *
  * 导入的语义：
  *   · 「班级」列同名自动归并 —— 不用先手动建班，导入即分班
  *   · 用户名已存在则跳过（不覆盖密码，避免把改过的密码打回默认）
- *   · 密码留空用默认密码；「姓名」是昵称
+ *   · 初始密码至少 8 位，留空或过短则跳过该行；「姓名」是昵称
  */
 import { mkdir, readFile, writeFile, rename } from 'node:fs/promises';
 import path from 'node:path';
@@ -162,8 +162,8 @@ export function rosterCsv(users = [], classes = null) {
 export function rosterTemplate() {
   return toCsv([
     ['用户名', '姓名', '初始密码', '班级'],
-    ['zhangsan', '张三', 'abc123', '软件1班'],
-    ['lisi', '李四', 'abc123', '软件1班'],
+    ['zhangsan', '张三', '', '软件1班'],
+    ['lisi', '李四', '', '软件1班'],
     ['wangwu', '王五', '', '软件2班'],
   ]);
 }
@@ -218,12 +218,17 @@ export function parseRoster(text) {
       errors.push(`第 ${lineNo} 行：用户名「${username}」重复，已跳过`);
       return;
     }
+    const password = unescapeCell(r[iPass] || '');
+    if (password.trim().length < 8) {
+      errors.push('第 ' + lineNo + ' 行：初始密码至少需要 8 位，已跳过');
+      return;
+    }
     seenUser.add(username);
 
     accounts.push({
       username,
       nickname: unescapeCell(r[iName] || '') || username,
-      password: unescapeCell(r[iPass] || ''),
+      password,
     });
 
     const cls = unescapeCell(iClass >= 0 ? (r[iClass] || '') : '');

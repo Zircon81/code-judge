@@ -91,16 +91,12 @@ export function createAdminClassesRoutes($ctx) {
           return sendJson(res, 400, { error: errors[0] || '名单里没有有效数据' });
         }
 
-        const DEFAULT_PASSWORD = '12345678';
         const created = [];
         const skipped = [];
         const userByName = new Map();
 
         for (const acc of accounts) {
-          /* 密码留空用默认，不足 8 位也补成默认（避免整批被一个短密码卡死） */
-          let pass = acc.password;
-          if (!pass || pass.length < 8) pass = DEFAULT_PASSWORD;
-
+          const pass = acc.password;
           try {
             const u = await register({ username: acc.username, password: pass, nickname: acc.nickname });
             const id = u?.user?.id || u?.id;
@@ -131,7 +127,6 @@ export function createAdminClassesRoutes($ctx) {
           newClasses,
           addedCount,
           rowErrors: errors,
-          defaultPassword: created.length ? DEFAULT_PASSWORD : '',
         });
       }
 

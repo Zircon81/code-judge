@@ -416,8 +416,8 @@
           <input id="clsFile" type="file" accept=".csv,text/csv,text/plain" hidden>
         </div>
         <textarea id="clsImportArea" class="stdin" rows="8" spellcheck="false"
-          placeholder="用户名,姓名,初始密码,班级&#10;zhangsan,张三,abc123,软件1班&#10;lisi,李四,abc123,软件1班"></textarea>
-        <p class="note">「班级」列同名自动归并，不存在的班自动创建；用户名已存在则跳过</p>
+          placeholder="用户名,姓名,初始密码,班级&#10;zhangsan,张三,,软件1班&#10;lisi,李四,,软件1班"></textarea>
+        <p class="note">每行请填写至少 8 位的独立初始密码，空密码或短密码将跳过。「班级」列同名自动归并，不存在的班自动创建；用户名已存在则跳过</p>
       </div>
       <div class="asg-actions">
         <button id="clsImportGo" class="btn small judge" type="button">导入</button>

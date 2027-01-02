@@ -11,15 +11,12 @@ import path from 'node:path';
 const ROOT = process.cwd();
 const PORT = Number(process.env.PYEXAM_TEST_PORT) || (9390 + Math.floor(Math.random() * 10));
 const BASE = 'http://127.0.0.1:' + PORT;
-const DATA_TEST = process.env.PYEXAM_TEST_DIR
-  ? path.resolve(process.env.PYEXAM_TEST_DIR)
-  : path.join(ROOT, 'data-test');
-const ADMIN_PASS = 'test-admin-pass';
+const DATA_TEST = fs.mkdtempSync(path.join(ROOT, 'data-test-roster-'));
+const ADMIN_PASS = crypto.randomUUID();
 const DAY = 864e5;
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
-fs.rmSync(DATA_TEST, { recursive: true, force: true });
-fs.mkdirSync(DATA_TEST, { recursive: true });
+
 for (const f of ['questions.json', 'topics.json']) {
   const src = path.join(ROOT, 'public', 'data', f);
   if (fs.existsSync(src)) fs.copyFileSync(src, path.join(DATA_TEST, f));
@@ -28,6 +25,11 @@ for (const f of ['users.json', 'submissions.json', 'exams.json', 'drafts.json', 
   fs.writeFileSync(path.join(DATA_TEST, f), '[]', 'utf8');
 }
 
+if (!fs.existsSync(path.join(DATA_TEST, 'questions.json'))) {
+  fs.writeFileSync(path.join(DATA_TEST, 'questions.json'), JSON.stringify(
+    ['b01', 'b02'].map(id => ({ id, title: id, score: 10, published: true, tests: [] }))
+  ));
+}
 const child = spawn(process.execPath, ['server/index.js'], {
   cwd: ROOT,
   env: {
@@ -68,12 +70,14 @@ try {
   out.tplHasHeader = /用户名,姓名,初始密码,班级/.test(tpl.text || '');
 
   /* ---------- 名单导入 ---------- */
+  const pass = crypto.randomUUID();
   const csv = [
     '用户名,姓名,初始密码,班级',
-    'roster_a,学生甲,abc12345,软件1班',
-    'roster_b,学生乙,abc12345,软件1班',
-    'roster_c,学生丙,,软件2班',       // 密码留空 → 默认
-    'roster_d,学生丁,short,软件2班',   // 密码太短 → 默认
+    'roster_a,学生甲,' + pass + ',软件1班',
+    'roster_b,学生乙,' + crypto.randomUUID() + ',软件1班',
+    'roster_e,学生戊,' + crypto.randomUUID() + ',软件2班',
+    'roster_c,学生丙,,软件2班',       // 密码留空 → 跳过
+    'roster_d,学生丁,short,软件2班',   // 密码太短 → 跳过
     'bad name,坏名字,abc12345,软件1班', // 用户名非法 → 行错误
   ].join('\n');
 
@@ -83,7 +87,7 @@ try {
   out.newClasses = imp.data?.newClasses;
   out.addedCount = imp.data?.addedCount;
   out.rowErrors = imp.data?.rowErrors;
-  out.defaultPassword = imp.data?.defaultPassword;
+  out.noDefault = !Object.hasOwn(imp.data, 'defaultPassword') && !JSON.stringify(imp.data).includes(pass);
 
   /* 同名班只建一个 */
   const clsList = await api(token, '/api/admin/classes');
@@ -92,13 +96,12 @@ try {
   out.classesDeduped = names.filter(n => n === '软件1班').length === 1
     && names.filter(n => n === '软件2班').length === 1;
 
-  /* 短密码/空密码的账号能登录（用了默认密码） */
-  const loginShort = await api(null, '/api/auth/login', { username: 'roster_d', password: '12345678' });
-  out.shortPasswordLogin = loginShort.status === 200;
+  const loginStudent = await api(null, '/api/auth/login', { username: 'roster_a', password: pass });
+  out.studentLogin = loginStudent.status === 200;
 
   /* 非法用户名没建账号 */
   const users = await api(token, '/api/admin/users');
-  const hasBad = (users.data || []).some(u => u.username === 'bad name');
+  const hasBad = (users.data || []).some(u => ['bad name', 'roster_c', 'roster_d'].includes(u.username));
   out.badNameRejected = !hasBad;
 
   /* 重复导入：同名用户名跳过，不该重复建号 */
@@ -143,17 +146,17 @@ const verdict = {
   templateIsCsv: out.tplIsCsv === true,
   templateHasHeader: out.tplHasHeader === true,
 
-  importWorks: out.importStatus === 200 && out.created === 4,
+  importWorks: out.importStatus === 200 && out.created === 3,
   /* 同名班只建一个 */
   classesDeduped: out.classesDeduped === true,
-  addedToClasses: (out.addedCount || 0) >= 4,
-  defaultPasswordApplied: out.defaultPassword === '12345678',
-  shortPasswordLogin: out.shortPasswordLogin === true,
+  addedToClasses: (out.addedCount || 0) >= 3,
+  noDefaultPassword: out.noDefault,
+  studentLogin: out.studentLogin === true,
   badNameRejected: out.badNameRejected === true,
-  rowErrorsReported: Array.isArray(out.rowErrors) && out.rowErrors.length === 1,
+  rowErrorsReported: Array.isArray(out.rowErrors) && out.rowErrors.length === 3,
 
   /* 重复导入不重复建号 */
-  reimportSkipsExisting: out.reimportCreated === 0 && out.reimportSkipped === 4,
+  reimportSkipsExisting: out.reimportCreated === 0 && out.reimportSkipped === 3,
 
   exportIsCsv: out.exportIsCsv === true,
   exportHasClassAndStudent: out.exportHasClass === true && out.exportHasStudent === true,

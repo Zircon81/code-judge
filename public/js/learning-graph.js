@@ -68,4 +68,3 @@ export function renderLearningGraph(host,graph,{onFocus}={}){
  svg.addEventListener('wheel',event=>{if(!event.ctrlKey)return;event.preventDefault();zoom(event.deltaY<0?1.12:.9);},{passive:false});
  detail.append(node('p','选择任意专题，查看掌握证据、前置与后续知识。'));
 }
-

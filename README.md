@@ -4,6 +4,8 @@ Code Judge 是面向程序设计课程与局域网考试场景的在线判题与
 
 平台内置题库 **1260 题 / 42 专题 / 9331 测试点**，提供 Web 管理后台、离线工作台，以及 Windows 桌面端、Android 与鸿蒙客户端。
 
+本项目基于 [MIT License](LICENSE) 开源。
+
 ## 目录
 
 - [1. 项目简介](#1-项目简介)
@@ -751,6 +753,7 @@ stop.bat --all               停止所有匹配实例（需确认）
 ├── desktop/                # Windows 桌面端（Tauri 2 + Rust）
 ├── mobile/                 # Android 与鸿蒙客户端
 ├── vendor/                 # 前端依赖构建入口
+├── LICENSE                 # MIT 开源许可证
 ├── AGENTS.md               # 代理开发约束
 ├── CONTRIBUTING.md         # 贡献指南
 ├── SECURITY.md             # 安全策略
@@ -892,10 +895,10 @@ node tools/gen-hints.js
 
 ### 11.1 项目版权与许可状态
 
-- 除非文件内另有说明，本仓库中由项目作者创作的源代码、文档、题库、测试点、界面与构建脚本的著作权归 **Zircon81** 所有（Copyright © 2027 Zircon81. All rights reserved.）。
-- 截至本版本，仓库根目录尚未附带统一的开源许可证文件（`LICENSE`）。在作者发布明确的 `LICENSE` 之前，本仓库不构成对原创内容的开源授权；未经著作权人书面许可，不得复制、修改、商用或二次分发原创内容。若后续添加 `LICENSE`，以该文件条款为准。
-- 仓库内置或引用的第三方开源组件、数据与服务仍分别遵循其原有许可证（见 11.2 与 11.3）。第三方许可证不因本项目的版权声明而改变。
-- 桌面安装包内附《Code Judge 桌面客户端软件许可与使用协议》（`desktop/nsis/LICENSE*.txt`），仅适用于该安装包及其内置桌面程序；该协议与仓库第三方组件的许可相互独立。
+- 本项目原创内容（源代码、文档、题库、测试点、界面与构建脚本）采用 **MIT License** 开源，著作权归 **Zircon81** 所有（Copyright (c) 2027 Zircon81）。完整许可条款见仓库根目录 [LICENSE](LICENSE)。
+- 在遵守 MIT License 版权与许可声明保留要求的前提下，允许自由使用、复制、修改、合并、发布、分发、再许可及销售本项目的原创内容；软件按「现状」提供，不附带明示或暗示担保。
+- 仓库内置或引用的第三方开源组件、开源数据与第三方服务不因本项目的 MIT 许可而改变其原有许可，仍分别遵循各自许可证与条款（见 11.2 与 11.3）；再分发时须同时保留本项目 `LICENSE` 与相应第三方许可文本。
+- 桌面安装包内附《Code Judge 桌面客户端软件许可与使用协议》（`desktop/nsis/LICENSE*.txt`），用于说明安装、隐私与免责事项；仓库源代码的开源授权以根目录 [LICENSE](LICENSE)（MIT）为准。
 
 ### 11.2 第三方开源组件
 
@@ -940,6 +943,6 @@ node tools/gen-hints.js
 
 ### 11.4 合规说明与致谢
 
-- 再分发本项目或其安装包时，请保留 `public/js/ocr/LICENSE`、`public/js/qr/LICENSE`、`public/js/ocr/worker.min.js.LICENSE.txt` 等随附许可文本，以及 OpenStreetMap 署名与第三方组件声明；不得移除、篡改程序中的版权与许可标识。
+- 再分发本项目或其安装包时，请保留根目录 `LICENSE`（MIT）中的版权与许可声明，以及 `public/js/ocr/LICENSE`、`public/js/qr/LICENSE`、`public/js/ocr/worker.min.js.LICENSE.txt` 等随附第三方许可文本和 OpenStreetMap 署名；不得移除、篡改程序中的版权与许可标识。
 - 感谢 Pyodide、CPython、LLVM / Clang、YoWASP、CodeMirror、Monaco Editor、KaTeX、markdown-it、Tesseract.js、jsQR、Tauri、Rust 社区、OpenStreetMap 贡献者及所有开源项目作者的工作，本平台的部分能力建立在这些开放成果之上。
 - 如需报告许可证或署名问题，请通过仓库 Issue 联系维护者；安全相关问题请遵循 [SECURITY.md](SECURITY.md) 的私密报告流程。

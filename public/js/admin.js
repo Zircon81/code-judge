@@ -7061,7 +7061,6 @@ async function main() {
       if (r.newClasses?.length) parts.push(`新班 ${r.newClasses.join('、')}`);
       if (r.addedCount) parts.push(`入班 ${r.addedCount} 人`);
       if (r.skipped?.length) parts.push(`跳过 ${r.skipped.length} 个`);
-      if (r.defaultPassword) parts.push(`默认密码 ${r.defaultPassword}`);
 
       say(`导入完成：${parts.join('，')}`, r.rowErrors?.length ? 'bad' : 'ok');
 

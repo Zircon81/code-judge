@@ -2,6 +2,7 @@
   "name": "code-judge",
   "version": "1.0.0",
   "private": true,
+  "license": "MIT",
   "description": "程序设计判题平台：模块化前端 + Node 后端 + 服务端 Python 判题",
   "type": "module",
   "engines": {

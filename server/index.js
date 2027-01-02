@@ -13,6 +13,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { gzipSync } from 'node:zlib';
+import { existsSync } from 'node:fs';
 import { readFile, stat, mkdir, writeFile, realpath, statfs } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { sourceMatches } from './source-match.js';
@@ -1343,7 +1344,10 @@ server.once('error', error => {
 });
 
 server.listen(PORT, HOST, async () => {
-  if(process.env.PYEXAM_TEST_MODE!=='1' && process.env.PYEXAM_AI_WARMUP!=='0'){
+  if(process.env.PYEXAM_TEST_MODE!=='1' && process.env.PYEXAM_AI_WARMUP!=='0'
+    && (process.env.PYEXAM_AI_WARMUP === '1' ||
+        existsSync(new URL('../tools/local-ai/retrieval.mjs', import.meta.url)) ||
+        existsSync(new URL('../tools/local-ai/advanced.gguf', import.meta.url)))){
     console.log('  AI  ·  正在后台分批预热本地模型');
     import('./ai-engine.js').then(m=>m.warmAI()).catch(e=>console.warn('[AI]',e.message));
   }
